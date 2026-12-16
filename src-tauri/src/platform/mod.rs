@@ -3,6 +3,8 @@
 //! Keep all OS-specific code isolated here so Linux and macOS targets can be
 //! added cleanly in later releases.
 
+pub mod ocr;
+
 use tauri::AppHandle;
 
 /// Normalize paths on Windows to handle long paths and Unicode cleanly.

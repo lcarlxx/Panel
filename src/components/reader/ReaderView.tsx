@@ -42,6 +42,7 @@ import {
   computeGuidedPanelTransform,
 } from "../../lib/panelGuide";
 import { GuidedPanelOverlay } from "./GuidedPanelOverlay";
+import { SearchDrawer } from "./SearchDrawer";
 import {
   classifyTapZone,
   computeTargetRenderWidth,
@@ -97,6 +98,7 @@ export function ReaderView({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showBookmarks, setShowBookmarks] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [pageTicks, setPageTicks] = useState<PageTickRecord[]>([]);
   const [widePages, setWidePages] = useState<Set<number>>(() => new Set());
@@ -143,11 +145,11 @@ export function ReaderView({
       window.clearTimeout(hudTimerRef.current);
     }
     hudTimerRef.current = window.setTimeout(() => {
-      if (!showBookmarks && !showShortcuts) {
+      if (!showBookmarks && !showShortcuts && !showSearch) {
         setHudVisible(false);
       }
     }, 2400);
-  }, [showBookmarks, showShortcuts]);
+  }, [showBookmarks, showSearch, showShortcuts]);
 
   const revealHud = useCallback(() => {
     setHudVisible(true);
@@ -468,6 +470,13 @@ export function ReaderView({
   // Full keyboard navigation (Section 7 & Section 10)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setHudVisible(true);
+        setShowSearch(true);
+        return;
+      }
+
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) {
         return;
       }
@@ -476,6 +485,8 @@ export function ReaderView({
         e.preventDefault();
         if (showShortcuts) {
           setShowShortcuts(false);
+        } else if (showSearch) {
+          setShowSearch(false);
         } else if (showBookmarks) {
           setShowBookmarks(false);
         } else if (isFullscreen) {
@@ -544,6 +555,11 @@ export function ReaderView({
           e.preventDefault();
           setShowShortcuts(true);
           break;
+        case "/":
+          e.preventDefault();
+          setHudVisible(true);
+          setShowSearch(true);
+          break;
       }
     };
 
@@ -557,6 +573,7 @@ export function ReaderView({
     onExit,
     resetTransform,
     showBookmarks,
+    showSearch,
     showShortcuts,
     stepPage,
     toggleBookmark,
@@ -888,6 +905,15 @@ export function ReaderView({
         <button
           type="button"
           className="icon-btn"
+          aria-expanded={showSearch}
+          onClick={() => setShowSearch((v) => !v)}
+        >
+          {translate(lang, "searchInComic")}
+        </button>
+
+        <button
+          type="button"
+          className="icon-btn"
           aria-pressed={isFullscreen}
           onClick={() => void toggleFullscreen()}
         >
@@ -1191,6 +1217,16 @@ export function ReaderView({
           onJumpToPage={goToPage}
         />
       </footer>
+
+      {showSearch && (
+        <SearchDrawer
+          comicId={comic.id}
+          totalPages={totalPages}
+          lang={lang}
+          onJumpToPage={(idx) => goToPage(idx)}
+          onClose={() => setShowSearch(false)}
+        />
+      )}
 
       {showShortcuts && (
         <ShortcutsModal lang={lang} onClose={() => setShowShortcuts(false)} />

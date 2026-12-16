@@ -9,6 +9,7 @@ pub mod platform;
 use commands::AppState;
 use db::LibraryDb;
 use library::cache::MediaCache;
+use library::ocr_jobs::OcrJobManager;
 use library::watcher::LibraryWatcher;
 use parking_lot::Mutex;
 use std::collections::HashSet;
@@ -270,6 +271,7 @@ pub fn run() {
                 db,
                 cache,
                 watcher,
+                ocr_jobs: Arc::new(OcrJobManager::new()),
                 launch_queue: Mutex::new(initial_files),
                 inflight_thumbs: Arc::new(Mutex::new(HashSet::new())),
             });
@@ -322,6 +324,9 @@ pub fn run() {
             commands::upsert_page_tick,
             commands::delete_page_tick,
             commands::search_comic_text,
+            commands::start_text_index_job,
+            commands::pause_text_index_job,
+            commands::get_text_index_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Panel application");

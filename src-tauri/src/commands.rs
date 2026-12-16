@@ -5,6 +5,7 @@ use crate::db::{
 };
 use crate::formats::{self, PageContent};
 use crate::library::cache::MediaCache;
+use crate::library::ocr_jobs::{OcrJobManager, OcrJobStatus};
 use crate::library::scanner::{self, ScanReport};
 use crate::library::watcher::LibraryWatcher;
 use crate::logging;
@@ -21,6 +22,7 @@ pub struct AppState {
     pub db: Arc<LibraryDb>,
     pub cache: Arc<MediaCache>,
     pub watcher: Arc<LibraryWatcher>,
+    pub ocr_jobs: Arc<OcrJobManager>,
     pub launch_queue: Mutex<Vec<String>>,
     pub inflight_thumbs: Arc<Mutex<HashSet<i64>>>,
 }
@@ -734,4 +736,46 @@ pub fn search_comic_text(
         .db
         .search_comic_text(comic_id, &query)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn start_text_index_job(
+    comic_id: i64,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<OcrJobStatus, String> {
+    let comic = state
+        .db
+        .get_comic(comic_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Comic not found.".to_string())?;
+    Ok(state
+        .ocr_jobs
+        .start_or_resume(app, Arc::clone(&state.db), Arc::clone(&state.cache), comic))
+}
+
+#[tauri::command]
+pub fn pause_text_index_job(
+    comic_id: i64,
+    state: State<'_, AppState>,
+) -> Result<OcrJobStatus, String> {
+    let comic = state
+        .db
+        .get_comic(comic_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Comic not found.".to_string())?;
+    Ok(state.ocr_jobs.pause(comic_id, &state.db, &comic))
+}
+
+#[tauri::command]
+pub fn get_text_index_status(
+    comic_id: i64,
+    state: State<'_, AppState>,
+) -> Result<OcrJobStatus, String> {
+    let comic = state
+        .db
+        .get_comic(comic_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Comic not found.".to_string())?;
+    Ok(state.ocr_jobs.get_status(&state.db, &comic))
 }

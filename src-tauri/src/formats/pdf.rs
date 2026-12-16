@@ -131,3 +131,20 @@ pub fn render_page(
         height: Some(h),
     })
 }
+
+/// Extracts embedded text directly from a PDF page's text layer without OCR.
+pub fn extract_page_text(
+    path: &Path,
+    page_index: usize,
+    search_dirs: &[PathBuf],
+) -> Result<String, FormatError> {
+    let pdfium = bind_pdfium(search_dirs)?;
+    let doc = pdfium.load_pdf_from_file(path, None).map_err(map_pdf_err)?;
+    let idx = i32::try_from(page_index).map_err(|_| FormatError::PageOutOfRange)?;
+    let page = doc
+        .pages()
+        .get(idx)
+        .map_err(|_| FormatError::PageOutOfRange)?;
+    let text = page.text().map_err(map_pdf_err)?.all();
+    Ok(text)
+}
