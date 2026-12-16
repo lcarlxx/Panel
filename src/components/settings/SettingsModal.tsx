@@ -4,6 +4,7 @@ import type {
   AppSettings,
   FitMode,
   FolderRecord,
+  PaperStockMode,
   ReaderLayout,
   ReadingDirection,
   ThemeName,
@@ -164,6 +165,19 @@ export function SettingsModal({
                 ))}
               </select>
             </div>
+
+            <div className="field-row">
+              <label htmlFor="setting-spot-color">
+                {translate(lang, "spotColorSamplingLabel")}
+              </label>
+              <input
+                id="setting-spot-color"
+                type="checkbox"
+                checked={settings.spotColorSampling}
+                onChange={(e) => patch({ spotColorSampling: e.target.checked })}
+                style={{ width: "22px", height: "22px", accentColor: "var(--accent)" }}
+              />
+            </div>
           </section>
 
           {/* Reader Defaults */}
@@ -224,6 +238,24 @@ export function SettingsModal({
               >
                 <option value="ltr">{translate(lang, "directionLtr")}</option>
                 <option value="rtl">{translate(lang, "directionRtl")}</option>
+              </select>
+            </div>
+
+            <div className="field-row">
+              <label htmlFor="setting-paper-stock">
+                {translate(lang, "paperStockLabel")}
+              </label>
+              <select
+                id="setting-paper-stock"
+                className="select-input"
+                value={settings.defaultPaperStock}
+                onChange={(e) =>
+                  patch({ defaultPaperStock: e.target.value as PaperStockMode })
+                }
+              >
+                <option value="raw">{translate(lang, "paperRaw")}</option>
+                <option value="newsprint">{translate(lang, "paperNewsprint")}</option>
+                <option value="glossy">{translate(lang, "paperGlossy")}</option>
               </select>
             </div>
 

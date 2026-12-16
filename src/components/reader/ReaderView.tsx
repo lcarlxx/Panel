@@ -8,16 +8,19 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
-import type {
-  AppSettings,
-  BookmarkRecord,
-  ComicRecord,
-  FitMode,
-  PageTickRecord,
-  PanelRectInput,
-  ReaderLayout,
-  ReadingDirection,
-  TextChapterDto,
+import {
+  DEFAULT_IMAGE_ADJUSTMENTS,
+  type AppSettings,
+  type BookmarkRecord,
+  type ComicRecord,
+  type FitMode,
+  type ImageAdjustments,
+  type PageTickRecord,
+  type PanelRectInput,
+  type PaperStockMode,
+  type ReaderLayout,
+  type ReadingDirection,
+  type TextChapterDto,
 } from "../../types/panel";
 import {
   addBookmark,
@@ -41,6 +44,11 @@ import {
   buildGridPanelPreset,
   computeGuidedPanelTransform,
 } from "../../lib/panelGuide";
+import {
+  buildImageFilterCss,
+  resolveEffectiveSpotColor,
+} from "../../lib/imageEffects";
+import { DisplayEffectsPopover } from "./DisplayEffectsPopover";
 import { GuidedPanelOverlay } from "./GuidedPanelOverlay";
 import { SearchDrawer } from "./SearchDrawer";
 import {
@@ -99,6 +107,13 @@ export function ReaderView({
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showBookmarks, setShowBookmarks] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
+  const [showEffects, setShowEffects] = useState(false);
+  const [paperStock, setPaperStock] = useState<PaperStockMode>(
+    settings.defaultPaperStock,
+  );
+  const [adjustments, setAdjustments] = useState<ImageAdjustments>({
+    ...DEFAULT_IMAGE_ADJUSTMENTS,
+  });
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [pageTicks, setPageTicks] = useState<PageTickRecord[]>([]);
   const [widePages, setWidePages] = useState<Set<number>>(() => new Set());
@@ -145,11 +160,11 @@ export function ReaderView({
       window.clearTimeout(hudTimerRef.current);
     }
     hudTimerRef.current = window.setTimeout(() => {
-      if (!showBookmarks && !showShortcuts && !showSearch) {
+      if (!showBookmarks && !showShortcuts && !showSearch && !showEffects) {
         setHudVisible(false);
       }
     }, 2400);
-  }, [showBookmarks, showSearch, showShortcuts]);
+  }, [showBookmarks, showEffects, showSearch, showShortcuts]);
 
   const revealHud = useCallback(() => {
     setHudVisible(true);
@@ -485,6 +500,8 @@ export function ReaderView({
         e.preventDefault();
         if (showShortcuts) {
           setShowShortcuts(false);
+        } else if (showEffects) {
+          setShowEffects(false);
         } else if (showSearch) {
           setShowSearch(false);
         } else if (showBookmarks) {
@@ -573,6 +590,7 @@ export function ReaderView({
     onExit,
     resetTransform,
     showBookmarks,
+    showEffects,
     showSearch,
     showShortcuts,
     stepPage,
@@ -759,9 +777,16 @@ export function ReaderView({
     return out;
   }, [webtoonWindowStart, webtoonWindowEnd]);
 
-  const spotStyle = comic.coverAccent
-    ? ({ "--spot-color": comic.coverAccent } as CSSProperties)
+  const effectiveSpot = resolveEffectiveSpotColor(comic.coverAccent, settings);
+  const spotStyle = effectiveSpot
+    ? ({ "--spot-color": effectiveSpot } as CSSProperties)
     : undefined;
+  const pageFilterCss = useMemo(
+    () => buildImageFilterCss(paperStock, adjustments),
+    [paperStock, adjustments],
+  );
+  const imgFilterStyle: CSSProperties | undefined =
+    pageFilterCss !== "none" ? { filter: pageFilterCss } : undefined;
 
   const pageFitClass = `reader-page-img ${fitMode}${visiblePages.length === 2 ? " is-double" : ""}`;
 
@@ -867,6 +892,14 @@ export function ReaderView({
               onClick={handleSaveCurrentPage}
             >
               {translate(lang, "savePage")}
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-expanded={showEffects}
+              onClick={() => setShowEffects((v) => !v)}
+            >
+              {translate(lang, "displayEffects")}
             </button>
           </>
         )}
@@ -1061,16 +1094,22 @@ export function ReaderView({
         >
           {webtoonPages.map((idx) => (
             <div key={idx} data-webtoon-page={idx} className="webtoon-page-slot">
-              <img
-                src={pageImageUrl(comic.id, idx, targetRenderWidth)}
-                alt={`Page ${idx + 1}`}
-                decoding="async"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setCurrentPage(idx);
-                  setHudVisible((v) => !v);
-                }}
-              />
+              <div className={`reader-page-wrap paper-${paperStock}`} style={{ width: "100%" }}>
+                <img
+                  src={pageImageUrl(comic.id, idx, targetRenderWidth)}
+                  alt={`Page ${idx + 1}`}
+                  style={imgFilterStyle}
+                  decoding="async"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCurrentPage(idx);
+                    setHudVisible((v) => !v);
+                  }}
+                />
+                {paperStock !== "raw" && (
+                  <div className={`paper-overlay paper-overlay-${paperStock}`} aria-hidden="true" />
+                )}
+              </div>
             </div>
           ))}
           <div style={{ display: "flex", gap: "0.75rem", marginTop: "1rem" }}>
@@ -1144,9 +1183,13 @@ export function ReaderView({
                   style={{ transform: groupTransform }}
                 >
                   {(guidedMode ? [currentPage] : visiblePages).map((idx) => (
-                    <div key={`${comic.id}-${idx}-${targetRenderWidth}-${retryCounter}`} className="reader-page-wrap">
+                    <div
+                      key={`${comic.id}-${idx}-${targetRenderWidth}-${retryCounter}`}
+                      className={`reader-page-wrap paper-${paperStock}`}
+                    >
                       <img
                         className={pageFitClass}
+                        style={imgFilterStyle}
                         src={pageImageUrl(
                           comic.id,
                           idx,
@@ -1162,6 +1205,12 @@ export function ReaderView({
                           )
                         }
                       />
+                      {paperStock !== "raw" && (
+                        <div
+                          className={`paper-overlay paper-overlay-${paperStock}`}
+                          aria-hidden="true"
+                        />
+                      )}
                       {guidedMode && idx === currentPage && (
                         <GuidedPanelOverlay
                           panels={pagePanels}
@@ -1217,6 +1266,17 @@ export function ReaderView({
           onJumpToPage={goToPage}
         />
       </footer>
+
+      {showEffects && !isTextDoc && (
+        <DisplayEffectsPopover
+          lang={lang}
+          paperStock={paperStock}
+          adjustments={adjustments}
+          onChangePaperStock={setPaperStock}
+          onChangeAdjustments={setAdjustments}
+          onClose={() => setShowEffects(false)}
+        />
+      )}
 
       {showSearch && (
         <SearchDrawer

@@ -565,3 +565,29 @@
   color: var(--text-secondary);
   line-height: 1.35;
 }
+
+/* Phase 3: Lightweight hardware-friendly paper-stock overlays */
+.paper-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.paper-overlay-newsprint {
+  background:
+    radial-gradient(rgba(92, 68, 38, 0.08) 1px, transparent 1px),
+    linear-gradient(180deg, rgba(246, 228, 190, 0.14), rgba(224, 198, 152, 0.18));
+  background-size: 5px 5px, 100% 100%;
+  mix-blend-mode: multiply;
+}
+
+.paper-overlay-glossy {
+  background: linear-gradient(
+    125deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.02) 32%,
+    rgba(255, 255, 255, 0) 55%,
+    rgba(255, 255, 255, 0.09) 100%
+  );
+  mix-blend-mode: screen;
+}

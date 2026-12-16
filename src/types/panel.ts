@@ -2,6 +2,21 @@ export type ThemeName = "comic" | "high-contrast" | "light";
 export type ReaderLayout = "single" | "double" | "webtoon";
 export type FitMode = "fit-width" | "fit-height" | "original" | "custom";
 export type ReadingDirection = "ltr" | "rtl";
+export type PaperStockMode = "raw" | "newsprint" | "glossy";
+
+export interface ImageAdjustments {
+  brightness: number; // 50..150 (100 default)
+  contrast: number; // 50..150 (100 default)
+  grayscale: boolean;
+  invert: boolean;
+}
+
+export const DEFAULT_IMAGE_ADJUSTMENTS: ImageAdjustments = {
+  brightness: 100,
+  contrast: 100,
+  grayscale: false,
+  invert: false,
+};
 export type ReadStatus = "unread" | "reading" | "completed";
 export type LibrarySortBy = "name" | "date_added" | "last_read";
 export type LibraryFilterStatus = "all" | "unread" | "reading" | "completed" | "errors" | "missing";
@@ -161,6 +176,8 @@ export interface AppSettings {
   defaultLayout: ReaderLayout;
   defaultFitMode: FitMode;
   defaultReadingDirection: ReadingDirection;
+  defaultPaperStock: PaperStockMode;
+  spotColorSampling: boolean;
   touchSensitivity: number;
   language: string;
   checkUpdatesPrompt: boolean;
@@ -172,6 +189,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultLayout: "single",
   defaultFitMode: "fit-height",
   defaultReadingDirection: "ltr",
+  defaultPaperStock: "raw",
+  spotColorSampling: true,
   touchSensitivity: 1.0,
   language: "en",
   checkUpdatesPrompt: true,

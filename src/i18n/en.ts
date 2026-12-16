@@ -180,6 +180,20 @@ export const en = {
   ocrResume: "Resume OCR",
   ocrProgress: "Indexed {done} / {total} pages",
   ocrComplete: "All {total} pages indexed",
+
+  // Phase 3: Paper-stock looks, image adjustments & spot-color settings
+  displayEffects: "Look",
+  paperStockLabel: "Paper Stock",
+  paperRaw: "Raw Digital",
+  paperNewsprint: "Newsprint",
+  paperGlossy: "Glossy",
+  adjustmentsLabel: "Image Adjustments",
+  brightnessLabel: "Brightness",
+  contrastLabel: "Contrast",
+  grayscaleLabel: "Grayscale",
+  invertLabel: "Invert Colors",
+  resetAdjustments: "Reset",
+  spotColorSamplingLabel: "Sample Cover Spot Color",
 } as const;
 
 export type TranslationKey = keyof typeof en;
