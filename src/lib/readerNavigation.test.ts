@@ -49,7 +49,7 @@ describe("readerNavigation", () => {
 
   it("computes quantized crisp render width for high-DPI zoom", () => {
     expect(computeTargetRenderWidth(1200, 1.0, 1.5, "single")).toBe(1800);
-    expect(computeTargetRenderWidth(2000, 3.0, 2.0, "single")).toBeLessThanOrEqual(4200);
+    expect(computeTargetRenderWidth(2000, 3.0, 2.0, "single")).toBeLessThanOrEqual(6400);
   });
 
   it("scales huge high-res scans down to fit completely inside the viewport by default", () => {

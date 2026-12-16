@@ -125,7 +125,7 @@ export function computeTargetRenderWidth(
   const dpr = Math.max(1, Math.min(3, devicePixelRatio || 1));
   const perPageViewport = layout === "double" ? viewportWidth * 0.52 : viewportWidth;
   const raw = Math.round(perPageViewport * dpr * Math.max(1, zoom));
-  const quantized = Math.ceil(Math.max(400, Math.min(4096, raw)) / 200) * 200;
+  const quantized = Math.ceil(Math.max(400, Math.min(6400, raw)) / 200) * 200;
   return quantized;
 }
 

@@ -135,7 +135,7 @@ pub fn read_document_page(
         ComicFormat::Cbt => cbt::read_page(path, page_index),
         ComicFormat::Cba => cba::read_page(path, page_index),
         ComicFormat::Pdf => {
-            pdf::render_page(path, page_index, target_width.unwrap_or(1600), pdfium_dirs)
+            pdf::render_page(path, page_index, target_width.unwrap_or(2400), pdfium_dirs)
         }
         ComicFormat::Epub => epub::read_chapter(path, page_index),
         ComicFormat::Txt => txt::read_page(path, page_index),

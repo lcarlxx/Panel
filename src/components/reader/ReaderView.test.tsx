@@ -82,6 +82,16 @@ describe("ReaderView", () => {
     expect(renderedH).toBeGreaterThan(0);
     expect(renderedW).toBeLessThanOrEqual(window.innerWidth);
     expect(renderedH).toBeLessThanOrEqual(window.innerHeight);
+
+    // Zooming in commits expanded layout dimensions directly onto the <img> (not CSS scale bitmap stretch)
+    fireEvent.keyDown(window, { key: "+" });
+    const zoomedW = parseInt(img.style.width, 10);
+    const zoomedH = parseInt(img.style.height, 10);
+    expect(zoomedW).toBeGreaterThan(renderedW);
+    expect(zoomedH).toBeGreaterThan(renderedH);
+    expect(img.className).toContain("has-exact-size");
+    const group = img.closest(".reader-page-group") as HTMLElement;
+    expect(group.style.transform || "").not.toContain("scale(");
   });
 
   it("pinch-to-zoom never triggers accidental page turns, while clean edge tap flips page", () => {

@@ -106,10 +106,10 @@ pub fn render_page(
         .get(idx)
         .map_err(|_| FormatError::PageOutOfRange)?;
 
-    let clamped_w = target_width.clamp(240, MAX_IMAGE_DIMENSION.min(4096)) as i32;
+    let clamped_w = target_width.clamp(240, MAX_IMAGE_DIMENSION.min(6400)) as i32;
     let render_config = PdfRenderConfig::new()
         .set_target_width(clamped_w)
-        .set_maximum_height(MAX_IMAGE_DIMENSION.min(6144) as i32);
+        .set_maximum_height(MAX_IMAGE_DIMENSION.min(9600) as i32);
 
     let image = page
         .render_with_config(&render_config)

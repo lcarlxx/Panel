@@ -35,8 +35,12 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   gap: 8px;
   transform-origin: center center;
+}
+
+.reader-page-group.is-interacting {
   will-change: transform;
 }
 
@@ -72,6 +76,15 @@
 .reader-page-img.fit-mode-fit-height.is-double,
 .reader-page-img.fit-mode-custom.is-double {
   max-width: calc(50vw - 4px);
+}
+
+/* Once exact pixel dimensions are computed (including committed zoom),
+   allow the image to expand freely so Chromium rasterizes directly from
+   the true native source pixels rather than stretching a small bitmap. */
+.reader-page-img.has-exact-size {
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
 }
 
 .reader-page-img.fit-mode-fit-width {

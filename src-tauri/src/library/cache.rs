@@ -210,9 +210,9 @@ impl MediaCache {
         target_width: Option<u32>,
     ) -> Result<CachedImagePage, FormatError> {
         // Quantize PDF target width into 200px buckets so minor resizes hit cache
-        let bucket_w = target_width.map(|w| w.clamp(320, 4096).div_ceil(200) * 200);
+        let bucket_w = target_width.map(|w| w.clamp(320, 6400).div_ceil(200) * 200);
         let qualifier = if comic.format == "pdf" {
-            format!("page_p{page_index}_w{}", bucket_w.unwrap_or(1600))
+            format!("page_p{page_index}_w{}", bucket_w.unwrap_or(2400))
         } else {
             format!("page_p{page_index}")
         };

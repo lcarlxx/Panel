@@ -101,10 +101,12 @@ export function ReaderView({
     comic.readingDirection === "rtl" ? "rtl" : settings.defaultReadingDirection,
   );
   const [zoom, setZoom] = useState<number>(1);
+  const [committedZoom, setCommittedZoom] = useState<number>(1);
   const [renderZoom, setRenderZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [swipeOffset, setSwipeOffset] = useState<number>(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [isPinching, setIsPinching] = useState(false);
 
   const [hudVisible, setHudVisible] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -204,13 +206,17 @@ export function ReaderView({
     };
   }, [scheduleHudHide]);
 
-  // Debounce committed zoom level for crisp PDF/bitmap re-rendering
+  // Commit layout zoom immediately when not actively pinching so Chromium rasterizes
+  // the <img> directly from true native source pixels (zero stretched-bitmap blur).
   useEffect(() => {
+    if (!isPinching) {
+      setCommittedZoom(zoom);
+    }
     const id = window.setTimeout(() => {
       setRenderZoom(zoom);
-    }, 180);
+    }, 150);
     return () => window.clearTimeout(id);
-  }, [zoom]);
+  }, [isPinching, zoom]);
 
   useEffect(() => {
     const updateSize = () => {
@@ -378,8 +384,10 @@ export function ReaderView({
 
   const resetTransform = useCallback(() => {
     setZoom(1);
+    setCommittedZoom(1);
     setPan({ x: 0, y: 0 });
     setSwipeOffset(0);
+    setIsPinching(false);
   }, []);
 
   const goToPage = useCallback(
@@ -478,6 +486,7 @@ export function ReaderView({
 
       if (targetZoom <= 1.01) {
         setZoom(1);
+        setCommittedZoom(1);
         setPan({ x: 0, y: 0 });
         return;
       }
@@ -498,9 +507,11 @@ export function ReaderView({
           stageH,
         );
         setZoom(res.zoom);
+        setCommittedZoom(res.zoom);
         setPan(res.pan);
       } else {
         setZoom(targetZoom);
+        setCommittedZoom(targetZoom);
         setPan((prev) =>
           clampPanOffset(
             prev.x,
@@ -769,6 +780,7 @@ export function ReaderView({
       dragStartRef.current = null;
       setSwipeOffset(0);
       setIsDragging(true);
+      setIsPinching(true);
     } else if (pointersRef.current.size === 1) {
       dragStartRef.current = {
         pointerId: e.pointerId,
@@ -867,6 +879,8 @@ export function ReaderView({
     // Seamless handoff from 2-finger pinch -> 1-finger pan without jumping
     if (wasMultiTouch && pointersRef.current.size === 1) {
       pinchStartRef.current = null;
+      setIsPinching(false);
+      setCommittedZoom(zoom);
       const [remId, remPos] = Array.from(pointersRef.current.entries())[0];
       if (zoom > 1.02) {
         dragStartRef.current = {
@@ -886,6 +900,7 @@ export function ReaderView({
 
     if (pointersRef.current.size < 2) {
       pinchStartRef.current = null;
+      setIsPinching(false);
     }
 
     if (pointersRef.current.size > 0) {
@@ -894,6 +909,8 @@ export function ReaderView({
 
     // All pointers lifted
     setIsDragging(false);
+    setIsPinching(false);
+    setCommittedZoom(zoom);
     const now = performance.now();
 
     if (gestureSessionRef.current.hadMultiTouch) {
@@ -1380,7 +1397,11 @@ export function ReaderView({
             <div key={idx} data-webtoon-page={idx} className="webtoon-page-slot">
               <div className={`reader-page-wrap paper-${paperStock}`} style={{ width: "100%" }}>
                 <img
-                  src={pageImageUrl(comic.id, idx, targetRenderWidth)}
+                  src={pageImageUrl(
+                    comic.id,
+                    idx,
+                    comic.format === "pdf" ? targetRenderWidth : undefined,
+                  )}
                   alt={`Page ${idx + 1}`}
                   style={imgFilterStyle}
                   decoding="async"
@@ -1457,27 +1478,55 @@ export function ReaderView({
               const activePanel =
                 guidedMode && !guidedEditMode ? pagePanels[activePanelIndex] : undefined;
               const guidedTf = activePanel ? computeGuidedPanelTransform(activePanel) : null;
-              const groupTransform = guidedTf
-                ? `scale(${guidedTf.scale}) translate3d(${guidedTf.translateXPercent}%, ${guidedTf.translateYPercent}%, 0)`
-                : `translate3d(${pan.x + swipeOffset}px, ${pan.y}px, 0) scale(${zoom})`;
+
+              // Commit layout scale directly into <img> pixel dimensions so Chromium/WebView2
+              // always rasterizes from the true native source image rather than stretching
+              // a low-resolution bitmap texture. Only apply CSS scale() during active pinch.
+              const layoutZoom = guidedTf ? guidedTf.scale : committedZoom;
+              const liveScale = guidedTf
+                ? 1
+                : committedZoom > 0
+                  ? zoom / committedZoom
+                  : 1;
+              const isActivelyTransforming =
+                isPinching || Math.abs(swipeOffset) > 0.5 || Math.abs(liveScale - 1) > 0.002;
+
+              let groupTransform: string | undefined;
+              if (guidedTf) {
+                groupTransform = `translate3d(${guidedTf.translateXPercent}%, ${guidedTf.translateYPercent}%, 0)`;
+              } else if (isActivelyTransforming) {
+                groupTransform = `translate3d(${pan.x + swipeOffset}px, ${pan.y}px, 0) scale(${liveScale})`;
+              } else if (Math.abs(pan.x) > 0.5 || Math.abs(pan.y) > 0.5) {
+                groupTransform = `translate3d(${Math.round(pan.x)}px, ${Math.round(pan.y)}px, 0)`;
+              }
 
               return (
                 <div
-                  className={`reader-page-group${guidedMode ? " guided-motion" : ""}`}
-                  style={{ transform: groupTransform }}
+                  className={`reader-page-group${guidedMode ? " guided-motion" : ""}${isActivelyTransforming ? " is-interacting" : ""}`}
+                  style={groupTransform ? { transform: groupTransform } : undefined}
                 >
                   {fittedPages.map(({ idx, box }) => {
+                    const hasExact = box !== null;
                     const imgStyle: CSSProperties = {
                       ...(imgFilterStyle ?? {}),
-                      ...(box ? { width: `${box.width}px`, height: `${box.height}px` } : {}),
+                      ...(box
+                        ? {
+                            width: `${Math.round(box.width * layoutZoom)}px`,
+                            height: `${Math.round(box.height * layoutZoom)}px`,
+                          }
+                        : {}),
                     };
+                    const imgKey =
+                      comic.format === "pdf"
+                        ? `${comic.id}-${idx}-${targetRenderWidth}-${retryCounter}`
+                        : `${comic.id}-${idx}-${retryCounter}`;
                     return (
                       <div
-                        key={`${comic.id}-${idx}-${targetRenderWidth}-${retryCounter}`}
+                        key={imgKey}
                         className={`reader-page-wrap paper-${paperStock}`}
                       >
                         <img
-                          className={pageFitClass}
+                          className={`${pageFitClass}${hasExact ? " has-exact-size" : ""}`}
                           style={imgStyle}
                           src={pageImageUrl(
                             comic.id,
