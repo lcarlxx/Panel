@@ -1,4 +1,6 @@
+pub mod db;
 pub mod logging;
+pub mod metadata;
 pub mod platform;
 
 use parking_lot::Mutex;

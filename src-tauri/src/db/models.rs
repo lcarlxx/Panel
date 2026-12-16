@@ -1,0 +1,109 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRecord {
+    pub id: i64,
+    pub path: String,
+    pub added_at: i64,
+    pub last_scanned_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComicRecord {
+    pub id: i64,
+    pub folder_id: Option<i64>,
+    pub path: String,
+    pub file_name: String,
+    pub format: String,
+    pub file_size: i64,
+    pub modified_time: i64,
+    pub content_hash: String,
+    pub title: String,
+    pub series: Option<String>,
+    pub issue_number: Option<String>,
+    pub year: Option<i32>,
+    pub page_count: i64,
+    pub current_page: i64,
+    pub read_status: String,
+    pub reading_direction: String,
+    pub is_missing: bool,
+    pub error_message: Option<String>,
+    pub cover_accent: Option<String>,
+    pub added_at: i64,
+    pub last_read_at: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScannedComicInput {
+    pub folder_id: Option<i64>,
+    pub path: String,
+    pub file_name: String,
+    pub format: String,
+    pub file_size: i64,
+    pub modified_time: i64,
+    pub content_hash: String,
+    pub title: String,
+    pub series: Option<String>,
+    pub issue_number: Option<String>,
+    pub year: Option<i32>,
+    pub page_count: i64,
+    pub reading_direction: String,
+    pub error_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookmarkRecord {
+    pub id: i64,
+    pub comic_id: i64,
+    pub page_index: i64,
+    pub label: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateGroup {
+    pub content_hash: String,
+    pub comics: Vec<ComicRecord>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryQuery {
+    pub sort_by: Option<String>,
+    pub sort_dir: Option<String>,
+    pub filter_status: Option<String>,
+    pub folder_id: Option<i64>,
+    pub search: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    pub theme: String,
+    pub text_scale: f64,
+    pub default_layout: String,
+    pub default_fit_mode: String,
+    pub default_reading_direction: String,
+    pub touch_sensitivity: f64,
+    pub language: String,
+    pub check_updates_prompt: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: "comic".to_string(),
+            text_scale: 1.0,
+            default_layout: "single".to_string(),
+            default_fit_mode: "fit-height".to_string(),
+            default_reading_direction: "ltr".to_string(),
+            touch_sensitivity: 1.0,
+            language: "en".to_string(),
+            check_updates_prompt: true,
+        }
+    }
+}

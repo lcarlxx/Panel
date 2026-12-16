@@ -5,9 +5,10 @@
 
 ## Done
 - **Commit 1 (Scaffold):** Repository initialized (`main` branch, MIT `LICENSE`, `NOTICE`, `README.md` with CBA/ACE & UnRAR licensing disclosures, `CHANGELOG.md`, `TOUCH_TEST_CHECKLIST.md`, `ARCHITECTURE.md`, `PROGRESS.md`). Tauri 2 + React + TypeScript + Vite scaffold with strict CSP, Windows file associations, single-instance handling, window state persistence, and bounded local file logger. All checks green (`cargo fmt`, `cargo clippy`, `cargo test`, `vitest`, `tsc`, `vite build`).
+- **Commit 2 (Database & Metadata):** SQLite (`rusqlite` bundled) database with versioned migrations (`user_version = 1`), WAL mode, folders/comics/bookmarks/tags/settings tables, fast SHA-256 content fingerprinting, automatic move/rename re-linking preserving progress and bookmarks, hash-based duplicate detection, `ComicInfo.xml` & filename metadata parsers, natural page sorting, and junk-entry filtering. 14 Rust unit tests passing.
 
 ## In Progress
-- **Commit 2:** SQLite library database (`rusqlite`), versioned migrations, `ComicInfo.xml` & filename metadata parser, and natural page ordering.
+- **Commit 3:** Hostile-safe archive and document decoders (CBZ, CBR, CB7, CBT, CBA, PDF, EPUB, TXT) with zip-bomb/dimension limits, verbatim UnRAR license in `NOTICE`/`README`, and synthetic test fixtures.
 
 ## Known Bugs
 - None yet.

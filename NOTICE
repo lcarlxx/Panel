@@ -18,6 +18,9 @@ This project incorporates third-party open-source and source-available component
 - `log` (0.4.35) — MIT OR Apache-2.0
 - `chrono` (0.4.46) — MIT OR Apache-2.0
 - `parking_lot` (0.13.0) — MIT OR Apache-2.0
+- `rusqlite` (0.44.0, bundled SQLite Public Domain) — MIT
+- `sha2` (0.11.3) — MIT OR Apache-2.0
+- `quick-xml` (0.42.0) — MIT
 
 *(Additional format, database, and caching dependencies will be appended here as each module is added.)*
 

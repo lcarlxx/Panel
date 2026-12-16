@@ -20,7 +20,9 @@
 │       ├── main.rs             # Binary entry point
 │       ├── lib.rs              # Tauri builder, plugins, commands, launch queue
 │       ├── logging.rs          # Bounded local file logger + recent-logs reader
-│       └── platform/mod.rs     # Isolated OS-specific helpers (Windows first)
+│       ├── platform/mod.rs     # Isolated OS-specific helpers (Windows first)
+│       ├── db/                 # SQLite library DB, versioned migrations, models, hashing
+│       └── metadata/           # ComicInfo.xml parser, filename parser, natural sort
 ├── ARCHITECTURE.md             # This file
 ├── PROGRESS.md                 # Current status, bugs, next 3 tasks
 ├── TOUCH_TEST_CHECKLIST.md     # Manual touchscreen verification checklist
