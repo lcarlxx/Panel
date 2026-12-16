@@ -1,4 +1,4 @@
-import type { ReaderLayout, ReadingDirection } from "../types/panel";
+import type { FitMode, ReaderLayout, ReadingDirection } from "../types/panel";
 
 /**
  * Returns the ordered page indices to display for the current position.
@@ -53,7 +53,6 @@ export function stepPageIndex(
     return Math.min(totalPages - 1, clamped + step);
   } else {
     if (clamped <= 1) return 0;
-    // Step back 2 if the previous pair wouldn't include a wide page or cover
     const cand = clamped - 2;
     if (cand <= 0) return 0;
     if (widePages.has(clamped - 1) || widePages.has(cand)) {
@@ -92,7 +91,6 @@ export function horizontalActionToStep(
 
 /**
  * Evaluates a horizontal touch/pointer swipe using both distance and inertial velocity.
- * Returns -1 (swiped right -> prev in LTR) or +1 (swiped left -> next in LTR) or 0 (cancel).
  */
 export function evaluateSwipeGesture(
   deltaX: number,
@@ -111,7 +109,6 @@ export function evaluateSwipeGesture(
   if (Math.abs(deltaX) < 22) {
     return 0;
   }
-  // Swiping finger left (deltaX < 0) advances forward in LTR (like turning a right-hand page)
   const side: "left" | "right" = deltaX < 0 ? "right" : "left";
   return horizontalActionToStep(side, direction);
 }
@@ -128,7 +125,183 @@ export function computeTargetRenderWidth(
   const dpr = Math.max(1, Math.min(3, devicePixelRatio || 1));
   const perPageViewport = layout === "double" ? viewportWidth * 0.52 : viewportWidth;
   const raw = Math.round(perPageViewport * dpr * Math.max(1, zoom));
-  // Quantize to 200px steps so minor resizes hit backend cache cleanly
   const quantized = Math.ceil(Math.max(400, Math.min(4096, raw)) / 200) * 200;
   return quantized;
+}
+
+export interface FittedBox {
+  width: number;
+  height: number;
+}
+
+/**
+ * Computes the exact pixel width & height of a page image so that `fit-screen`
+ * (and `custom` base box) ALWAYS displays the full page inside the viewport
+ * with zero clipping, regardless of native scan resolution.
+ */
+export function computeFittedPageSize(
+  naturalWidth: number,
+  naturalHeight: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  fitMode: FitMode,
+  isDoublePage: boolean,
+): FittedBox {
+  const gap = isDoublePage ? 8 : 0;
+  const availW = Math.max(120, isDoublePage ? (viewportWidth - gap) / 2 : viewportWidth);
+  const availH = Math.max(120, viewportHeight);
+
+  if (naturalWidth <= 0 || naturalHeight <= 0) {
+    return { width: Math.floor(availW), height: Math.floor(availH) };
+  }
+
+  switch (fitMode) {
+    case "original":
+      return { width: Math.round(naturalWidth), height: Math.round(naturalHeight) };
+    case "fit-width": {
+      const scale = availW / naturalWidth;
+      return {
+        width: Math.floor(availW),
+        height: Math.max(1, Math.floor(naturalHeight * scale)),
+      };
+    }
+    case "fit-height":
+    case "fit-screen":
+    case "custom":
+    default: {
+      // Scale to fit completely inside the viewport (contain) so the entire full page is visible.
+      const scale = Math.min(availW / naturalWidth, availH / naturalHeight);
+      return {
+        width: Math.max(1, Math.floor(naturalWidth * scale)),
+        height: Math.max(1, Math.floor(naturalHeight * scale)),
+      };
+    }
+  }
+}
+
+export interface PanOffset {
+  x: number;
+  y: number;
+}
+
+/**
+ * Clamps pan offset so zoomed artwork stays within the viewport edges without
+ * drifting off into blank space.
+ */
+export function clampPanOffset(
+  panX: number,
+  panY: number,
+  contentWidth: number,
+  contentHeight: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  zoom: number,
+): PanOffset {
+  const scaledW = contentWidth * zoom;
+  const scaledH = contentHeight * zoom;
+  const maxPanX = Math.max(0, (scaledW - viewportWidth) / 2);
+  const maxPanY = Math.max(0, (scaledH - viewportHeight) / 2);
+
+  return {
+    x: Math.max(-maxPanX, Math.min(maxPanX, panX)),
+    y: Math.max(-maxPanY, Math.min(maxPanY, panY)),
+  };
+}
+
+export interface PinchTransformInput {
+  startDist: number;
+  currentDist: number;
+  startMidX: number;
+  startMidY: number;
+  currentMidX: number;
+  currentMidY: number;
+  startZoom: number;
+  startPanX: number;
+  startPanY: number;
+  viewportCenterX: number;
+  viewportCenterY: number;
+  contentWidth: number;
+  contentHeight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  minZoom?: number;
+  maxZoom?: number;
+}
+
+/**
+ * Computes midpoint-anchored pinch-to-zoom + simultaneous two-finger pan.
+ * Keeps the exact artwork pixel under the initial pinch midpoint glued under
+ * the fingers as they spread/pinch and drag across the screen.
+ */
+export function computePinchTransform(input: PinchTransformInput): {
+  zoom: number;
+  pan: PanOffset;
+} {
+  const minZoom = input.minZoom ?? 1.0;
+  const maxZoom = input.maxZoom ?? 5.0;
+  const safeStartDist = Math.max(10, input.startDist);
+  const rawZoom = input.startZoom * (input.currentDist / safeStartDist);
+  const zoom = Number(Math.max(minZoom, Math.min(maxZoom, rawZoom)).toFixed(3));
+
+  if (zoom <= 1.001) {
+    return { zoom: 1, pan: { x: 0, y: 0 } };
+  }
+
+  const ratio = zoom / input.startZoom;
+  const ox0 = input.startMidX - input.viewportCenterX;
+  const oy0 = input.startMidY - input.viewportCenterY;
+  const ox = input.currentMidX - input.viewportCenterX;
+  const oy = input.currentMidY - input.viewportCenterY;
+
+  const rawPanX = ox - (ox0 - input.startPanX) * ratio;
+  const rawPanY = oy - (oy0 - input.startPanY) * ratio;
+
+  const pan = clampPanOffset(
+    rawPanX,
+    rawPanY,
+    input.contentWidth,
+    input.contentHeight,
+    input.viewportWidth,
+    input.viewportHeight,
+    zoom,
+  );
+
+  return { zoom, pan };
+}
+
+/**
+ * Zooms to `targetZoom` anchored on a single focal point `(focusX, focusY)`
+ * (used by double-tap zoom and Ctrl+Wheel cursor zoom).
+ */
+export function computePointZoomTransform(
+  focusX: number,
+  focusY: number,
+  currentZoom: number,
+  targetZoom: number,
+  currentPanX: number,
+  currentPanY: number,
+  viewportCenterX: number,
+  viewportCenterY: number,
+  contentWidth: number,
+  contentHeight: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): { zoom: number; pan: PanOffset } {
+  return computePinchTransform({
+    startDist: 100,
+    currentDist: 100 * (targetZoom / Math.max(0.1, currentZoom)),
+    startMidX: focusX,
+    startMidY: focusY,
+    currentMidX: focusX,
+    currentMidY: focusY,
+    startZoom: currentZoom,
+    startPanX: currentPanX,
+    startPanY: currentPanY,
+    viewportCenterX,
+    viewportCenterY,
+    contentWidth,
+    contentHeight,
+    viewportWidth,
+    viewportHeight,
+  });
 }

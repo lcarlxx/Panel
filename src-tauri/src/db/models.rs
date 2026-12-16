@@ -182,7 +182,7 @@ impl Default for AppSettings {
             theme: "comic".to_string(),
             text_scale: 1.0,
             default_layout: "single".to_string(),
-            default_fit_mode: "fit-height".to_string(),
+            default_fit_mode: "fit-screen".to_string(),
             default_reading_direction: "ltr".to_string(),
             default_paper_stock: "raw".to_string(),
             spot_color_sampling: true,

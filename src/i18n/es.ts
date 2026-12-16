@@ -55,6 +55,7 @@ export const es: TranslationBundle = {
   layoutWebtoon: "Webtoon",
   directionLtr: "IZQ→DER",
   directionRtl: "DER→IZQ Manga",
+  fitScreen: "Ajustar pantalla",
   fitHeight: "Ajustar alto",
   fitWidth: "Ajustar ancho",
   fitOriginal: "100%",

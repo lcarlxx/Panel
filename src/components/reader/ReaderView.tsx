@@ -52,7 +52,11 @@ import { DisplayEffectsPopover } from "./DisplayEffectsPopover";
 import { GuidedPanelOverlay } from "./GuidedPanelOverlay";
 import { SearchDrawer } from "./SearchDrawer";
 import {
+  clampPanOffset,
   classifyTapZone,
+  computeFittedPageSize,
+  computePinchTransform,
+  computePointZoomTransform,
   computeTargetRenderWidth,
   computeVisiblePages,
   evaluateSwipeGesture,
@@ -130,14 +134,19 @@ export function ReaderView({
   const [textChapter, setTextChapter] = useState<TextChapterDto | null>(null);
   const [textLoading, setTextLoading] = useState(false);
 
-  // Viewport size for crisp high-DPI zoom re-rendering (especially PDFs)
-  const [viewportWidth, setViewportWidth] = useState<number>(() =>
-    typeof window !== "undefined" ? window.innerWidth : 1280,
-  );
+  // Viewport size & loaded natural image sizes for exact full-page fit & clamped pan
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>(() => ({
+    width: typeof window !== "undefined" ? window.innerWidth : 1280,
+    height: typeof window !== "undefined" ? window.innerHeight : 800,
+  }));
+  const [naturalSizes, setNaturalSizes] = useState<
+    Record<number, { width: number; height: number }>
+  >({});
 
-  // Pointer Events state for unified touch + mouse gestures
+  // Unified Pointer Events state machine (separates single taps from multi-touch pinch/pan)
   const pointersRef = useRef<Map<number, ActivePointer>>(new Map());
   const dragStartRef = useRef<{
+    pointerId: number;
     x: number;
     y: number;
     panX: number;
@@ -145,7 +154,24 @@ export function ReaderView({
     time: number;
     moved: boolean;
   } | null>(null);
-  const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
+  const pinchStartRef = useRef<{
+    dist: number;
+    midX: number;
+    midY: number;
+    zoom: number;
+    panX: number;
+    panY: number;
+  } | null>(null);
+  const gestureSessionRef = useRef<{
+    hadMultiTouch: boolean;
+    hadDragOrPan: boolean;
+    lastMultiTouchEndTime: number;
+  }>({
+    hadMultiTouch: false,
+    hadDragOrPan: false,
+    lastMultiTouchEndTime: 0,
+  });
+  const pendingTapTimerRef = useRef<number | null>(null);
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const hudTimerRef = useRef<number | null>(null);
   const wheelCooldownRef = useRef<number>(0);
@@ -187,9 +213,33 @@ export function ReaderView({
   }, [zoom]);
 
   useEffect(() => {
-    const onResize = () => setViewportWidth(window.innerWidth);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const updateSize = () => {
+      const rect = stageRef.current?.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        setStageSize({ width: rect.width, height: rect.height });
+      } else {
+        setStageSize({ width: window.innerWidth, height: window.innerHeight });
+      }
+    };
+    updateSize();
+    window.addEventListener("resize", updateSize);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && stageRef.current) {
+      ro = new ResizeObserver(updateSize);
+      ro.observe(stageRef.current);
+    }
+    return () => {
+      window.removeEventListener("resize", updateSize);
+      ro?.disconnect();
+    };
+  }, [layout, isTextDoc]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingTapTimerRef.current !== null) {
+        window.clearTimeout(pendingTapTimerRef.current);
+      }
+    };
   }, []);
 
   // Load bookmarks, page chapter/splash ticks & initial fullscreen state
@@ -245,8 +295,8 @@ export function ReaderView({
   // Persist reading progress & warm next 3 pages off UI thread
   const targetRenderWidth = useMemo(() => {
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-    return computeTargetRenderWidth(viewportWidth, renderZoom, dpr, layout);
-  }, [viewportWidth, renderZoom, layout]);
+    return computeTargetRenderWidth(stageSize.width, renderZoom, dpr, layout);
+  }, [stageSize.width, renderZoom, layout]);
 
   useEffect(() => {
     setPageError(null);
@@ -289,6 +339,42 @@ export function ReaderView({
     () => computeVisiblePages(currentPage, totalPages, layout, direction, widePages),
     [currentPage, totalPages, layout, direction, widePages],
   );
+
+  // Compute exact fitted box per visible page so every page opens 100% visible in viewport
+  const fittedPages = useMemo(() => {
+    const isDouble = !guidedMode && visiblePages.length === 2;
+    const activeList = guidedMode ? [currentPage] : visiblePages;
+    return activeList.map((idx) => {
+      const nat = naturalSizes[idx];
+      const box = nat
+        ? computeFittedPageSize(
+            nat.width,
+            nat.height,
+            stageSize.width,
+            stageSize.height,
+            fitMode,
+            isDouble,
+          )
+        : null;
+      return { idx, box };
+    });
+  }, [currentPage, fitMode, guidedMode, naturalSizes, stageSize.height, stageSize.width, visiblePages]);
+
+  const contentBounds = useMemo(() => {
+    let totalW = 0;
+    let maxH = 0;
+    for (const item of fittedPages) {
+      if (item.box) {
+        totalW += item.box.width;
+        maxH = Math.max(maxH, item.box.height);
+      }
+    }
+    if (fittedPages.length === 2 && totalW > 0) totalW += 8;
+    return {
+      width: totalW > 0 ? totalW : stageSize.width,
+      height: maxH > 0 ? maxH : stageSize.height,
+    };
+  }, [fittedPages, stageSize.height, stageSize.width]);
 
   const resetTransform = useCallback(() => {
     setZoom(1);
@@ -378,17 +464,58 @@ export function ReaderView({
     onNotify(`Added chapter tick on page ${currentPage + 1}`);
   }, [comic.id, currentPage, onNotify, pageTicks]);
 
-  const adjustZoom = useCallback((factorOrValue: number, absolute = false) => {
-    setFitMode("custom");
-    setZoom((prev) => {
-      const next = absolute ? factorOrValue : prev * factorOrValue;
-      const clamped = Math.max(0.5, Math.min(4.0, Number(next.toFixed(2))));
-      if (clamped <= 1.01) {
+  const adjustZoom = useCallback(
+    (factorOrValue: number, absolute = false, focusPoint?: { x: number; y: number }) => {
+      setFitMode("custom");
+      const rect = stageRef.current?.getBoundingClientRect();
+      const stageW = rect && rect.width > 0 ? rect.width : stageSize.width;
+      const stageH = rect && rect.height > 0 ? rect.height : stageSize.height;
+      const centerX = rect ? rect.left + stageW / 2 : stageW / 2;
+      const centerY = rect ? rect.top + stageH / 2 : stageH / 2;
+
+      const rawTarget = absolute ? factorOrValue : zoom * factorOrValue;
+      const targetZoom = Math.max(1.0, Math.min(5.0, Number(rawTarget.toFixed(2))));
+
+      if (targetZoom <= 1.01) {
+        setZoom(1);
         setPan({ x: 0, y: 0 });
+        return;
       }
-      return clamped;
-    });
-  }, []);
+
+      if (focusPoint) {
+        const res = computePointZoomTransform(
+          focusPoint.x,
+          focusPoint.y,
+          zoom,
+          targetZoom,
+          pan.x,
+          pan.y,
+          centerX,
+          centerY,
+          contentBounds.width,
+          contentBounds.height,
+          stageW,
+          stageH,
+        );
+        setZoom(res.zoom);
+        setPan(res.pan);
+      } else {
+        setZoom(targetZoom);
+        setPan((prev) =>
+          clampPanOffset(
+            prev.x,
+            prev.y,
+            contentBounds.width,
+            contentBounds.height,
+            stageW,
+            stageH,
+            targetZoom,
+          ),
+        );
+      }
+    },
+    [contentBounds.height, contentBounds.width, pan.x, pan.y, stageSize.height, stageSize.width, zoom],
+  );
 
   const toggleFullscreen = useCallback(async () => {
     const next = !isFullscreen;
@@ -468,11 +595,11 @@ export function ReaderView({
 
   const cycleFit = useCallback(() => {
     setFitMode((prev) =>
-      prev === "fit-height"
+      prev === "fit-screen" || prev === "fit-height"
         ? "fit-width"
         : prev === "fit-width"
           ? "original"
-          : "fit-height",
+          : "fit-screen",
     );
     setZoom(1);
     setPan({ x: 0, y: 0 });
@@ -550,7 +677,7 @@ export function ReaderView({
           break;
         case "0":
           e.preventDefault();
-          setFitMode("fit-height");
+          setFitMode("fit-screen");
           resetTransform();
           break;
         case "f":
@@ -598,20 +725,53 @@ export function ReaderView({
     toggleFullscreen,
   ]);
 
-  // Unified Pointer Events (touch + mouse share one code path)
+  // Unified Pointer Events (touch + mouse share one non-conflicting gesture state machine)
+  const cancelPendingTap = () => {
+    if (pendingTapTimerRef.current !== null) {
+      window.clearTimeout(pendingTapTimerRef.current);
+      pendingTapTimerRef.current = null;
+    }
+  };
+
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic PointerEvent in tests without pointer capture target
+    }
+
+    const wasEmpty = pointersRef.current.size === 0;
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    if (pointersRef.current.size === 2) {
+    if (wasEmpty) {
+      gestureSessionRef.current.hadMultiTouch = false;
+      gestureSessionRef.current.hadDragOrPan = false;
+    }
+
+    if (pointersRef.current.size >= 2) {
+      // Multi-touch started -> cancel any pending tap immediately so pinch never flips pages
+      cancelPendingTap();
+      lastTapRef.current = null;
+      gestureSessionRef.current.hadMultiTouch = true;
+      gestureSessionRef.current.hadDragOrPan = true;
+
       const [p1, p2] = Array.from(pointersRef.current.values());
       const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-      pinchStartRef.current = { dist: Math.max(10, dist), zoom };
+      pinchStartRef.current = {
+        dist: Math.max(10, dist),
+        midX: (p1.x + p2.x) / 2,
+        midY: (p1.y + p2.y) / 2,
+        zoom,
+        panX: pan.x,
+        panY: pan.y,
+      };
       dragStartRef.current = null;
       setSwipeOffset(0);
+      setIsDragging(true);
     } else if (pointersRef.current.size === 1) {
       dragStartRef.current = {
+        pointerId: e.pointerId,
         x: e.clientX,
         y: e.clientY,
         panX: pan.x,
@@ -625,7 +785,6 @@ export function ReaderView({
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse" && pointersRef.current.size === 0) {
-      // Moving the mouse brings back zero-chrome controls smoothly
       revealHud();
       return;
     }
@@ -633,39 +792,117 @@ export function ReaderView({
     if (!pointersRef.current.has(e.pointerId)) return;
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    // Pinch to zoom (2 active touch pointers)
-    if (pointersRef.current.size === 2 && pinchStartRef.current) {
+    // Two-finger midpoint-anchored pinch-to-zoom + simultaneous two-finger pan
+    if (pointersRef.current.size >= 2 && pinchStartRef.current) {
       const [p1, p2] = Array.from(pointersRef.current.values());
       const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-      const scale = dist / pinchStartRef.current.dist;
-      const nextZoom = Math.max(0.6, Math.min(4.0, pinchStartRef.current.zoom * scale));
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+
+      const rect = stageRef.current?.getBoundingClientRect();
+      const stageW = rect && rect.width > 0 ? rect.width : stageSize.width;
+      const stageH = rect && rect.height > 0 ? rect.height : stageSize.height;
+      const centerX = rect ? rect.left + stageW / 2 : stageW / 2;
+      const centerY = rect ? rect.top + stageH / 2 : stageH / 2;
+
+      const next = computePinchTransform({
+        startDist: pinchStartRef.current.dist,
+        currentDist: dist,
+        startMidX: pinchStartRef.current.midX,
+        startMidY: pinchStartRef.current.midY,
+        currentMidX: midX,
+        currentMidY: midY,
+        startZoom: pinchStartRef.current.zoom,
+        startPanX: pinchStartRef.current.panX,
+        startPanY: pinchStartRef.current.panY,
+        viewportCenterX: centerX,
+        viewportCenterY: centerY,
+        contentWidth: contentBounds.width,
+        contentHeight: contentBounds.height,
+        viewportWidth: stageW,
+        viewportHeight: stageH,
+      });
+
       setFitMode("custom");
-      setZoom(Number(nextZoom.toFixed(2)));
+      setZoom(next.zoom);
+      setPan(next.pan);
       return;
     }
 
     const start = dragStartRef.current;
-    if (!start || pointersRef.current.size !== 1) return;
+    if (!start || start.pointerId !== e.pointerId || pointersRef.current.size !== 1) return;
 
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
-    if (Math.hypot(dx, dy) > 8) {
+    if (Math.hypot(dx, dy) > 10) {
       start.moved = true;
+      gestureSessionRef.current.hadDragOrPan = true;
+      cancelPendingTap();
     }
 
     if (zoom > 1.02) {
-      setPan({ x: start.panX + dx, y: start.panY + dy });
-    } else if (start.moved) {
+      const rect = stageRef.current?.getBoundingClientRect();
+      const stageW = rect && rect.width > 0 ? rect.width : stageSize.width;
+      const stageH = rect && rect.height > 0 ? rect.height : stageSize.height;
+      setPan(
+        clampPanOffset(
+          start.panX + dx,
+          start.panY + dy,
+          contentBounds.width,
+          contentBounds.height,
+          stageW,
+          stageH,
+          zoom,
+        ),
+      );
+    } else if (start.moved && !gestureSessionRef.current.hadMultiTouch) {
       setSwipeOffset(dx);
     }
   };
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const wasMultiTouch = pointersRef.current.size >= 2;
     pointersRef.current.delete(e.pointerId);
-    setIsDragging(false);
+
+    // Seamless handoff from 2-finger pinch -> 1-finger pan without jumping
+    if (wasMultiTouch && pointersRef.current.size === 1) {
+      pinchStartRef.current = null;
+      const [remId, remPos] = Array.from(pointersRef.current.entries())[0];
+      if (zoom > 1.02) {
+        dragStartRef.current = {
+          pointerId: remId,
+          x: remPos.x,
+          y: remPos.y,
+          panX: pan.x,
+          panY: pan.y,
+          time: performance.now(),
+          moved: true,
+        };
+      } else {
+        dragStartRef.current = null;
+      }
+      return;
+    }
 
     if (pointersRef.current.size < 2) {
       pinchStartRef.current = null;
+    }
+
+    if (pointersRef.current.size > 0) {
+      return;
+    }
+
+    // All pointers lifted
+    setIsDragging(false);
+    const now = performance.now();
+
+    if (gestureSessionRef.current.hadMultiTouch) {
+      gestureSessionRef.current.lastMultiTouchEndTime = now;
+      gestureSessionRef.current.hadMultiTouch = false;
+      gestureSessionRef.current.hadDragOrPan = false;
+      dragStartRef.current = null;
+      setSwipeOffset(0);
+      return;
     }
 
     const start = dragStartRef.current;
@@ -674,9 +911,9 @@ export function ReaderView({
 
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
-    const elapsed = performance.now() - start.time;
+    const elapsed = now - start.time;
 
-    // 1. Swipe with inertial momentum (when not zoomed)
+    // 1. Single-finger swipe with inertial momentum (only when unzoomed and not post-pinch)
     if (zoom <= 1.02 && start.moved && Math.abs(dx) > Math.abs(dy)) {
       const step = evaluateSwipeGesture(
         dx,
@@ -693,46 +930,76 @@ export function ReaderView({
 
     setSwipeOffset(0);
 
-    // 2. Tap (or double-tap) when pointer did not drag
-    if (!start.moved) {
-      const now = performance.now();
-      const prevTap = lastTapRef.current;
-      if (
-        prevTap &&
-        now - prevTap.time < 280 &&
-        Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) < 32
-      ) {
-        lastTapRef.current = null;
-        if (zoom > 1.05) {
-          resetTransform();
-        } else {
-          adjustZoom(2.1, true);
-        }
-        return;
+    // 2. Ignore taps right after a multi-touch session or after any drag/pan
+    if (
+      start.moved ||
+      gestureSessionRef.current.hadDragOrPan ||
+      now - gestureSessionRef.current.lastMultiTouchEndTime < 260
+    ) {
+      return;
+    }
+
+    // 3. Double-tap zoom focused on tapped point
+    const prevTap = lastTapRef.current;
+    if (
+      prevTap &&
+      now - prevTap.time < 260 &&
+      Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) < 36
+    ) {
+      cancelPendingTap();
+      lastTapRef.current = null;
+      if (zoom > 1.05) {
+        setFitMode("fit-screen");
+        resetTransform();
+      } else {
+        adjustZoom(2.2, true, { x: e.clientX, y: e.clientY });
       }
-      lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
+      return;
+    }
+    lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
 
-      const rect = stageRef.current?.getBoundingClientRect();
-      const localX = rect ? e.clientX - rect.left : e.clientX;
-      const width = rect ? rect.width : window.innerWidth;
-      const zone = classifyTapZone(localX, width);
+    const rect = stageRef.current?.getBoundingClientRect();
+    const localX = rect ? e.clientX - rect.left : e.clientX;
+    const width = rect && rect.width > 0 ? rect.width : stageSize.width;
+    const zone = classifyTapZone(localX, width);
 
+    const runSingleTapAction = () => {
+      pendingTapTimerRef.current = null;
       if (zone === "center") {
         setHudVisible((v) => {
           const next = !v;
           if (next) scheduleHudHide();
           return next;
         });
-      } else {
+      } else if (zoom <= 1.02) {
+        // Turn pages on clean left/right edge tap from full-page view
         stepPage(horizontalActionToStep(zone, direction));
+      } else {
+        // When zoomed in, single tap reveals/hides controls rather than accidentally flipping page
+        setHudVisible((v) => {
+          const next = !v;
+          if (next) scheduleHudHide();
+          return next;
+        });
       }
+    };
+
+    if (e.pointerType === "mouse") {
+      runSingleTapAction();
+    } else {
+      // Short touch disambiguation window so double-tap near edges never turns the page first
+      cancelPendingTap();
+      pendingTapTimerRef.current = window.setTimeout(runSingleTapAction, 220);
     }
   };
 
   const handleWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
     if (e.ctrlKey) {
       e.preventDefault();
-      adjustZoom(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+      adjustZoom(e.deltaY < 0 ? 1.18 : 1 / 1.18, false, {
+        x: e.clientX,
+        y: e.clientY,
+      });
       return;
     }
     if (layout === "webtoon" || isTextDoc) return;
@@ -744,9 +1011,24 @@ export function ReaderView({
     stepPage(e.deltaY > 0 ? 1 : -1);
   };
 
-  // Detect wide landscape pages on image load for automatic double-page spread handling
+  // Capture natural dimensions for exact fit-to-screen scaling & auto wide-spread detection
   const handleImageLoad = (pageIdx: number, imgEl: HTMLImageElement) => {
-    if (imgEl.naturalHeight > 0) {
+    if (imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+      setNaturalSizes((prev) => {
+        const existing = prev[pageIdx];
+        if (
+          existing &&
+          existing.width === imgEl.naturalWidth &&
+          existing.height === imgEl.naturalHeight
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [pageIdx]: { width: imgEl.naturalWidth, height: imgEl.naturalHeight },
+        };
+      });
+
       const ratio = imgEl.naturalWidth / imgEl.naturalHeight;
       if (ratio > 1.25 && !widePages.has(pageIdx)) {
         setWidePages((prev) => {
@@ -788,7 +1070,7 @@ export function ReaderView({
   const imgFilterStyle: CSSProperties | undefined =
     pageFilterCss !== "none" ? { filter: pageFilterCss } : undefined;
 
-  const pageFitClass = `reader-page-img ${fitMode}${visiblePages.length === 2 ? " is-double" : ""}`;
+  const pageFitClass = `reader-page-img fit-mode-${fitMode}${!guidedMode && visiblePages.length === 2 ? " is-double" : ""}`;
 
   return (
     <div className="reader-root" style={spotStyle} onWheel={handleWheel}>
@@ -850,13 +1132,15 @@ export function ReaderView({
               onClick={cycleFit}
               title="Switch fit mode"
             >
-              {fitMode === "fit-height"
-                ? translate(lang, "fitHeight")
-                : fitMode === "fit-width"
-                  ? translate(lang, "fitWidth")
-                  : fitMode === "original"
-                    ? translate(lang, "fitOriginal")
-                    : `${Math.round(zoom * 100)}%`}
+              {fitMode === "fit-screen"
+                ? translate(lang, "fitScreen")
+                : fitMode === "fit-height"
+                  ? translate(lang, "fitHeight")
+                  : fitMode === "fit-width"
+                    ? translate(lang, "fitWidth")
+                    : fitMode === "original"
+                      ? translate(lang, "fitOriginal")
+                      : `${Math.round(zoom * 100)}%`}
             </button>
 
             <button
@@ -1182,51 +1466,57 @@ export function ReaderView({
                   className={`reader-page-group${guidedMode ? " guided-motion" : ""}`}
                   style={{ transform: groupTransform }}
                 >
-                  {(guidedMode ? [currentPage] : visiblePages).map((idx) => (
-                    <div
-                      key={`${comic.id}-${idx}-${targetRenderWidth}-${retryCounter}`}
-                      className={`reader-page-wrap paper-${paperStock}`}
-                    >
-                      <img
-                        className={pageFitClass}
-                        style={imgFilterStyle}
-                        src={pageImageUrl(
-                          comic.id,
-                          idx,
-                          comic.format === "pdf" ? targetRenderWidth : undefined,
+                  {fittedPages.map(({ idx, box }) => {
+                    const imgStyle: CSSProperties = {
+                      ...(imgFilterStyle ?? {}),
+                      ...(box ? { width: `${box.width}px`, height: `${box.height}px` } : {}),
+                    };
+                    return (
+                      <div
+                        key={`${comic.id}-${idx}-${targetRenderWidth}-${retryCounter}`}
+                        className={`reader-page-wrap paper-${paperStock}`}
+                      >
+                        <img
+                          className={pageFitClass}
+                          style={imgStyle}
+                          src={pageImageUrl(
+                            comic.id,
+                            idx,
+                            comic.format === "pdf" ? targetRenderWidth : undefined,
+                          )}
+                          alt={`Page ${idx + 1} of ${totalPages}`}
+                          decoding="async"
+                          draggable={false}
+                          onLoad={(e) => handleImageLoad(idx, e.currentTarget)}
+                          onError={() =>
+                            setPageError(
+                              `Failed to load page ${idx + 1}. The image may be damaged.`,
+                            )
+                          }
+                        />
+                        {paperStock !== "raw" && (
+                          <div
+                            className={`paper-overlay paper-overlay-${paperStock}`}
+                            aria-hidden="true"
+                          />
                         )}
-                        alt={`Page ${idx + 1} of ${totalPages}`}
-                        decoding="async"
-                        draggable={false}
-                        onLoad={(e) => handleImageLoad(idx, e.currentTarget)}
-                        onError={() =>
-                          setPageError(
-                            `Failed to load page ${idx + 1}. The image may be damaged.`,
-                          )
-                        }
-                      />
-                      {paperStock !== "raw" && (
-                        <div
-                          className={`paper-overlay paper-overlay-${paperStock}`}
-                          aria-hidden="true"
-                        />
-                      )}
-                      {guidedMode && idx === currentPage && (
-                        <GuidedPanelOverlay
-                          panels={pagePanels}
-                          activePanelIndex={activePanelIndex}
-                          editMode={guidedEditMode}
-                          onAddPanel={(rect) =>
-                            setPagePanels((prev) => [...prev, rect])
-                          }
-                          onRemovePanel={(rmIdx) =>
-                            setPagePanels((prev) => prev.filter((_, i) => i !== rmIdx))
-                          }
-                          onSelectPanel={(selIdx) => setActivePanelIndex(selIdx)}
-                        />
-                      )}
-                    </div>
-                  ))}
+                        {guidedMode && idx === currentPage && (
+                          <GuidedPanelOverlay
+                            panels={pagePanels}
+                            activePanelIndex={activePanelIndex}
+                            editMode={guidedEditMode}
+                            onAddPanel={(rect) =>
+                              setPagePanels((prev) => [...prev, rect])
+                            }
+                            onRemovePanel={(rmIdx) =>
+                              setPagePanels((prev) => prev.filter((_, i) => i !== rmIdx))
+                            }
+                            onSelectPanel={(selIdx) => setActivePanelIndex(selIdx)}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               );
             })()

@@ -58,6 +58,7 @@ export const en = {
   layoutWebtoon: "Webtoon",
   directionLtr: "LTR",
   directionRtl: "RTL Manga",
+  fitScreen: "Fit Screen",
   fitHeight: "Fit Height",
   fitWidth: "Fit Width",
   fitOriginal: "100%",

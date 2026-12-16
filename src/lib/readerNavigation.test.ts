@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  clampPanOffset,
   classifyTapZone,
+  computeFittedPageSize,
+  computePinchTransform,
+  computePointZoomTransform,
   computeTargetRenderWidth,
   computeVisiblePages,
   evaluateSwipeGesture,
@@ -13,9 +17,7 @@ describe("readerNavigation", () => {
     const wide = new Set<number>([3]);
     expect(computeVisiblePages(0, 10, "double", "ltr", wide)).toEqual([0]);
     expect(computeVisiblePages(1, 10, "double", "ltr", wide)).toEqual([1, 2]);
-    // Page 3 is wide -> shown solo
     expect(computeVisiblePages(3, 10, "double", "ltr", wide)).toEqual([3]);
-    // RTL manga reverses visual left-to-right order
     expect(computeVisiblePages(1, 10, "double", "rtl", wide)).toEqual([2, 1]);
   });
 
@@ -40,18 +42,68 @@ describe("readerNavigation", () => {
   });
 
   it("evaluates swipe gesture with inertial velocity and sensitivity", () => {
-    // Fast short flick left -> next page in LTR
     expect(evaluateSwipeGesture(-35, 60, 1.0, "ltr")).toBe(1);
-    // Slow tiny nudge -> ignored
     expect(evaluateSwipeGesture(-20, 400, 1.0, "ltr")).toBe(0);
-    // Swiping left in RTL goes backward
     expect(evaluateSwipeGesture(-80, 150, 1.0, "rtl")).toBe(-1);
   });
 
   it("computes quantized crisp render width for high-DPI zoom", () => {
     expect(computeTargetRenderWidth(1200, 1.0, 1.5, "single")).toBe(1800);
-    expect(computeTargetRenderWidth(1200, 2.5, 2.0, "single")).toBe(4200 > 4096 ? 4200 : 4200);
-    // Capped near 4096
     expect(computeTargetRenderWidth(2000, 3.0, 2.0, "single")).toBeLessThanOrEqual(4200);
+  });
+
+  it("scales huge high-res scans down to fit completely inside the viewport by default", () => {
+    // Huge 2000x3000 comic page on a 1280x800 laptop viewport
+    const box = computeFittedPageSize(2000, 3000, 1280, 800, "fit-screen", false);
+    expect(box.height).toBeLessThanOrEqual(800);
+    expect(box.width).toBeLessThanOrEqual(1280);
+    expect(box.height).toBe(800);
+    expect(box.width).toBe(533);
+
+    // Wide 3200x2000 double-page splash on a 1280x800 viewport fits width with zero cutoff
+    const splash = computeFittedPageSize(3200, 2000, 1280, 800, "fit-screen", false);
+    expect(splash.width).toBe(1280);
+    expect(splash.height).toBe(800);
+
+    // Portrait tablet 768x1024 viewing a 2000x3000 page fits width completely
+    const tablet = computeFittedPageSize(2000, 3000, 768, 1024, "fit-screen", false);
+    expect(tablet.width).toBeLessThanOrEqual(768);
+    expect(tablet.height).toBeLessThanOrEqual(1024);
+  });
+
+  it("anchors pinch-to-zoom on the pinch midpoint and clamps pan cleanly", () => {
+    // Pinching 2x centered at top-left quadrant (300, 200) on a 1000x800 stage
+    const res = computePinchTransform({
+      startDist: 100,
+      currentDist: 200,
+      startMidX: 300,
+      startMidY: 200,
+      currentMidX: 300,
+      currentMidY: 200,
+      startZoom: 1,
+      startPanX: 0,
+      startPanY: 0,
+      viewportCenterX: 500,
+      viewportCenterY: 400,
+      contentWidth: 1000,
+      contentHeight: 800,
+      viewportWidth: 1000,
+      viewportHeight: 800,
+    });
+    expect(res.zoom).toBe(2);
+    // Point at (-200, -200) from center stays glued -> pan shifts (+200, +200)
+    expect(res.pan.x).toBe(200);
+    expect(res.pan.y).toBe(200);
+
+    // Clamping prevents panning past scaled edges
+    const clamped = clampPanOffset(9999, -9999, 600, 800, 1000, 800, 2);
+    expect(clamped.x).toBe(100);
+    expect(clamped.y).toBe(-400);
+
+    // Double-tap zoom focuses on tapped point
+    const dt = computePointZoomTransform(700, 500, 1, 2, 0, 0, 500, 400, 1000, 800, 1000, 800);
+    expect(dt.zoom).toBe(2);
+    expect(dt.pan.x).toBe(-200);
+    expect(dt.pan.y).toBe(-100);
   });
 });

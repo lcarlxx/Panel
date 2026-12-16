@@ -55,6 +55,7 @@ export const ja: TranslationBundle = {
   layoutWebtoon: "縦スクロール",
   directionLtr: "左→右",
   directionRtl: "右→左 (マンガ)",
+  fitScreen: "画面全体",
   fitHeight: "高さに合わせる",
   fitWidth: "幅に合わせる",
   fitOriginal: "100%",

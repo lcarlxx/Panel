@@ -41,7 +41,17 @@ export function ThumbArcMenu({
 
   const actions = [
     { label: layout.toUpperCase(), onClick: onCycleLayout, angle: 95, radius: 132 },
-    { label: fitMode === "fit-height" ? "FIT H" : fitMode === "fit-width" ? "FIT W" : "100%", onClick: onCycleFit, angle: 120, radius: 138 },
+    {
+      label:
+        fitMode === "fit-screen" || fitMode === "fit-height"
+          ? "FIT"
+          : fitMode === "fit-width"
+            ? "FIT W"
+            : "100%",
+      onClick: onCycleFit,
+      angle: 120,
+      radius: 138,
+    },
     { label: direction.toUpperCase(), onClick: onToggleDirection, angle: 145, radius: 138 },
     { label: isBookmarked ? "★ BM" : "☆ BM", onClick: onToggleBookmark, angle: 168, radius: 132 },
     { label: isFullscreen ? "EXIT FS" : "FULL", onClick: onToggleFullscreen, angle: 105, radius: 74 },

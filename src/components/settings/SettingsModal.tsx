@@ -216,6 +216,7 @@ export function SettingsModal({
                   patch({ defaultFitMode: e.target.value as FitMode })
                 }
               >
+                <option value="fit-screen">{translate(lang, "fitScreen")}</option>
                 <option value="fit-height">{translate(lang, "fitHeight")}</option>
                 <option value="fit-width">{translate(lang, "fitWidth")}</option>
                 <option value="original">{translate(lang, "fitOriginal")}</option>

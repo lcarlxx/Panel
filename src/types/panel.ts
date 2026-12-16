@@ -1,6 +1,6 @@
 export type ThemeName = "comic" | "high-contrast" | "light";
 export type ReaderLayout = "single" | "double" | "webtoon";
-export type FitMode = "fit-width" | "fit-height" | "original" | "custom";
+export type FitMode = "fit-screen" | "fit-width" | "fit-height" | "original" | "custom";
 export type ReadingDirection = "ltr" | "rtl";
 export type PaperStockMode = "raw" | "newsprint" | "glossy";
 
@@ -187,7 +187,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: "comic",
   textScale: 1.0,
   defaultLayout: "single",
-  defaultFitMode: "fit-height",
+  defaultFitMode: "fit-screen",
   defaultReadingDirection: "ltr",
   defaultPaperStock: "raw",
   spotColorSampling: true,
