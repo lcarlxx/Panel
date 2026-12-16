@@ -21,8 +21,13 @@ This project incorporates third-party open-source and source-available component
 - `rusqlite` (0.44.0, bundled SQLite Public Domain) — MIT
 - `sha2` (0.11.3) — MIT OR Apache-2.0
 - `quick-xml` (0.42.0) — MIT
-
-*(Additional format, database, and caching dependencies will be appended here as each module is added.)*
+- `zip` (9.9.0) — MIT
+- `tar` (0.4.47) — MIT OR Apache-2.0
+- `sevenz-rust2` (0.28.0) — Apache-2.0
+- `unrar` (0.5.8) — MIT OR Apache-2.0 (wraps unmodified RARLAB UnRAR C++ source; see below)
+- `unarc-rs` (0.8.1) — MIT OR Apache-2.0
+- `pdfium-render` (0.9.7) — MIT OR Apache-2.0
+- `image` (0.25.10) — MIT OR Apache-2.0
 
 ---
 
@@ -41,6 +46,58 @@ This project incorporates third-party open-source and source-available component
 
 ---
 
-## Native Libraries (Added in Formats Module)
-- **PDFium** (`pdfium.dll` via `bblanchon/pdfium-binaries`) — BSD-3-Clause
-- **RARLAB UnRAR** (via `unrar` / `unrar_sys` crate, unmodified) — RARLAB UnRAR Freeware License (not OSI-approved; prohibits using the code to recreate the RAR compression algorithm). Full verbatim license text will be copied directly from `unrar_sys` in the archive decoder commit.
+## PDFium (BSD-3-Clause)
+PDF rendering uses **PDFium** (loaded dynamically via `pdfium.dll` from `bblanchon/pdfium-binaries`), licensed under the BSD 3-Clause License (Copyright 2014 PDFium Authors).
+
+---
+
+## RARLAB UnRAR License (NOT OSI-Approved)
+CBR decoding uses the official unmodified **UnRAR** source code bundled by `unrar_sys` (0.5.8).
+This license is **not OSI-approved** and prohibits using the UnRAR source code to develop a RAR-compatible archiver or recreate the RAR compression algorithm.
+
+Full verbatim license text from `unrar_sys-0.5.8/vendor/unrar/license.txt`:
+
+```text
+ ******    *****   ******   UnRAR - free utility for RAR archives
+ **   **  **   **  **   **  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ ******   *******  ******    License for use and distribution of
+ **   **  **   **  **   **   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ **   **  **   **  **   **         FREE portable version
+                                   ~~~~~~~~~~~~~~~~~~~~~
+
+      The source code of UnRAR utility is freeware. This means:
+
+   1. All copyrights to RAR and the utility UnRAR are exclusively
+      owned by the author - Alexander Roshal.
+
+   2. UnRAR source code may be used in any software to handle
+      RAR archives without limitations free of charge, but cannot be
+      used to develop RAR (WinRAR) compatible archiver and to
+      re-create RAR compression algorithm, which is proprietary.
+      Distribution of modified UnRAR source code in separate form
+      or as a part of other software is permitted, provided that
+      full text of this paragraph, starting from "UnRAR source code"
+      words, is included in license, or in documentation if license
+      is not available, and in source code comments of resulting package.
+
+   3. The UnRAR utility may be freely distributed. It is allowed
+      to distribute UnRAR inside of other software packages.
+
+   4. THE RAR ARCHIVER AND THE UnRAR UTILITY ARE DISTRIBUTED "AS IS".
+      NO WARRANTY OF ANY KIND IS EXPRESSED OR IMPLIED.  YOU USE AT 
+      YOUR OWN RISK. THE AUTHOR WILL NOT BE LIABLE FOR DATA LOSS, 
+      DAMAGES, LOSS OF PROFITS OR ANY OTHER KIND OF LOSS WHILE USING
+      OR MISUSING THIS SOFTWARE.
+
+   5. Installing and using the UnRAR utility signifies acceptance of
+      these terms and conditions of the license.
+
+   6. If you don't agree with terms of the license you must remove
+      UnRAR files from your storage devices and cease to use the
+      utility.
+
+      Thank you for your interest in RAR and UnRAR.
+
+
+                                            Alexander L. Roshal
+```

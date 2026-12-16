@@ -1,0 +1,202 @@
+use crate::formats::FormatError;
+use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader, Limits};
+use std::io::{Cursor, Read};
+
+/// Maximum entries allowed in a single archive (zip-bomb defense).
+pub const MAX_ARCHIVE_ENTRIES: usize = 10_000;
+/// Maximum decompressed bytes for a single archive entry (100 MiB).
+pub const MAX_ENTRY_BYTES: usize = 100 * 1024 * 1024;
+/// Maximum total declared uncompressed bytes across an archive (4 GiB).
+pub const MAX_ARCHIVE_UNCOMPRESSED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// Maximum bytes for XML/text/EPUB chapter content (25 MiB).
+pub const MAX_TEXT_ENTRY_BYTES: usize = 25 * 1024 * 1024;
+/// Maximum image width or height before refusing to decode (OOM defense).
+pub const MAX_IMAGE_DIMENSION: u32 = 16_384;
+/// Maximum total pixel count (100 megapixels ~ 400 MB RGBA worst-case).
+pub const MAX_IMAGE_PIXELS: u64 = 100_000_000;
+
+/// Guards against path traversal ("zip slip") entries.
+pub fn is_safe_archive_path(raw: &str) -> bool {
+    if raw.is_empty() || raw.contains('\0') {
+        return false;
+    }
+    let normalized = raw.replace('\\', "/");
+    if normalized.starts_with('/') {
+        return false;
+    }
+    // Reject Windows drive letters like "C:" or "C:/..."
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return false;
+    }
+    for segment in normalized.split('/') {
+        if segment == ".." {
+            return false;
+        }
+    }
+    true
+}
+
+/// Reads from a stream strictly up to `max_bytes`, failing with `FormatError::SecurityLimit`
+/// if the stream produces more than `max_bytes` bytes (prevents spoofed-size zip bombs).
+pub fn read_bounded<R: Read>(reader: R, max_bytes: usize) -> Result<Vec<u8>, FormatError> {
+    let mut limited = reader.take((max_bytes as u64).saturating_add(1));
+    let mut buf = Vec::new();
+    limited.read_to_end(&mut buf)?;
+    if buf.len() > max_bytes {
+        return Err(FormatError::SecurityLimit(format!(
+            "archive entry exceeded maximum allowed size of {} MiB",
+            max_bytes / (1024 * 1024)
+        )));
+    }
+    Ok(buf)
+}
+
+/// Probes image dimensions from header bytes without allocating the full pixel buffer,
+/// enforcing `MAX_IMAGE_DIMENSION` and `MAX_IMAGE_PIXELS`.
+pub fn validate_and_probe_image(bytes: &[u8]) -> Result<(u32, u32, String), FormatError> {
+    let reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| FormatError::Corrupt(format!("unreadable image header: {e}")))?;
+
+    let format = reader
+        .format()
+        .ok_or_else(|| FormatError::Corrupt("unrecognized image format".to_string()))?;
+
+    let (w, h) = reader
+        .into_dimensions()
+        .map_err(|e| FormatError::Corrupt(format!("invalid image dimensions: {e}")))?;
+
+    if w == 0 || h == 0 {
+        return Err(FormatError::Corrupt(
+            "image has zero dimensions".to_string(),
+        ));
+    }
+    if w > MAX_IMAGE_DIMENSION || h > MAX_IMAGE_DIMENSION {
+        return Err(FormatError::SecurityLimit(format!(
+            "image dimensions {w}x{h} exceed safety limit ({MAX_IMAGE_DIMENSION}px)"
+        )));
+    }
+    if u64::from(w) * u64::from(h) > MAX_IMAGE_PIXELS {
+        return Err(FormatError::SecurityLimit(format!(
+            "image pixel count ({w}x{h}) exceeds safety limit"
+        )));
+    }
+
+    Ok((w, h, mime_for_image_format(format).to_string()))
+}
+
+/// Decodes an image safely after validating dimensions and applying decoder memory limits.
+pub fn decode_image_safely(bytes: &[u8]) -> Result<DynamicImage, FormatError> {
+    let _ = validate_and_probe_image(bytes)?;
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| FormatError::Corrupt(format!("unreadable image: {e}")))?;
+
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(512 * 1024 * 1024);
+    reader.limits(limits);
+
+    reader
+        .decode()
+        .map_err(|e| FormatError::Corrupt(format!("failed to decode image: {e}")))
+}
+
+/// Encodes a thumbnail JPEG and samples a high-contrast spot accent hex color if available.
+pub fn create_thumbnail_and_accent(
+    img: &DynamicImage,
+    max_width: u32,
+    max_height: u32,
+) -> Result<(Vec<u8>, Option<String>), FormatError> {
+    let thumb = img.thumbnail(max_width.max(32), max_height.max(32));
+    let accent = sample_spot_color(&thumb);
+
+    let mut out = Cursor::new(Vec::new());
+    thumb
+        .to_rgb8()
+        .write_to(&mut out, ImageFormat::Jpeg)
+        .map_err(|e| FormatError::Corrupt(format!("failed to encode thumbnail: {e}")))?;
+    Ok((out.into_inner(), accent))
+}
+
+/// Samples a vibrant, readable high-contrast accent color from a cover thumbnail.
+/// Returns `None` if the cover is nearly monochrome/low-contrast so the UI falls back
+/// to the neutral theme accent.
+pub fn sample_spot_color(img: &DynamicImage) -> Option<String> {
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let step_x = (w / 24).max(1);
+    let step_y = (h / 24).max(1);
+
+    let mut best_score: f32 = 0.0;
+    let mut best_rgb: Option<(u8, u8, u8)> = None;
+
+    for y in (0..h).step_by(step_y as usize) {
+        for x in (0..w).step_by(step_x as usize) {
+            let p = img.get_pixel(x, y);
+            let r = f32::from(p[0]) / 255.0;
+            let g = f32::from(p[1]) / 255.0;
+            let b = f32::from(p[2]) / 255.0;
+            let max = r.max(g).max(b);
+            let min = r.min(g).min(b);
+            let delta = max - min;
+            if delta < 0.25 {
+                continue;
+            }
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            // Require legible brightness on charcoal #111111 background
+            if !(0.28..=0.85).contains(&luma) {
+                continue;
+            }
+            let sat = if max > 0.0 { delta / max } else { 0.0 };
+            let score = sat * (1.0 - (luma - 0.58).abs());
+            if score > best_score {
+                best_score = score;
+                best_rgb = Some((p[0], p[1], p[2]));
+            }
+        }
+    }
+
+    best_rgb.map(|(r, g, b)| format!("#{r:02x}{g:02x}{b:02x}"))
+}
+
+pub fn mime_for_image_format(fmt: ImageFormat) -> &'static str {
+    match fmt {
+        ImageFormat::Jpeg => "image/jpeg",
+        ImageFormat::Png => "image/png",
+        ImageFormat::WebP => "image/webp",
+        ImageFormat::Gif => "image/gif",
+        ImageFormat::Bmp => "image/bmp",
+        ImageFormat::Avif => "image/avif",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_zip_slip_paths() {
+        assert!(!is_safe_archive_path("../evil.jpg"));
+        assert!(!is_safe_archive_path("a/../../evil.jpg"));
+        assert!(!is_safe_archive_path("/etc/passwd"));
+        assert!(!is_safe_archive_path(r"C:\Windows\win.ini"));
+        assert!(!is_safe_archive_path("bad\0name.png"));
+        assert!(is_safe_archive_path("chapter 01/page_001.jpg"));
+    }
+
+    #[test]
+    fn enforces_bounded_read() {
+        let data = vec![1u8; 100];
+        assert!(read_bounded(Cursor::new(&data), 100).is_ok());
+        assert!(matches!(
+            read_bounded(Cursor::new(&data), 50),
+            Err(FormatError::SecurityLimit(_))
+        ));
+    }
+}

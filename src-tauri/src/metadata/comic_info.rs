@@ -35,10 +35,10 @@ pub fn parse_comic_info_xml(xml_bytes: &[u8]) -> Option<ComicInfo> {
     let xml_str = std::str::from_utf8(slice).ok()?;
 
     let mut reader = Reader::from_str(xml_str);
-    reader.config_mut().trim_text(true);
 
     let mut info = ComicInfo::default();
     let mut current_tag: Option<String> = None;
+    let mut tag_buf = String::new();
     let mut saw_root = false;
 
     loop {
@@ -49,45 +49,50 @@ pub fn parse_comic_info_xml(xml_bytes: &[u8]) -> Option<ComicInfo> {
                     saw_root = true;
                 } else {
                     current_tag = Some(name);
+                    tag_buf.clear();
                 }
             }
-            Ok(Event::End(_)) => {
-                current_tag = None;
+            Ok(Event::Text(e)) if current_tag.is_some() => {
+                tag_buf.push_str(&e.xml10_content());
             }
-            Ok(Event::Text(e)) => {
-                if let Some(ref tag) = current_tag {
-                    let raw = e.xml10_content();
-                    let decoded = quick_xml::escape::unescape(&raw)
-                        .map(|c| c.into_owned())
-                        .unwrap_or_else(|_| raw.into_owned());
-                    let val = decoded.trim();
-                    if val.is_empty() {
-                        continue;
-                    }
-                    match tag.to_ascii_lowercase().as_str() {
-                        "title" => info.title = Some(val.to_string()),
-                        "series" => info.series = Some(val.to_string()),
-                        "number" => info.issue_number = Some(val.to_string()),
-                        "year" => {
-                            if let Ok(y) = val.parse::<i32>() {
-                                if (1800..=2200).contains(&y) {
-                                    info.year = Some(y);
+            Ok(Event::GeneralRef(e)) if current_tag.is_some() => {
+                let raw = e.xml10_content();
+                let entity = format!("&{raw};");
+                let decoded = quick_xml::escape::unescape(&entity)
+                    .map(|c| c.into_owned())
+                    .unwrap_or(entity);
+                tag_buf.push_str(&decoded);
+            }
+            Ok(Event::End(_)) => {
+                if let Some(tag) = current_tag.take() {
+                    let val = tag_buf.trim();
+                    if !val.is_empty() {
+                        match tag.to_ascii_lowercase().as_str() {
+                            "title" => info.title = Some(val.to_string()),
+                            "series" => info.series = Some(val.to_string()),
+                            "number" => info.issue_number = Some(val.to_string()),
+                            "year" => {
+                                if let Ok(y) = val.parse::<i32>() {
+                                    if (1800..=2200).contains(&y) {
+                                        info.year = Some(y);
+                                    }
                                 }
                             }
-                        }
-                        "pagecount" => {
-                            if let Ok(c) = val.parse::<u32>() {
-                                info.page_count = Some(c);
+                            "pagecount" => {
+                                if let Ok(c) = val.parse::<u32>() {
+                                    info.page_count = Some(c);
+                                }
                             }
+                            "writer" => info.writer = Some(val.to_string()),
+                            "summary" => info.summary = Some(val.to_string()),
+                            "manga" => {
+                                let lower = val.to_ascii_lowercase();
+                                info.manga_rtl = lower == "yes" || lower == "yesandrighttoleft";
+                            }
+                            _ => {}
                         }
-                        "writer" => info.writer = Some(val.to_string()),
-                        "summary" => info.summary = Some(val.to_string()),
-                        "manga" => {
-                            let lower = val.to_ascii_lowercase();
-                            info.manga_rtl = lower == "yes" || lower == "yesandrighttoleft";
-                        }
-                        _ => {}
                     }
+                    tag_buf.clear();
                 }
             }
             Ok(Event::Eof) => break,

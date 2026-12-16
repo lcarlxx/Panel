@@ -22,7 +22,8 @@
 │       ├── logging.rs          # Bounded local file logger + recent-logs reader
 │       ├── platform/mod.rs     # Isolated OS-specific helpers (Windows first)
 │       ├── db/                 # SQLite library DB, versioned migrations, models, hashing
-│       └── metadata/           # ComicInfo.xml parser, filename parser, natural sort
+│       ├── metadata/           # ComicInfo.xml parser, filename parser, natural sort
+│       └── formats/            # Hostile-safe CBZ/CBR/CB7/CBT/CBA/PDF/EPUB/TXT decoders
 ├── ARCHITECTURE.md             # This file
 ├── PROGRESS.md                 # Current status, bugs, next 3 tasks
 ├── TOUCH_TEST_CHECKLIST.md     # Manual touchscreen verification checklist

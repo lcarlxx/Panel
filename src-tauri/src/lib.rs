@@ -1,4 +1,5 @@
 pub mod db;
+pub mod formats;
 pub mod logging;
 pub mod metadata;
 pub mod platform;

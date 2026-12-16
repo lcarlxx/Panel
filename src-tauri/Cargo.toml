@@ -29,7 +29,20 @@ parking_lot = "=0.13.0"
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
 sha2 = "=0.11.3"
 quick-xml = "=0.42.0"
+zip = { version = "=9.9.0", default-features = false, features = ["deflate", "bzip2"] }
+tar = "=0.4.47"
+sevenz-rust2 = "=0.28.0"
+unrar = "=0.5.8"
+unarc-rs = { version = "=0.8.1", default-features = false }
+pdfium-render = "=0.9.7"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
 unwrap_used = "warn"
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
