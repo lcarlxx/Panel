@@ -11,7 +11,11 @@
 ├── src/                        # React + TypeScript + Vite frontend
 │   ├── main.tsx                # Entry point
 │   ├── App.tsx                 # Top-level shell (Library / Reader / Settings)
-│   └── styles/tokens.css       # CSS variables (comic, high-contrast, light themes)
+│   ├── types/panel.ts          # Shared TypeScript DTOs matching Rust IPC models
+│   ├── i18n/                   # Externalized UI strings (English complete)
+│   ├── lib/                    # Tauri IPC bridge, panel:// URL helpers, metadata formatting
+│   ├── components/library/     # LibraryView, ComicCard, DuplicatesModal
+│   └── styles/                 # CSS variables (tokens.css) + print-comic UI styles (app.css)
 ├── src-tauri/                  # Rust + Tauri 2 backend
 │   ├── tauri.conf.json         # App identity, strict CSP, Windows associations, bundler
 │   ├── capabilities/           # Least-privilege Tauri 2 capability definitions

@@ -1,0 +1,76 @@
+import type { DuplicateGroup } from "../../types/panel";
+import { translate } from "../../i18n";
+
+interface DuplicatesModalProps {
+  groups: DuplicateGroup[];
+  lang: string;
+  onRemoveEntry: (comicId: number) => void;
+  onClose: () => void;
+}
+
+export function DuplicatesModal({
+  groups,
+  lang,
+  onRemoveEntry,
+  onClose,
+}: DuplicatesModalProps) {
+  return (
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="duplicates-modal-title"
+    >
+      <div className="modal-panel">
+        <div className="modal-header">
+          <h2 id="duplicates-modal-title">{translate(lang, "duplicatesTitle")}</h2>
+          <button type="button" className="btn" onClick={onClose}>
+            {translate(lang, "close")}
+          </button>
+        </div>
+
+        <div className="modal-body">
+          <p style={{ margin: 0, color: "var(--text-secondary)", lineHeight: 1.45 }}>
+            {translate(lang, "duplicatesIntro")}
+          </p>
+
+          {groups.length === 0 ? (
+            <p style={{ margin: 0, fontFamily: "var(--font-mono)" }}>
+              {translate(lang, "duplicatesNone")}
+            </p>
+          ) : (
+            groups.map((group) => (
+              <div key={group.contentHash} className="modal-section">
+                <h3>SHA-256 · {group.contentHash.slice(0, 12)}</h3>
+                {group.comics.map((comic) => (
+                  <div key={comic.id} className="field-row">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 700 }}>{comic.title}</div>
+                      <div
+                        style={{
+                          fontFamily: "var(--font-mono)",
+                          fontSize: "0.76rem",
+                          color: "var(--text-secondary)",
+                          wordBreak: "break-all",
+                        }}
+                      >
+                        {comic.path}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      onClick={() => onRemoveEntry(comic.id)}
+                    >
+                      {translate(lang, "removeFromLibrary")}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
