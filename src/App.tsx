@@ -9,15 +9,19 @@ import {
   type LibraryFilterStatus,
   type LibrarySortBy,
   type LibraryViewMode,
+  type ReadingArcRecord,
   type TagRecord,
 } from "./types/panel";
 import {
   addFolder,
+  createArc,
   createCollection,
+  deleteArc,
   deleteCollection,
   findDuplicates,
   getSettings,
   isTauriRuntime,
+  listArcs,
   listCollections,
   listComics,
   listFolders,
@@ -33,10 +37,13 @@ import {
   removeFolder,
   saveSettings,
   scanAllFolders,
+  setArcComics,
   takeLaunchFiles,
 } from "./lib/tauri";
 import { translate } from "./i18n";
 import { LibraryView } from "./components/library/LibraryView";
+import { LongboxView } from "./components/library/LongboxView";
+import { ArcStrip } from "./components/library/ArcStrip";
 import { DuplicatesModal } from "./components/library/DuplicatesModal";
 import { InstantPeekModal } from "./components/library/InstantPeekModal";
 import { ReaderView } from "./components/reader/ReaderView";
@@ -48,6 +55,7 @@ export default function App() {
   const [comics, setComics] = useState<ComicRecord[]>([]);
   const [tags, setTags] = useState<TagRecord[]>([]);
   const [collections, setCollections] = useState<CollectionRecord[]>([]);
+  const [arcs, setArcs] = useState<ReadingArcRecord[]>([]);
   const [duplicates, setDuplicates] = useState<DuplicateGroup[]>([]);
   const [thumbVersions, setThumbVersions] = useState<Record<number, number>>({});
 
@@ -92,26 +100,29 @@ export default function App() {
   const refreshLibrary = useCallback(async () => {
     if (!isTauriRuntime()) return;
     try {
-      const [folderList, comicList, dupGroups, tagList, collectionList] = await Promise.all([
-        listFolders(),
-        listComics({
-          sortBy,
-          sortDir,
-          filterStatus,
-          folderId: selectedFolderId,
-          tagId: selectedTagId,
-          collectionId: selectedCollectionId,
-          search,
-        }),
-        findDuplicates(),
-        listTags(),
-        listCollections(),
-      ]);
+      const [folderList, comicList, dupGroups, tagList, collectionList, arcList] =
+        await Promise.all([
+          listFolders(),
+          listComics({
+            sortBy,
+            sortDir,
+            filterStatus,
+            folderId: selectedFolderId,
+            tagId: selectedTagId,
+            collectionId: selectedCollectionId,
+            search,
+          }),
+          findDuplicates(),
+          listTags(),
+          listCollections(),
+          listArcs(),
+        ]);
       setFolders(folderList);
       setComics(comicList);
       setDuplicates(dupGroups);
       setTags(tagList);
       setCollections(collectionList);
+      setArcs(arcList);
 
       const pendingThumbIds = comicList
         .filter(
@@ -361,6 +372,69 @@ export default function App() {
     }
   };
 
+  const handleCreateArc = async (name: string) => {
+    if (!isTauriRuntime()) {
+      setArcs((prev) => [
+        {
+          id: Date.now(),
+          name,
+          description: null,
+          createdAt: Date.now(),
+          comics: [],
+          completedCount: 0,
+          totalCount: 0,
+        },
+        ...prev,
+      ]);
+      return;
+    }
+    try {
+      await createArc(name);
+      await refreshLibrary();
+    } catch (err) {
+      notify(String(err));
+    }
+  };
+
+  const handleDeleteArc = async (arcId: number) => {
+    if (!isTauriRuntime()) {
+      setArcs((prev) => prev.filter((a) => a.id !== arcId));
+      return;
+    }
+    try {
+      await deleteArc(arcId);
+      await refreshLibrary();
+    } catch (err) {
+      notify(String(err));
+    }
+  };
+
+  const handleUpdateArcComics = async (arcId: number, comicIds: number[]) => {
+    if (!isTauriRuntime()) {
+      setArcs((prev) =>
+        prev.map((a) => {
+          if (a.id !== arcId) return a;
+          const ordered = comicIds
+            .map((id) => comics.find((c) => c.id === id))
+            .filter((c): c is ComicRecord => Boolean(c));
+          return {
+            ...a,
+            comics: ordered,
+            totalCount: ordered.length,
+            completedCount: ordered.filter((c) => c.readStatus === "completed").length,
+          };
+        }),
+      );
+      return;
+    }
+    try {
+      await setArcComics(arcId, comicIds);
+      await refreshLibrary();
+    } catch (err) {
+      notify(String(err));
+    }
+  };
+
   const handleProgressUpdated = useCallback((updated: ComicRecord) => {
     setComics((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
     setActiveComic((prev) => (prev && prev.id === updated.id ? updated : prev));
@@ -397,6 +471,28 @@ export default function App() {
           selectedCollectionId={selectedCollectionId}
           duplicateCount={duplicates.length}
           thumbVersions={thumbVersions}
+          longboxContent={
+            <LongboxView
+              comics={comics}
+              lang={lang}
+              thumbVersions={thumbVersions}
+              onOpenComic={(c) => handleOpenComic(c)}
+              onPeekComic={(c) => setPeekComic(c)}
+            />
+          }
+          arcStripContent={
+            comics.length > 0 || arcs.length > 0 ? (
+              <ArcStrip
+                arcs={arcs}
+                allComics={comics}
+                lang={lang}
+                onCreateArc={(name) => void handleCreateArc(name)}
+                onDeleteArc={(id) => void handleDeleteArc(id)}
+                onUpdateArcComics={(arcId, ids) => void handleUpdateArcComics(arcId, ids)}
+                onOpenComic={(c) => handleOpenComic(c)}
+              />
+            ) : undefined
+          }
           onSearchChange={setSearch}
           onFilterChange={setFilterStatus}
           onSortByChange={setSortBy}

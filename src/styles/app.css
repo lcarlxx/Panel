@@ -679,3 +679,241 @@
   object-fit: cover;
   display: block;
 }
+
+/* Phase 2: Longbox Perspective View */
+.longbox-shell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: 1.5rem 1rem 2rem;
+  outline: none;
+}
+
+.longbox-stage {
+  position: relative;
+  width: min(320px, 82vw);
+  height: 440px;
+  perspective: 1100px;
+  transform-style: preserve-3d;
+  margin-top: 3.5rem;
+}
+
+.longbox-slab {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  cursor: pointer;
+  transition: transform 180ms var(--motion-step), opacity 180ms var(--motion-step);
+}
+
+.longbox-slab.is-front:hover {
+  transform: translate3d(14px, -6px, 12px) rotateY(-18deg) !important;
+}
+
+.longbox-cover {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border: var(--border-width) solid var(--ink-border);
+  background: var(--bg-surface);
+  box-shadow: 6px 6px 0 #000000;
+  overflow: hidden;
+}
+
+.longbox-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.longbox-spine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--spine-w, 10px);
+  transform-origin: left center;
+  transform: rotateY(90deg);
+  background: var(--card-accent, var(--accent));
+  color: var(--accent-ink);
+  border: var(--border-width) solid var(--ink-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.longbox-spine span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  white-space: nowrap;
+  padding: 0.35rem 0;
+}
+
+.longbox-hud {
+  width: min(640px, 100%);
+  padding: 0.9rem 1.1rem;
+  border: var(--border-width) solid var(--ink-border);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-offset);
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.longbox-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Phase 2: Arc Strip Reading-Order Timeline */
+.arc-strip-panel {
+  margin-bottom: 1.25rem;
+  padding: 0.75rem 1rem;
+  border: var(--border-width) solid var(--ink-border);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-offset);
+}
+
+.arc-strip-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.arc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  margin-top: 0.75rem;
+}
+
+.arc-card {
+  padding: 0.75rem;
+  border: var(--border-width) solid var(--ink-subtle);
+  background: var(--bg-canvas);
+}
+
+.arc-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.arc-card-title {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  text-transform: uppercase;
+}
+
+.arc-progress-track {
+  height: 4px;
+  width: 100%;
+  background: var(--ink-subtle);
+  margin: 0.5rem 0 0.75rem;
+}
+
+.arc-progress-fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+.arc-timeline {
+  display: flex;
+  align-items: flex-start;
+  overflow-x: auto;
+  padding-bottom: 0.35rem;
+}
+
+.arc-node-wrap {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.arc-connector {
+  width: 24px;
+  height: 2px;
+  background: var(--ink-border);
+  margin: 0 0.25rem 1.8rem;
+}
+
+.arc-node {
+  width: 88px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.arc-node-btn {
+  position: relative;
+  width: 84px;
+  height: 122px;
+  padding: 0;
+  border: var(--border-width) solid var(--ink-border);
+  background: var(--bg-surface);
+  box-shadow: 3px 3px 0 #000000;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.arc-node.completed .arc-node-btn {
+  border-color: var(--accent);
+}
+
+.arc-node-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.arc-node-text {
+  display: block;
+  padding: 0.4rem;
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  color: var(--text-primary);
+}
+
+.arc-step-badge {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  padding: 0.05rem 0.3rem;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 800;
+  border: 1px solid #000000;
+}
+
+.arc-node-label {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.arc-node-edit-row {
+  display: flex;
+  gap: 0.25rem;
+}
