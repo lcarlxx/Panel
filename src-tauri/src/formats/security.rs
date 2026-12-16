@@ -121,9 +121,34 @@ pub fn create_thumbnail_and_accent(
     Ok((out.into_inner(), accent))
 }
 
-/// Samples a vibrant, readable high-contrast accent color from a cover thumbnail.
-/// Returns `None` if the cover is nearly monochrome/low-contrast so the UI falls back
-/// to the neutral theme accent.
+/// Computes WCAG 2.1 relative luminance for an sRGB color.
+fn relative_luminance(r: u8, g: u8, b: u8) -> f64 {
+    fn channel(c: u8) -> f64 {
+        let s = f64::from(c) / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+/// Computes WCAG contrast ratio against deep matte charcoal `#111111`.
+pub fn contrast_against_charcoal(r: u8, g: u8, b: u8) -> f64 {
+    let l_fg = relative_luminance(r, g, b);
+    let l_bg = relative_luminance(0x11, 0x11, 0x11);
+    let (hi, lo) = if l_fg >= l_bg {
+        (l_fg, l_bg)
+    } else {
+        (l_bg, l_fg)
+    };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Samples a vibrant, WCAG AA high-contrast (>= 4.5:1 on `#111111`) accent color
+/// from a cover thumbnail. Returns `None` if the cover is monochrome or low-contrast
+/// so the UI falls back cleanly to the neutral theme accent.
 pub fn sample_spot_color(img: &DynamicImage) -> Option<String> {
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 {
@@ -144,16 +169,15 @@ pub fn sample_spot_color(img: &DynamicImage) -> Option<String> {
             let max = r.max(g).max(b);
             let min = r.min(g).min(b);
             let delta = max - min;
-            if delta < 0.25 {
+            if delta < 0.28 {
                 continue;
             }
             let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            // Require legible brightness on charcoal #111111 background
-            if !(0.28..=0.85).contains(&luma) {
+            if !(0.24..=0.88).contains(&luma) {
                 continue;
             }
             let sat = if max > 0.0 { delta / max } else { 0.0 };
-            let score = sat * (1.0 - (luma - 0.58).abs());
+            let score = sat * (1.0 - (luma - 0.6).abs());
             if score > best_score {
                 best_score = score;
                 best_rgb = Some((p[0], p[1], p[2]));
@@ -161,7 +185,23 @@ pub fn sample_spot_color(img: &DynamicImage) -> Option<String> {
         }
     }
 
-    best_rgb.map(|(r, g, b)| format!("#{r:02x}{g:02x}{b:02x}"))
+    let (mut r, mut g, mut b) = best_rgb?;
+    // Gently brighten toward white if needed so the sampled spot color meets WCAG AA (>= 4.5:1)
+    // against `#111111` charcoal.
+    for _ in 0..8 {
+        if contrast_against_charcoal(r, g, b) >= 4.5 {
+            break;
+        }
+        r = r.saturating_add(((255 - r) / 4).max(8));
+        g = g.saturating_add(((255 - g) / 4).max(8));
+        b = b.saturating_add(((255 - b) / 4).max(8));
+    }
+
+    if contrast_against_charcoal(r, g, b) < 4.5 {
+        return None;
+    }
+
+    Some(format!("#{r:02x}{g:02x}{b:02x}"))
 }
 
 pub fn mime_for_image_format(fmt: ImageFormat) -> &'static str {
@@ -198,5 +238,28 @@ mod tests {
             read_bounded(Cursor::new(&data), 50),
             Err(FormatError::SecurityLimit(_))
         ));
+    }
+
+    #[test]
+    fn sampled_spot_color_meets_wcag_aa_contrast_or_falls_back() {
+        // Monochrome gray cover -> falls back to None
+        let mono = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            32,
+            32,
+            image::Rgb([90, 90, 90]),
+        ));
+        assert!(sample_spot_color(&mono).is_none());
+
+        // Vibrant dark-ish crimson cover -> brightened to meet >= 4.5:1 on #111111
+        let crimson = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            32,
+            32,
+            image::Rgb([180, 35, 35]),
+        ));
+        let hex = sample_spot_color(&crimson).expect("should sample vibrant color");
+        let r = u8::from_str_radix(&hex[1..3], 16).expect("r");
+        let g = u8::from_str_radix(&hex[3..5], 16).expect("g");
+        let b = u8::from_str_radix(&hex[5..7], 16).expect("b");
+        assert!(contrast_against_charcoal(r, g, b) >= 4.5);
     }
 }

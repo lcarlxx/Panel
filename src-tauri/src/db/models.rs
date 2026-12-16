@@ -162,13 +162,15 @@ pub struct LibraryQuery {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub theme: String,
     pub text_scale: f64,
     pub default_layout: String,
     pub default_fit_mode: String,
     pub default_reading_direction: String,
+    pub default_paper_stock: String,
+    pub spot_color_sampling: bool,
     pub touch_sensitivity: f64,
     pub language: String,
     pub check_updates_prompt: bool,
@@ -182,6 +184,8 @@ impl Default for AppSettings {
             default_layout: "single".to_string(),
             default_fit_mode: "fit-height".to_string(),
             default_reading_direction: "ltr".to_string(),
+            default_paper_stock: "raw".to_string(),
+            spot_color_sampling: true,
             touch_sensitivity: 1.0,
             language: "en".to_string(),
             check_updates_prompt: true,
