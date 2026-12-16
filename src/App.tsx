@@ -88,14 +88,15 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [toast]);
 
-  // Apply theme & accessible text scaling to document root
+  // Apply theme, accessible text scaling, and document language to root
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", settings.theme);
+    document.documentElement.setAttribute("lang", settings.language);
     document.documentElement.style.setProperty(
       "--text-scale",
       String(settings.textScale),
     );
-  }, [settings.theme, settings.textScale]);
+  }, [settings.language, settings.theme, settings.textScale]);
 
   const refreshLibrary = useCallback(async () => {
     if (!isTauriRuntime()) return;

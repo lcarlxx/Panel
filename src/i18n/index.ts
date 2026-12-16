@@ -1,7 +1,13 @@
 import { en, type TranslationBundle, type TranslationKey } from "./en";
+import { es } from "./es";
+import { fr } from "./fr";
+import { ja } from "./ja";
 
-const bundles: Record<string, TranslationBundle> = {
+export const TRANSLATION_BUNDLES: Record<string, TranslationBundle> = {
   en,
+  es,
+  fr,
+  ja,
 };
 
 export interface LanguageOption {
@@ -11,6 +17,9 @@ export interface LanguageOption {
 
 export const AVAILABLE_LANGUAGES: LanguageOption[] = [
   { code: "en", label: "English" },
+  { code: "es", label: "Español" },
+  { code: "fr", label: "Français" },
+  { code: "ja", label: "日本語" },
 ];
 
 export function translate(
@@ -18,7 +27,7 @@ export function translate(
   key: TranslationKey,
   params?: Record<string, string | number>,
 ): string {
-  const bundle = bundles[lang] ?? bundles.en;
+  const bundle = TRANSLATION_BUNDLES[lang] ?? TRANSLATION_BUNDLES.en;
   let value = bundle[key] ?? en[key];
   if (params) {
     for (const [k, v] of Object.entries(params)) {
