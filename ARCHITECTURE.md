@@ -15,7 +15,8 @@
 │   ├── i18n/                   # Externalized UI strings (English complete)
 │   ├── lib/                    # Tauri IPC bridge, panel:// URL helpers, metadata formatting
 │   ├── components/library/     # LibraryView, ComicCard, DuplicatesModal
-│   └── styles/                 # CSS variables (tokens.css) + print-comic UI styles (app.css)
+│   ├── components/reader/      # ReaderView, Filmstrip, ThumbArcMenu, TextReaderPane, ShortcutsModal
+│   └── styles/                 # CSS variables (tokens.css), Library (app.css), Reader (reader.css)
 ├── src-tauri/                  # Rust + Tauri 2 backend
 │   ├── tauri.conf.json         # App identity, strict CSP, Windows associations, bundler
 │   ├── capabilities/           # Least-privilege Tauri 2 capability definitions
