@@ -1,0 +1,20 @@
+# Rust / Tauri
+/src-tauri/target/
+/src-tauri/gen/
+**/*.rs.bk
+
+# Node / Frontend
+/node_modules/
+/dist/
+/coverage/
+
+# Local runtime / IDE / OS
+.DS_Store
+Thumbs.db
+*.log
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Optional local native PDFium DLL (downloaded by scripts/CI, not committed)
+/src-tauri/libs/

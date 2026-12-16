@@ -1,0 +1,52 @@
+//! Platform-specific integration hooks.
+//!
+//! Keep all OS-specific code isolated here so Linux and macOS targets can be
+//! added cleanly in later releases.
+
+use tauri::AppHandle;
+
+/// Normalize paths on Windows to handle long paths and Unicode cleanly.
+pub fn normalize_fs_path(path: &std::path::Path) -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        // Strip extended-length UNC prefix (`\\?\`) for display/DB keys while
+        // preserving full Unicode fidelity.
+        let s = path.to_string_lossy();
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            return std::path::PathBuf::from(stripped);
+        }
+        path.to_path_buf()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        path.to_path_buf()
+    }
+}
+
+/// Apply OS-specific window defaults (e.g., Windows dark title bar / DPI readiness).
+pub fn configure_main_window(_app: &AppHandle) {
+    // High-DPI awareness is enabled by default in Tauri 2 on Windows via the
+    // embedded application manifest (PerMonitorV2).
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_fs_path;
+    use std::path::Path;
+
+    #[test]
+    fn preserves_unicode_paths() {
+        let p = Path::new(r"C:\Comics\日本語\issue_01.cbz");
+        assert_eq!(normalize_fs_path(p), p);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn strips_verbatim_prefix_on_windows() {
+        let p = Path::new(r"\\?\C:\Comics\LongPath\issue.cbz");
+        assert_eq!(
+            normalize_fs_path(p),
+            Path::new(r"C:\Comics\LongPath\issue.cbz")
+        );
+    }
+}
