@@ -2,19 +2,26 @@ import { useCallback, useEffect, useState } from "react";
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
+  type CollectionRecord,
   type ComicRecord,
   type DuplicateGroup,
   type FolderRecord,
   type LibraryFilterStatus,
   type LibrarySortBy,
+  type LibraryViewMode,
+  type TagRecord,
 } from "./types/panel";
 import {
   addFolder,
+  createCollection,
+  deleteCollection,
   findDuplicates,
   getSettings,
   isTauriRuntime,
+  listCollections,
   listComics,
   listFolders,
+  listTags,
   listenDragDrop,
   listenLibraryUpdated,
   listenOpenPaths,
@@ -31,6 +38,7 @@ import {
 import { translate } from "./i18n";
 import { LibraryView } from "./components/library/LibraryView";
 import { DuplicatesModal } from "./components/library/DuplicatesModal";
+import { InstantPeekModal } from "./components/library/InstantPeekModal";
 import { ReaderView } from "./components/reader/ReaderView";
 import { SettingsModal } from "./components/settings/SettingsModal";
 
@@ -38,6 +46,8 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [folders, setFolders] = useState<FolderRecord[]>([]);
   const [comics, setComics] = useState<ComicRecord[]>([]);
+  const [tags, setTags] = useState<TagRecord[]>([]);
+  const [collections, setCollections] = useState<CollectionRecord[]>([]);
   const [duplicates, setDuplicates] = useState<DuplicateGroup[]>([]);
   const [thumbVersions, setThumbVersions] = useState<Record<number, number>>({});
 
@@ -45,9 +55,13 @@ export default function App() {
   const [filterStatus, setFilterStatus] = useState<LibraryFilterStatus>("all");
   const [sortBy, setSortBy] = useState<LibrarySortBy>("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [viewMode, setViewMode] = useState<LibraryViewMode>("grid");
   const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
+  const [selectedTagId, setSelectedTagId] = useState<number | null>(null);
+  const [selectedCollectionId, setSelectedCollectionId] = useState<number | null>(null);
 
   const [activeComic, setActiveComic] = useState<ComicRecord | null>(null);
+  const [peekComic, setPeekComic] = useState<ComicRecord | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showDuplicates, setShowDuplicates] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -78,20 +92,26 @@ export default function App() {
   const refreshLibrary = useCallback(async () => {
     if (!isTauriRuntime()) return;
     try {
-      const [folderList, comicList, dupGroups] = await Promise.all([
+      const [folderList, comicList, dupGroups, tagList, collectionList] = await Promise.all([
         listFolders(),
         listComics({
           sortBy,
           sortDir,
           filterStatus,
           folderId: selectedFolderId,
+          tagId: selectedTagId,
+          collectionId: selectedCollectionId,
           search,
         }),
         findDuplicates(),
+        listTags(),
+        listCollections(),
       ]);
       setFolders(folderList);
       setComics(comicList);
       setDuplicates(dupGroups);
+      setTags(tagList);
+      setCollections(collectionList);
 
       const pendingThumbIds = comicList
         .filter(
@@ -109,7 +129,16 @@ export default function App() {
     } catch (err) {
       notify(String(err));
     }
-  }, [filterStatus, notify, search, selectedFolderId, sortBy, sortDir]);
+  }, [
+    filterStatus,
+    notify,
+    search,
+    selectedCollectionId,
+    selectedFolderId,
+    selectedTagId,
+    sortBy,
+    sortDir,
+  ]);
 
   const handleOpenExternalPaths = useCallback(
     async (paths: string[]) => {
@@ -282,7 +311,7 @@ export default function App() {
     }
   };
 
-  const handleOpenComic = (comic: ComicRecord) => {
+  const handleOpenComic = (comic: ComicRecord, startPage?: number) => {
     if (comic.isMissing) {
       notify(
         `"${comic.title}" is currently missing on disk (${comic.path}). Reconnect the drive or rescan to re-link without losing reading progress.`,
@@ -293,7 +322,43 @@ export default function App() {
       notify(`${comic.title}: ${comic.errorMessage}`);
       return;
     }
-    setActiveComic(comic);
+    if (typeof startPage === "number") {
+      setActiveComic({ ...comic, currentPage: startPage });
+    } else {
+      setActiveComic(comic);
+    }
+  };
+
+  const handleCreateCollection = async (name: string) => {
+    if (!isTauriRuntime()) {
+      setCollections((prev) => [
+        ...prev,
+        { id: Date.now(), name, description: null, comicCount: 0, createdAt: Date.now() },
+      ]);
+      return;
+    }
+    try {
+      await createCollection(name);
+      await refreshLibrary();
+    } catch (err) {
+      notify(String(err));
+    }
+  };
+
+  const handleDeleteCollection = async (collectionId: number) => {
+    if (selectedCollectionId === collectionId) {
+      setSelectedCollectionId(null);
+    }
+    if (!isTauriRuntime()) {
+      setCollections((prev) => prev.filter((c) => c.id !== collectionId));
+      return;
+    }
+    try {
+      await deleteCollection(collectionId);
+      await refreshLibrary();
+    } catch (err) {
+      notify(String(err));
+    }
   };
 
   const handleProgressUpdated = useCallback((updated: ComicRecord) => {
@@ -318,25 +383,47 @@ export default function App() {
         <LibraryView
           comics={comics}
           folders={folders}
+          tags={tags}
+          collections={collections}
           lang={lang}
           isScanning={isScanning}
           search={search}
           filterStatus={filterStatus}
           sortBy={sortBy}
           sortDir={sortDir}
+          viewMode={viewMode}
           selectedFolderId={selectedFolderId}
+          selectedTagId={selectedTagId}
+          selectedCollectionId={selectedCollectionId}
           duplicateCount={duplicates.length}
           thumbVersions={thumbVersions}
           onSearchChange={setSearch}
           onFilterChange={setFilterStatus}
           onSortByChange={setSortBy}
           onToggleSortDir={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+          onViewModeChange={setViewMode}
           onSelectFolder={setSelectedFolderId}
+          onSelectTag={setSelectedTagId}
+          onSelectCollection={setSelectedCollectionId}
+          onCreateCollection={(name) => void handleCreateCollection(name)}
+          onDeleteCollection={(id) => void handleDeleteCollection(id)}
           onAddFolder={() => void handleAddFolder()}
           onRescan={() => void handleRescan()}
           onOpenDuplicates={() => setShowDuplicates(true)}
           onOpenSettings={() => setShowSettings(true)}
-          onOpenComic={handleOpenComic}
+          onOpenComic={(c) => handleOpenComic(c)}
+          onPeekComic={(c) => setPeekComic(c)}
+        />
+      )}
+
+      {peekComic && (
+        <InstantPeekModal
+          comic={peekComic}
+          allCollections={collections}
+          lang={lang}
+          onOpenAtPage={(c, pageIdx) => handleOpenComic(c, pageIdx)}
+          onLibraryMutated={() => void refreshLibrary()}
+          onClose={() => setPeekComic(null)}
         />
       )}
 

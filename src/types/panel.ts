@@ -5,6 +5,7 @@ export type ReadingDirection = "ltr" | "rtl";
 export type ReadStatus = "unread" | "reading" | "completed";
 export type LibrarySortBy = "name" | "date_added" | "last_read";
 export type LibraryFilterStatus = "all" | "unread" | "reading" | "completed" | "errors" | "missing";
+export type LibraryViewMode = "grid" | "longbox";
 
 export interface FolderRecord {
   id: number;
@@ -26,6 +27,9 @@ export interface ComicRecord {
   series: string | null;
   issueNumber: string | null;
   year: number | null;
+  writer: string | null;
+  penciller: string | null;
+  summary: string | null;
   pageCount: number;
   currentPage: number;
   readStatus: ReadStatus;
@@ -63,7 +67,77 @@ export interface LibraryQuery {
   sortDir?: "asc" | "desc";
   filterStatus?: LibraryFilterStatus;
   folderId?: number | null;
+  tagId?: number | null;
+  collectionId?: number | null;
   search?: string;
+}
+
+export interface TagRecord {
+  id: number;
+  name: string;
+  comicCount: number;
+}
+
+export interface CollectionRecord {
+  id: number;
+  name: string;
+  description: string | null;
+  comicCount: number;
+  createdAt: number;
+}
+
+export interface ReadingArcRecord {
+  id: number;
+  name: string;
+  description: string | null;
+  createdAt: number;
+  comics: ComicRecord[];
+  completedCount: number;
+  totalCount: number;
+}
+
+export interface PanelRectRecord {
+  id: number;
+  comicId: number;
+  pageIndex: number;
+  panelOrder: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  source: string;
+}
+
+export interface PanelRectInput {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  source?: string;
+}
+
+export interface PageTickRecord {
+  id: number;
+  comicId: number;
+  pageIndex: number;
+  title: string;
+  kind: "chapter" | "splash" | string;
+}
+
+export interface TextSearchHit {
+  comicId: number;
+  pageIndex: number;
+  snippet: string;
+  source: string;
+}
+
+export interface OcrJobStatus {
+  comicId: number;
+  running: boolean;
+  paused: boolean;
+  indexedPages: number;
+  totalPages: number;
+  lastError: string | null;
 }
 
 export interface PageMetadataDto {

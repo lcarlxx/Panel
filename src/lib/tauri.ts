@@ -5,13 +5,21 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AppSettings,
   BookmarkRecord,
+  CollectionRecord,
   ComicRecord,
   DuplicateGroup,
   FolderRecord,
   LibraryQuery,
+  OcrJobStatus,
   PageMetadataDto,
+  PageTickRecord,
+  PanelRectInput,
+  PanelRectRecord,
+  ReadingArcRecord,
   ScanReport,
+  TagRecord,
   TextChapterDto,
+  TextSearchHit,
 } from "../types/panel";
 
 export function isTauriRuntime(): boolean {
@@ -253,4 +261,136 @@ export async function listenDragDrop(
       cb({ type: "leave", paths: [] });
     }
   });
+}
+
+// ── Phase 2 IPC Bridge ───────────────────────────────────────────────────────
+
+export async function listTags(): Promise<TagRecord[]> {
+  return invoke("list_tags");
+}
+
+export async function getComicTags(comicId: number): Promise<TagRecord[]> {
+  return invoke("get_comic_tags", { comicId });
+}
+
+export async function addTagToComic(comicId: number, tagName: string): Promise<TagRecord> {
+  return invoke("add_tag_to_comic", { comicId, tagName });
+}
+
+export async function removeTagFromComic(comicId: number, tagId: number): Promise<void> {
+  return invoke("remove_tag_from_comic", { comicId, tagId });
+}
+
+export async function deleteTag(tagId: number): Promise<void> {
+  return invoke("delete_tag", { tagId });
+}
+
+export async function listCollections(): Promise<CollectionRecord[]> {
+  return invoke("list_collections");
+}
+
+export async function createCollection(
+  name: string,
+  description?: string,
+): Promise<CollectionRecord> {
+  return invoke("create_collection", { name, description: description ?? null });
+}
+
+export async function deleteCollection(collectionId: number): Promise<void> {
+  return invoke("delete_collection", { collectionId });
+}
+
+export async function addComicToCollection(collectionId: number, comicId: number): Promise<void> {
+  return invoke("add_comic_to_collection", { collectionId, comicId });
+}
+
+export async function removeComicFromCollection(
+  collectionId: number,
+  comicId: number,
+): Promise<void> {
+  return invoke("remove_comic_from_collection", { collectionId, comicId });
+}
+
+export async function getComicCollectionIds(comicId: number): Promise<number[]> {
+  return invoke("get_comic_collection_ids", { comicId });
+}
+
+export async function listArcs(): Promise<ReadingArcRecord[]> {
+  return invoke("list_arcs");
+}
+
+export async function createArc(
+  name: string,
+  description?: string,
+): Promise<ReadingArcRecord> {
+  return invoke("create_arc", { name, description: description ?? null });
+}
+
+export async function deleteArc(arcId: number): Promise<void> {
+  return invoke("delete_arc", { arcId });
+}
+
+export async function setArcComics(arcId: number, comicIds: number[]): Promise<void> {
+  return invoke("set_arc_comics", { arcId, comicIds });
+}
+
+export async function getPagePanels(
+  comicId: number,
+  pageIndex: number,
+): Promise<PanelRectRecord[]> {
+  return invoke("get_page_panels", { comicId, pageIndex });
+}
+
+export async function savePagePanels(
+  comicId: number,
+  pageIndex: number,
+  panels: PanelRectInput[],
+): Promise<PanelRectRecord[]> {
+  return invoke("save_page_panels", { comicId, pageIndex, panels });
+}
+
+export async function listPageTicks(comicId: number): Promise<PageTickRecord[]> {
+  return invoke("list_page_ticks", { comicId });
+}
+
+export async function upsertPageTick(
+  comicId: number,
+  pageIndex: number,
+  title: string,
+  kind: string,
+): Promise<void> {
+  return invoke("upsert_page_tick", { comicId, pageIndex, title, kind });
+}
+
+export async function deletePageTick(
+  comicId: number,
+  pageIndex: number,
+  kind: string,
+): Promise<void> {
+  return invoke("delete_page_tick", { comicId, pageIndex, kind });
+}
+
+export async function searchComicText(
+  comicId: number,
+  query: string,
+): Promise<TextSearchHit[]> {
+  return invoke("search_comic_text", { comicId, query });
+}
+
+export async function startTextIndexJob(comicId: number): Promise<OcrJobStatus> {
+  return invoke("start_text_index_job", { comicId });
+}
+
+export async function pauseTextIndexJob(comicId: number): Promise<OcrJobStatus> {
+  return invoke("pause_text_index_job", { comicId });
+}
+
+export async function getTextIndexStatus(comicId: number): Promise<OcrJobStatus> {
+  return invoke("get_text_index_status", { comicId });
+}
+
+export async function listenOcrProgress(
+  cb: (status: OcrJobStatus) => void,
+): Promise<UnlistenFn> {
+  return listen<OcrJobStatus>("panel://ocr-progress", (event) => cb(event.payload));
 }

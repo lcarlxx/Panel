@@ -16,6 +16,9 @@ const sampleComic: ComicRecord = {
   series: "Saga",
   issueNumber: "1",
   year: 2012,
+  writer: "Brian K. Vaughan",
+  penciller: "Fiona Staples",
+  summary: "Two soldiers from opposite sides fall in love.",
   pageCount: 44,
   currentPage: 10,
   readStatus: "reading",
@@ -27,32 +30,48 @@ const sampleComic: ComicRecord = {
   lastReadAt: 1700000100,
 };
 
+const baseProps = {
+  tags: [{ id: 1, name: "SciFi", comicCount: 1 }],
+  collections: [{ id: 1, name: "Favorites", description: null, comicCount: 1, createdAt: 1 }],
+  lang: "en",
+  isScanning: false,
+  search: "",
+  filterStatus: "all" as const,
+  sortBy: "name" as const,
+  sortDir: "asc" as const,
+  viewMode: "grid" as const,
+  selectedFolderId: null,
+  selectedTagId: null,
+  selectedCollectionId: null,
+  duplicateCount: 0,
+  thumbVersions: {},
+  onSearchChange: () => {},
+  onFilterChange: () => {},
+  onSortByChange: () => {},
+  onToggleSortDir: () => {},
+  onViewModeChange: () => {},
+  onSelectFolder: () => {},
+  onSelectTag: () => {},
+  onSelectCollection: () => {},
+  onCreateCollection: () => {},
+  onDeleteCollection: () => {},
+  onAddFolder: () => {},
+  onRescan: () => {},
+  onOpenDuplicates: () => {},
+  onOpenSettings: () => {},
+  onOpenComic: () => {},
+  onPeekComic: () => {},
+};
+
 describe("LibraryView", () => {
   it("shows empty state CTA when no folders exist", () => {
     const onAddFolder = vi.fn();
     render(
       <LibraryView
+        {...baseProps}
         comics={[]}
         folders={[]}
-        lang="en"
-        isScanning={false}
-        search=""
-        filterStatus="all"
-        sortBy="name"
-        sortDir="asc"
-        selectedFolderId={null}
-        duplicateCount={0}
-        thumbVersions={{}}
-        onSearchChange={() => {}}
-        onFilterChange={() => {}}
-        onSortByChange={() => {}}
-        onToggleSortDir={() => {}}
-        onSelectFolder={() => {}}
         onAddFolder={onAddFolder}
-        onRescan={() => {}}
-        onOpenDuplicates={() => {}}
-        onOpenSettings={() => {}}
-        onOpenComic={() => {}}
       />,
     );
     expect(screen.getByText("Your longbox is empty")).toBeTruthy();
@@ -60,36 +79,24 @@ describe("LibraryView", () => {
     expect(onAddFolder).toHaveBeenCalledTimes(1);
   });
 
-  it("renders comic cards and opens a comic on click", () => {
+  it("renders comic cards, opens on click, and triggers Instant Peek on right-click", () => {
     const onOpenComic = vi.fn();
+    const onPeekComic = vi.fn();
     render(
       <LibraryView
+        {...baseProps}
         comics={[sampleComic]}
         folders={[{ id: 1, path: "C:\\Comics", addedAt: 1, lastScannedAt: 2 }]}
-        lang="en"
-        isScanning={false}
-        search=""
-        filterStatus="all"
-        sortBy="name"
-        sortDir="asc"
-        selectedFolderId={null}
-        duplicateCount={0}
-        thumbVersions={{}}
-        onSearchChange={() => {}}
-        onFilterChange={() => {}}
-        onSortByChange={() => {}}
-        onToggleSortDir={() => {}}
-        onSelectFolder={() => {}}
-        onAddFolder={() => {}}
-        onRescan={() => {}}
-        onOpenDuplicates={() => {}}
-        onOpenSettings={() => {}}
         onOpenComic={onOpenComic}
+        onPeekComic={onPeekComic}
       />,
     );
     const card = screen.getByRole("button", { name: "Open Saga #1" });
     expect(screen.getByText("#1 · 2012 · 11/44")).toBeTruthy();
     fireEvent.click(card);
     expect(onOpenComic).toHaveBeenCalledWith(sampleComic);
+
+    fireEvent.contextMenu(card);
+    expect(onPeekComic).toHaveBeenCalledWith(sampleComic);
   });
 });

@@ -1,4 +1,11 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import type { ComicRecord } from "../../types/panel";
 import { coverThumbUrl } from "../../lib/tauri";
 import { formatComicSubmeta, readingProgressPercent } from "../../lib/formatMeta";
@@ -9,17 +16,66 @@ interface ComicCardProps {
   lang: string;
   thumbVersion: number;
   onOpen: (comic: ComicRecord) => void;
+  onPeek?: (comic: ComicRecord) => void;
 }
 
-export function ComicCard({ comic, lang, thumbVersion, onOpen }: ComicCardProps) {
+export function ComicCard({
+  comic,
+  lang,
+  thumbVersion,
+  onOpen,
+  onPeek,
+}: ComicCardProps) {
   const isTextDoc = comic.format === "epub" || comic.format === "txt";
   const hasError = Boolean(comic.errorMessage);
   const [imgLoaded, setImgLoaded] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
 
+  const holdTimerRef = useRef<number | null>(null);
+  const heldRef = useRef(false);
+
   useEffect(() => {
     setImgFailed(false);
   }, [thumbVersion, comic.id]);
+
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+    };
+  }, []);
+
+  const clearHold = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    heldRef.current = false;
+    if (!onPeek) return;
+    clearHold();
+    holdTimerRef.current = window.setTimeout(() => {
+      heldRef.current = true;
+      onPeek(comic);
+    }, 420);
+  };
+
+  const handleContextMenu = (e: ReactMouseEvent<HTMLButtonElement>) => {
+    if (!onPeek) return;
+    e.preventDefault();
+    clearHold();
+    onPeek(comic);
+  };
+
+  const handleClick = () => {
+    if (heldRef.current) {
+      heldRef.current = false;
+      return;
+    }
+    onOpen(comic);
+  };
 
   const progress = readingProgressPercent(comic);
   const submeta = formatComicSubmeta(comic);
@@ -33,7 +89,13 @@ export function ComicCard({ comic, lang, thumbVersion, onOpen }: ComicCardProps)
       type="button"
       className={`comic-card${hasError ? " has-error" : ""}${comic.isMissing ? " is-missing" : ""}`}
       style={cardStyle}
-      onClick={() => onOpen(comic)}
+      onClick={handleClick}
+      onContextMenu={handleContextMenu}
+      onPointerDown={handlePointerDown}
+      onPointerUp={clearHold}
+      onPointerCancel={clearHold}
+      onPointerLeave={clearHold}
+      title={translate(lang, "peekHint")}
       aria-label={translate(lang, "openComicLabel", { title: comic.title })}
     >
       <div className="cover-frame">

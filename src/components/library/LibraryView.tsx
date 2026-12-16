@@ -1,8 +1,12 @@
+import { useState, type ReactNode } from "react";
 import type {
+  CollectionRecord,
   ComicRecord,
   FolderRecord,
   LibraryFilterStatus,
   LibrarySortBy,
+  LibraryViewMode,
+  TagRecord,
 } from "../../types/panel";
 import { translate, type TranslationKey } from "../../i18n";
 import { ComicCard } from "./ComicCard";
@@ -10,25 +14,38 @@ import { ComicCard } from "./ComicCard";
 interface LibraryViewProps {
   comics: ComicRecord[];
   folders: FolderRecord[];
+  tags: TagRecord[];
+  collections: CollectionRecord[];
   lang: string;
   isScanning: boolean;
   search: string;
   filterStatus: LibraryFilterStatus;
   sortBy: LibrarySortBy;
   sortDir: "asc" | "desc";
+  viewMode: LibraryViewMode;
   selectedFolderId: number | null;
+  selectedTagId: number | null;
+  selectedCollectionId: number | null;
   duplicateCount: number;
   thumbVersions: Record<number, number>;
+  longboxContent?: ReactNode;
+  arcStripContent?: ReactNode;
   onSearchChange: (value: string) => void;
   onFilterChange: (status: LibraryFilterStatus) => void;
   onSortByChange: (sortBy: LibrarySortBy) => void;
   onToggleSortDir: () => void;
+  onViewModeChange: (mode: LibraryViewMode) => void;
   onSelectFolder: (folderId: number | null) => void;
+  onSelectTag: (tagId: number | null) => void;
+  onSelectCollection: (collectionId: number | null) => void;
+  onCreateCollection: (name: string) => void;
+  onDeleteCollection: (collectionId: number) => void;
   onAddFolder: () => void;
   onRescan: () => void;
   onOpenDuplicates: () => void;
   onOpenSettings: () => void;
   onOpenComic: (comic: ComicRecord) => void;
+  onPeekComic: (comic: ComicRecord) => void;
 }
 
 const FILTER_OPTIONS: { value: LibraryFilterStatus; labelKey: TranslationKey }[] = [
@@ -43,26 +60,48 @@ const FILTER_OPTIONS: { value: LibraryFilterStatus; labelKey: TranslationKey }[]
 export function LibraryView({
   comics,
   folders,
+  tags,
+  collections,
   lang,
   isScanning,
   search,
   filterStatus,
   sortBy,
   sortDir,
+  viewMode,
   selectedFolderId,
+  selectedTagId,
+  selectedCollectionId,
   duplicateCount,
   thumbVersions,
+  longboxContent,
+  arcStripContent,
   onSearchChange,
   onFilterChange,
   onSortByChange,
   onToggleSortDir,
+  onViewModeChange,
   onSelectFolder,
+  onSelectTag,
+  onSelectCollection,
+  onCreateCollection,
+  onDeleteCollection,
   onAddFolder,
   onRescan,
   onOpenDuplicates,
   onOpenSettings,
   onOpenComic,
+  onPeekComic,
 }: LibraryViewProps) {
+  const [newCollectionName, setNewCollectionName] = useState("");
+
+  const submitCollection = () => {
+    const trimmed = newCollectionName.trim();
+    if (!trimmed) return;
+    onCreateCollection(trimmed);
+    setNewCollectionName("");
+  };
+
   return (
     <div className="app-root">
       <header className="library-header">
@@ -81,6 +120,25 @@ export function LibraryView({
           placeholder={translate(lang, "searchPlaceholder")}
           aria-label={translate(lang, "searchLabel")}
         />
+
+        <div className="chip-row" role="group" aria-label="Library view mode">
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={viewMode === "grid"}
+            onClick={() => onViewModeChange("grid")}
+          >
+            {translate(lang, "viewGrid")}
+          </button>
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={viewMode === "longbox"}
+            onClick={() => onViewModeChange("longbox")}
+          >
+            {translate(lang, "viewLongbox")}
+          </button>
+        </div>
 
         <button
           type="button"
@@ -152,6 +210,78 @@ export function LibraryView({
         </div>
       </nav>
 
+      {/* Collections & Tags filter bar */}
+      <div className="meta-filter-bar">
+        <span className="meta-filter-label">{translate(lang, "collectionsLabel")}:</span>
+        <div className="chip-row">
+          {collections.map((col) => (
+            <span
+              key={col.id}
+              className={`chip${selectedCollectionId === col.id ? " active" : ""}`}
+              style={{ gap: "0.3rem" }}
+            >
+              <button
+                type="button"
+                className="chip-x"
+                style={{ fontWeight: 700, padding: 0 }}
+                aria-pressed={selectedCollectionId === col.id}
+                onClick={() =>
+                  onSelectCollection(selectedCollectionId === col.id ? null : col.id)
+                }
+              >
+                {col.name} ({col.comicCount})
+              </button>
+              <button
+                type="button"
+                className="chip-x"
+                aria-label={`Delete collection ${col.name}`}
+                onClick={() => onDeleteCollection(col.id)}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          <input
+            type="text"
+            className="inline-create-input"
+            value={newCollectionName}
+            onChange={(e) => setNewCollectionName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                submitCollection();
+              }
+            }}
+            placeholder={translate(lang, "newCollectionPlaceholder")}
+            aria-label={translate(lang, "newCollectionPlaceholder")}
+          />
+          <button type="button" className="chip" onClick={submitCollection}>
+            + {translate(lang, "createAction")}
+          </button>
+        </div>
+
+        {tags.length > 0 && (
+          <>
+            <span className="meta-filter-label" style={{ marginLeft: "0.5rem" }}>
+              {translate(lang, "tagsLabel")}:
+            </span>
+            <div className="chip-row">
+              {tags.map((tag) => (
+                <button
+                  key={tag.id}
+                  type="button"
+                  className="chip"
+                  aria-pressed={selectedTagId === tag.id}
+                  onClick={() => onSelectTag(selectedTagId === tag.id ? null : tag.id)}
+                >
+                  #{tag.name} ({tag.comicCount})
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+
       {folders.length > 1 && (
         <div className="library-toolbar" style={{ paddingTop: "0.4rem", paddingBottom: "0.4rem" }}>
           <div className="chip-row" role="group" aria-label="Filter by folder">
@@ -183,8 +313,14 @@ export function LibraryView({
       )}
 
       <main className="library-main">
+        {arcStripContent}
+
         {comics.length === 0 ? (
-          folders.length === 0 && filterStatus === "all" && !search.trim() ? (
+          folders.length === 0 &&
+          filterStatus === "all" &&
+          !search.trim() &&
+          selectedTagId === null &&
+          selectedCollectionId === null ? (
             <section className="empty-state">
               <h2>{translate(lang, "emptyTitle")}</h2>
               <p>{translate(lang, "emptySubtitle")}</p>
@@ -197,6 +333,8 @@ export function LibraryView({
               <p style={{ marginBottom: 0 }}>{translate(lang, "emptyFiltered")}</p>
             </section>
           )
+        ) : viewMode === "longbox" && longboxContent ? (
+          longboxContent
         ) : (
           <div className="cover-grid">
             {comics.map((comic) => (
@@ -206,6 +344,7 @@ export function LibraryView({
                 lang={lang}
                 thumbVersion={thumbVersions[comic.id] ?? 0}
                 onOpen={onOpenComic}
+                onPeek={onPeekComic}
               />
             ))}
           </div>

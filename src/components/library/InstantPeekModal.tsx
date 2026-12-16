@@ -1,0 +1,293 @@
+import { useEffect, useMemo, useState } from "react";
+import type { CollectionRecord, ComicRecord, TagRecord } from "../../types/panel";
+import {
+  addComicToCollection,
+  addTagToComic,
+  coverThumbUrl,
+  filmstripThumbUrl,
+  getComicCollectionIds,
+  getComicTags,
+  isTauriRuntime,
+  removeComicFromCollection,
+  removeTagFromComic,
+} from "../../lib/tauri";
+import { formatComicSubmeta } from "../../lib/formatMeta";
+import { translate } from "../../i18n";
+
+interface InstantPeekModalProps {
+  comic: ComicRecord;
+  allCollections: CollectionRecord[];
+  lang: string;
+  onOpenAtPage: (comic: ComicRecord, pageIndex?: number) => void;
+  onLibraryMutated: () => void;
+  onClose: () => void;
+}
+
+export function InstantPeekModal({
+  comic,
+  allCollections,
+  lang,
+  onOpenAtPage,
+  onLibraryMutated,
+  onClose,
+}: InstantPeekModalProps) {
+  const isTextDoc = comic.format === "epub" || comic.format === "txt";
+  const [tags, setTags] = useState<TagRecord[]>([]);
+  const [newTag, setNewTag] = useState("");
+  const [memberCols, setMemberCols] = useState<Set<number>>(() => new Set());
+  const [scrubIndex, setScrubIndex] = useState<number>(Math.max(0, comic.currentPage));
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    getComicTags(comic.id).then(setTags).catch(() => {});
+    getComicCollectionIds(comic.id)
+      .then((ids) => setMemberCols(new Set(ids)))
+      .catch(() => {});
+  }, [comic.id]);
+
+  // Sample up to 16 interior pages evenly across the comic + nearby scrub pages
+  const previewPages = useMemo(() => {
+    const count = Math.max(0, comic.pageCount);
+    if (count === 0) return [];
+    const maxTiles = Math.min(count, 16);
+    const set = new Set<number>();
+    for (let i = 0; i < maxTiles; i++) {
+      const idx = Math.min(count - 1, Math.round((i * (count - 1)) / Math.max(1, maxTiles - 1)));
+      set.add(idx);
+    }
+    set.add(Math.min(count - 1, Math.max(0, scrubIndex)));
+    return Array.from(set).sort((a, b) => a - b);
+  }, [comic.pageCount, scrubIndex]);
+
+  const handleAddTag = async () => {
+    const trimmed = newTag.trim();
+    if (!trimmed) return;
+    setNewTag("");
+    if (!isTauriRuntime()) {
+      setTags((prev) => [
+        ...prev,
+        { id: Date.now(), name: trimmed, comicCount: 1 },
+      ]);
+      return;
+    }
+    try {
+      const created = await addTagToComic(comic.id, trimmed);
+      setTags((prev) =>
+        prev.some((t) => t.id === created.id) ? prev : [...prev, created],
+      );
+      onLibraryMutated();
+    } catch {
+      // ignore duplicate / empty
+    }
+  };
+
+  const handleRemoveTag = async (tagId: number) => {
+    setTags((prev) => prev.filter((t) => t.id !== tagId));
+    if (isTauriRuntime()) {
+      await removeTagFromComic(comic.id, tagId).catch(() => {});
+      onLibraryMutated();
+    }
+  };
+
+  const handleToggleCollection = async (collectionId: number) => {
+    const wasMember = memberCols.has(collectionId);
+    setMemberCols((prev) => {
+      const next = new Set(prev);
+      if (wasMember) next.delete(collectionId);
+      else next.add(collectionId);
+      return next;
+    });
+    if (isTauriRuntime()) {
+      if (wasMember) {
+        await removeComicFromCollection(collectionId, comic.id).catch(() => {});
+      } else {
+        await addComicToCollection(collectionId, comic.id).catch(() => {});
+      }
+      onLibraryMutated();
+    }
+  };
+
+  const sizeMb = (comic.fileSize / (1024 * 1024)).toFixed(1);
+
+  return (
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="instant-peek-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal-panel peek-modal">
+        <div className="modal-header">
+          <div>
+            <h2 id="instant-peek-title">{comic.title}</h2>
+            <div className="comic-submeta">
+              {formatComicSubmeta(comic)} · {comic.format.toUpperCase()} · {sizeMb} MB
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: "0.5rem" }}>
+            <button
+              type="button"
+              className="btn btn-accent"
+              disabled={comic.isMissing || Boolean(comic.errorMessage)}
+              onClick={() => {
+                onClose();
+                onOpenAtPage(comic);
+              }}
+            >
+              {translate(lang, "peekReadNow")}
+            </button>
+            <button type="button" className="btn" onClick={onClose}>
+              {translate(lang, "close")}
+            </button>
+          </div>
+        </div>
+
+        <div className="modal-body">
+          <div className="peek-hero">
+            {!isTextDoc && !comic.isMissing && !comic.errorMessage && (
+              <img
+                className="peek-cover"
+                src={coverThumbUrl(comic.id)}
+                alt=""
+              />
+            )}
+            <div className="peek-details">
+              <div className="modal-section" style={{ paddingBottom: "0.75rem" }}>
+                <h3>{translate(lang, "peekCredits")}</h3>
+                <div className="peek-credit-line">
+                  <strong>{translate(lang, "peekWriter")}:</strong>{" "}
+                  <span>{comic.writer || "—"}</span>
+                </div>
+                <div className="peek-credit-line">
+                  <strong>{translate(lang, "peekPenciller")}:</strong>{" "}
+                  <span>{comic.penciller || "—"}</span>
+                </div>
+              </div>
+
+              <div className="modal-section" style={{ paddingBottom: 0, borderBottom: "none" }}>
+                <h3>{translate(lang, "peekSynopsis")}</h3>
+                <p className="peek-synopsis">
+                  {comic.summary || translate(lang, "peekNoSynopsis")}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Scrubbable interior page strip */}
+          {!isTextDoc && comic.pageCount > 0 && !comic.isMissing && !comic.errorMessage && (
+            <section className="modal-section">
+              <div className="field-row">
+                <h3>{translate(lang, "peekInteriorPages")}</h3>
+                <span className="comic-submeta">
+                  Page {scrubIndex + 1} / {comic.pageCount}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(0, comic.pageCount - 1)}
+                value={scrubIndex}
+                onChange={(e) => setScrubIndex(Number(e.target.value))}
+                aria-label="Scrub interior pages"
+                style={{ width: "100%", accentColor: comic.coverAccent || "var(--accent)" }}
+              />
+              <div className="peek-strip">
+                {previewPages.map((idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    className={`peek-strip-tile${idx === scrubIndex ? " active" : ""}`}
+                    onClick={() => {
+                      onClose();
+                      onOpenAtPage(comic, idx);
+                    }}
+                    aria-label={`Jump to page ${idx + 1}`}
+                  >
+                    <img
+                      src={filmstripThumbUrl(comic.id, idx)}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <span className="filmstrip-page-num">{idx + 1}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Tags editor */}
+          <section className="modal-section">
+            <h3>{translate(lang, "tagsLabel")}</h3>
+            <div className="chip-row">
+              {tags.map((tag) => (
+                <span key={tag.id} className="chip active" style={{ gap: "0.35rem" }}>
+                  #{tag.name}
+                  <button
+                    type="button"
+                    className="chip-x"
+                    aria-label={`Remove tag ${tag.name}`}
+                    onClick={() => void handleRemoveTag(tag.id)}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: "0.45rem" }}>
+              <input
+                type="text"
+                className="search-input"
+                style={{ flex: 1 }}
+                value={newTag}
+                onChange={(e) => setNewTag(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleAddTag();
+                  }
+                }}
+                placeholder={translate(lang, "addTagPlaceholder")}
+                aria-label={translate(lang, "addTagPlaceholder")}
+              />
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void handleAddTag()}
+              >
+                {translate(lang, "addAction")}
+              </button>
+            </div>
+          </section>
+
+          {/* Collections quick-membership */}
+          {allCollections.length > 0 && (
+            <section className="modal-section">
+              <h3>{translate(lang, "collectionsLabel")}</h3>
+              <div className="chip-row">
+                {allCollections.map((col) => {
+                  const active = memberCols.has(col.id);
+                  return (
+                    <button
+                      key={col.id}
+                      type="button"
+                      className="chip"
+                      aria-pressed={active}
+                      onClick={() => void handleToggleCollection(col.id)}
+                    >
+                      {active ? "✓ " : "+ "}
+                      {col.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

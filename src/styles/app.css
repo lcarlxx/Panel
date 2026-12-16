@@ -567,3 +567,115 @@
   font-size: 0.82rem;
   box-shadow: 4px 4px 0 #000000;
 }
+
+/* Phase 2: Tags, Collections & Instant Peek */
+.chip-x {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-weight: 800;
+  cursor: pointer;
+  padding: 0 0.15rem;
+}
+
+.meta-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.45rem 1.25rem;
+  background: var(--bg-surface);
+  border-bottom: var(--border-width) solid var(--ink-subtle);
+}
+
+.meta-filter-label {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  letter-spacing: 0.05em;
+}
+
+.inline-create-input {
+  min-height: 36px;
+  width: 150px;
+  padding: 0.25rem 0.55rem;
+  border: var(--border-width) solid var(--ink-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.peek-modal {
+  width: min(760px, 100%);
+}
+
+.peek-hero {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.15rem;
+}
+
+.peek-cover {
+  width: 152px;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border: var(--border-width) solid var(--ink-border);
+  box-shadow: var(--shadow-offset);
+  flex-shrink: 0;
+}
+
+.peek-details {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.peek-credit-line {
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+
+.peek-synopsis {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.peek-strip {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding-bottom: 0.35rem;
+}
+
+.peek-strip-tile {
+  position: relative;
+  flex: 0 0 auto;
+  width: 72px;
+  height: 106px;
+  padding: 0;
+  border: var(--border-width) solid var(--ink-subtle);
+  background: var(--bg-canvas);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.peek-strip-tile.active,
+.peek-strip-tile:hover {
+  border-color: var(--accent);
+  box-shadow: 2px 2px 0 #000000;
+}
+
+.peek-strip-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
