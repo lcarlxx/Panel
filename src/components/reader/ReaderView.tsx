@@ -6,7 +6,6 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from "react";
 import {
   DEFAULT_IMAGE_ADJUSTMENTS,
@@ -59,6 +58,7 @@ import {
   computePointZoomTransform,
   computeTargetRenderWidth,
   computeVisiblePages,
+  computeWheelZoomFactor,
   evaluateSwipeGesture,
   horizontalActionToStep,
   stepPageIndex,
@@ -174,9 +174,14 @@ export function ReaderView({
     lastMultiTouchEndTime: 0,
   });
   const pendingTapTimerRef = useRef<number | null>(null);
+  const wheelPinchSettleTimerRef = useRef<number | null>(null);
+  const wheelSwipeAccumRef = useRef<number>(0);
+  const wheelSwipeYAccumRef = useRef<number>(0);
+  const lastWheelTimeRef = useRef<number>(0);
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const hudTimerRef = useRef<number | null>(null);
   const wheelCooldownRef = useRef<number>(0);
+  const readerRootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const webtoonRef = useRef<HTMLDivElement>(null);
 
@@ -244,6 +249,9 @@ export function ReaderView({
     return () => {
       if (pendingTapTimerRef.current !== null) {
         window.clearTimeout(pendingTapTimerRef.current);
+      }
+      if (wheelPinchSettleTimerRef.current !== null) {
+        window.clearTimeout(wheelPinchSettleTimerRef.current);
       }
     };
   }, []);
@@ -745,7 +753,25 @@ export function ReaderView({
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 && e.pointerType === "mouse") return;
+    // Support mouse Back (3) and Forward (4) side buttons for effortless page turning
+    if (e.pointerType === "mouse") {
+      if (e.button === 3) {
+        e.preventDefault();
+        stepPage(-1);
+        return;
+      }
+      if (e.button === 4) {
+        e.preventDefault();
+        stepPage(1);
+        return;
+      }
+      // Allow primary button (0) or middle button (1) when zoomed for drag-panning
+      if (e.button === 1 && zoom > 1.02) {
+        e.preventDefault();
+      } else if (e.button !== 0) {
+        return;
+      }
+    }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -1010,23 +1036,171 @@ export function ReaderView({
     }
   };
 
-  const handleWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
-    if (e.ctrlKey) {
-      e.preventDefault();
-      adjustZoom(e.deltaY < 0 ? 1.18 : 1 / 1.18, false, {
-        x: e.clientX,
-        y: e.clientY,
-      });
-      return;
-    }
-    if (layout === "webtoon" || isTextDoc) return;
-
-    const now = performance.now();
-    if (now - wheelCooldownRef.current < 160) return;
-    if (Math.abs(e.deltaY) < 12) return;
-    wheelCooldownRef.current = now;
-    stepPage(e.deltaY > 0 ? 1 : -1);
+  // Keep latest values in a ref so the native non-passive wheel listener stays mounted
+  // and intercepts Windows Precision Touchpad pinch-to-zoom (ctrlKey + wheel) cleanly.
+  const wheelStateRef = useRef({
+    zoom,
+    pan,
+    layout,
+    isTextDoc,
+    direction,
+    contentBounds,
+    stageSize,
+    stepPage,
+  });
+  wheelStateRef.current = {
+    zoom,
+    pan,
+    layout,
+    isTextDoc,
+    direction,
+    contentBounds,
+    stageSize,
+    stepPage,
   };
+
+  useEffect(() => {
+    const el = readerRootRef.current;
+    if (!el) return;
+
+    const onNativeWheel = (e: WheelEvent) => {
+      const st = wheelStateRef.current;
+      const targetEl = e.target instanceof Element ? e.target : null;
+      const isOverOverlay = Boolean(
+        targetEl?.closest(
+          ".modal-backdrop, .search-drawer, .bookmarks-popover, .reader-hud-bottom, .reader-hud-top, .guided-bar",
+        ),
+      );
+
+      // 1. Trackpad pinch-to-zoom & Mouse Ctrl+Wheel (must be non-passive so WebView2 doesn't zoom the app UI)
+      if (e.ctrlKey) {
+        e.preventDefault();
+        if (st.isTextDoc || isOverOverlay) return;
+
+        const factor = computeWheelZoomFactor(e.deltaY, e.deltaMode);
+        if (factor === 1) return;
+
+        const rect = stageRef.current?.getBoundingClientRect();
+        const stageW = rect && rect.width > 0 ? rect.width : st.stageSize.width;
+        const stageH = rect && rect.height > 0 ? rect.height : st.stageSize.height;
+        const centerX = rect ? rect.left + stageW / 2 : stageW / 2;
+        const centerY = rect ? rect.top + stageH / 2 : stageH / 2;
+
+        const targetZoom = Math.max(1.0, Math.min(5.0, st.zoom * factor));
+        const next = computePointZoomTransform(
+          e.clientX,
+          e.clientY,
+          st.zoom,
+          targetZoom,
+          st.pan.x,
+          st.pan.y,
+          centerX,
+          centerY,
+          st.contentBounds.width,
+          st.contentBounds.height,
+          stageW,
+          stageH,
+        );
+
+        // Update ref synchronously so high-frequency 120Hz trackpad pinch events never drop deltas
+        st.zoom = next.zoom;
+        st.pan = next.pan;
+        setFitMode(next.zoom <= 1.001 ? "fit-screen" : "custom");
+        setIsPinching(true);
+        setZoom(next.zoom);
+        setPan(next.pan);
+
+        if (wheelPinchSettleTimerRef.current !== null) {
+          window.clearTimeout(wheelPinchSettleTimerRef.current);
+        }
+        wheelPinchSettleTimerRef.current = window.setTimeout(() => {
+          wheelPinchSettleTimerRef.current = null;
+          setIsPinching(false);
+          setCommittedZoom(next.zoom);
+        }, 110);
+        return;
+      }
+
+      // Let modals, drawers, popovers, and the filmstrip handle their own scrolling natively
+      if (isOverOverlay || st.layout === "webtoon" || st.isTextDoc) return;
+
+      const scaleMult = e.deltaMode === 1 ? 28 : e.deltaMode === 2 ? 400 : 1;
+      const rawDx = e.deltaX * scaleMult;
+      const rawDy = e.deltaY * scaleMult;
+
+      // 2. When zoomed in, trackpad two-finger scroll & mouse wheel (or Shift+Wheel) pan smoothly in 2D
+      if (st.zoom > 1.02) {
+        e.preventDefault();
+        const rect = stageRef.current?.getBoundingClientRect();
+        const stageW = rect && rect.width > 0 ? rect.width : st.stageSize.width;
+        const stageH = rect && rect.height > 0 ? rect.height : st.stageSize.height;
+
+        const panDx = e.shiftKey && rawDx === 0 ? -rawDy : -rawDx;
+        const panDy = e.shiftKey && rawDx === 0 ? 0 : -rawDy;
+        const nextPan = clampPanOffset(
+          st.pan.x + panDx,
+          st.pan.y + panDy,
+          st.contentBounds.width,
+          st.contentBounds.height,
+          stageW,
+          stageH,
+          st.zoom,
+        );
+
+        st.pan = nextPan;
+        setPan(nextPan);
+        return;
+      }
+
+      // 3. At 1x full-page view: trackpad horizontal/vertical two-finger gestures or mouse wheel flip pages
+      e.preventDefault();
+      const now = performance.now();
+      if (now - lastWheelTimeRef.current > 180) {
+        wheelSwipeAccumRef.current = 0;
+        wheelSwipeYAccumRef.current = 0;
+      }
+      lastWheelTimeRef.current = now;
+
+      if (Math.abs(rawDx) > Math.abs(rawDy) && Math.abs(rawDx) > 4) {
+        wheelSwipeYAccumRef.current = 0;
+        if (now - wheelCooldownRef.current < 380) {
+          wheelSwipeAccumRef.current = 0;
+          return;
+        }
+        wheelSwipeAccumRef.current += rawDx;
+        if (Math.abs(wheelSwipeAccumRef.current) >= 48) {
+          const side: "left" | "right" = wheelSwipeAccumRef.current > 0 ? "right" : "left";
+          wheelSwipeAccumRef.current = 0;
+          wheelCooldownRef.current = now;
+          st.stepPage(horizontalActionToStep(side, st.direction));
+        }
+        return;
+      }
+
+      wheelSwipeAccumRef.current = 0;
+      if (now - wheelCooldownRef.current < 240) {
+        wheelSwipeYAccumRef.current = 0;
+        return;
+      }
+      if (Math.abs(rawDy) < 4) return;
+      wheelSwipeYAccumRef.current += rawDy;
+      if (Math.abs(wheelSwipeYAccumRef.current) >= 48) {
+        const dir = wheelSwipeYAccumRef.current > 0 ? 1 : -1;
+        wheelSwipeYAccumRef.current = 0;
+        wheelCooldownRef.current = now;
+        st.stepPage(dir);
+      }
+    };
+
+    el.addEventListener("wheel", onNativeWheel, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onNativeWheel);
+      if (wheelPinchSettleTimerRef.current !== null) {
+        window.clearTimeout(wheelPinchSettleTimerRef.current);
+        wheelPinchSettleTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Capture natural dimensions for exact fit-to-screen scaling & auto wide-spread detection
   const handleImageLoad = (pageIdx: number, imgEl: HTMLImageElement) => {
@@ -1090,7 +1264,14 @@ export function ReaderView({
   const pageFitClass = `reader-page-img fit-mode-${fitMode}${!guidedMode && visiblePages.length === 2 ? " is-double" : ""}`;
 
   return (
-    <div className="reader-root" style={spotStyle} onWheel={handleWheel}>
+    <div
+      ref={readerRootRef}
+      className="reader-root"
+      style={spotStyle}
+      onAuxClick={(e) => {
+        if (e.button === 1 || e.button === 3 || e.button === 4) e.preventDefault();
+      }}
+    >
       {/* Top zero-chrome HUD */}
       <header className={`reader-hud-top${hudVisible ? "" : " hidden"}`}>
         <button type="button" className="btn" onClick={onExit}>

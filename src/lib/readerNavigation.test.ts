@@ -7,6 +7,7 @@ import {
   computePointZoomTransform,
   computeTargetRenderWidth,
   computeVisiblePages,
+  computeWheelZoomFactor,
   evaluateSwipeGesture,
   horizontalActionToStep,
   stepPageIndex,
@@ -105,5 +106,21 @@ describe("readerNavigation", () => {
     expect(dt.zoom).toBe(2);
     expect(dt.pan.x).toBe(-200);
     expect(dt.pan.y).toBe(-100);
+  });
+
+  it("distinguishes smooth trackpad pinch from discrete mouse Ctrl+Wheel notches", () => {
+    // Small continuous trackpad pinch-out (deltaY < 0) zooms smoothly by a small factor
+    const gentlePinch = computeWheelZoomFactor(-4, 0);
+    expect(gentlePinch).toBeGreaterThan(1.02);
+    expect(gentlePinch).toBeLessThan(1.1);
+
+    // Small pinch-in (deltaY > 0) zooms out smoothly
+    const pinchIn = computeWheelZoomFactor(6, 0);
+    expect(pinchIn).toBeLessThan(0.98);
+    expect(pinchIn).toBeGreaterThan(0.9);
+
+    // Standard notched mouse wheel (deltaY = -100) steps cleanly by 1.15x
+    expect(computeWheelZoomFactor(-100, 0)).toBeCloseTo(1.15, 3);
+    expect(computeWheelZoomFactor(100, 0)).toBeCloseTo(1 / 1.15, 3);
   });
 });

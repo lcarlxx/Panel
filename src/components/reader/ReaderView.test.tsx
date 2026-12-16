@@ -150,4 +150,115 @@ describe("ReaderView", () => {
       vi.useRealTimers();
     }
   });
+
+  it("supports trackpad pinch-to-zoom, two-finger pan when zoomed, horizontal swipe, and mouse side buttons", () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <ReaderView
+          comic={sampleComic}
+          settings={DEFAULT_SETTINGS}
+          onExit={() => {}}
+          onProgressUpdated={() => {}}
+          onNotify={() => {}}
+        />,
+      );
+
+      const stage = screen.getByRole("region", { name: /Reading Watchmen #1/i });
+      const root = stage.closest(".reader-root") as HTMLElement;
+      const img = screen.getByAltText("Page 3 of 10") as HTMLImageElement;
+      Object.defineProperty(img, "naturalWidth", { value: 2000, configurable: true });
+      Object.defineProperty(img, "naturalHeight", { value: 3000, configurable: true });
+      fireEvent.load(img);
+      const baseWidth = parseInt(img.style.width, 10);
+
+      // 1. Trackpad pinch-out (native WheelEvent with ctrlKey=true) zooms smoothly and prevents browser zoom
+      const pinchEvent = new WheelEvent("wheel", {
+        deltaY: -25,
+        ctrlKey: true,
+        clientX: 500,
+        clientY: 400,
+        cancelable: true,
+        bubbles: true,
+      });
+      act(() => {
+        stage.dispatchEvent(pinchEvent);
+      });
+      expect(pinchEvent.defaultPrevented).toBe(true);
+
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+      // Zoom settled & committed to crisp expanded layout width while staying on Page 3
+      expect(parseInt(img.style.width, 10)).toBeGreaterThan(baseWidth);
+      expect(screen.getByText(/Page 3 \/ 10/)).toBeTruthy();
+
+      // 2. Trackpad two-finger scroll while zoomed pans instead of flipping pages
+      const panWheel = new WheelEvent("wheel", {
+        deltaX: 30,
+        deltaY: 40,
+        ctrlKey: false,
+        cancelable: true,
+        bubbles: true,
+      });
+      act(() => {
+        stage.dispatchEvent(panWheel);
+      });
+      expect(panWheel.defaultPrevented).toBe(true);
+      expect(screen.getByText(/Page 3 \/ 10/)).toBeTruthy();
+
+      // 3. Reset to 1x, then trackpad horizontal two-finger swipe flips to Page 4
+      fireEvent.keyDown(window, { key: "0" });
+      act(() => {
+        vi.advanceTimersByTime(450);
+      });
+      const horizSwipe = new WheelEvent("wheel", {
+        deltaX: 60,
+        deltaY: 0,
+        ctrlKey: false,
+        cancelable: true,
+        bubbles: true,
+      });
+      act(() => {
+        stage.dispatchEvent(horizSwipe);
+      });
+      expect(screen.getByText(/Page 4 \/ 10/)).toBeTruthy();
+
+      // 4. Discrete mouse wheel (DOM_DELTA_LINE) flips forward to Page 5
+      act(() => {
+        vi.advanceTimersByTime(450);
+      });
+      const mouseWheel = new WheelEvent("wheel", {
+        deltaY: 3,
+        deltaMode: 1,
+        ctrlKey: false,
+        cancelable: true,
+        bubbles: true,
+      });
+      act(() => {
+        stage.dispatchEvent(mouseWheel);
+      });
+      expect(screen.getByText(/Page 5 \/ 10/)).toBeTruthy();
+
+      // 5. Mouse Back side button (button 3) flips back to Page 4
+      fireEvent.pointerDown(stage, { pointerId: 10, pointerType: "mouse", button: 3 });
+      expect(screen.getByText(/Page 4 \/ 10/)).toBeTruthy();
+
+      // 6. Scrolling over the filmstrip HUD does not hijack scroll or flip pages
+      const filmstrip = root.querySelector(".reader-hud-bottom") as HTMLElement;
+      const filmstripWheel = new WheelEvent("wheel", {
+        deltaY: 120,
+        ctrlKey: false,
+        cancelable: true,
+        bubbles: true,
+      });
+      act(() => {
+        filmstrip.dispatchEvent(filmstripWheel);
+      });
+      expect(filmstripWheel.defaultPrevented).toBe(false);
+      expect(screen.getByText(/Page 4 \/ 10/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

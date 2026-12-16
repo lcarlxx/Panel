@@ -14,6 +14,7 @@
 - **Commit 15 (Paper-Stock Looks & Image Adjustments):** Added hardware-friendly Paper Stock toggle (`Raw Digital`, warm matte `Newsprint`, `Glossy`), live `DisplayEffectsPopover` (brightness, contrast, grayscale, invert, reset), and dynamic cover spot-color toggle honoring High-Contrast accessibility override.
 - **Commit 16 (Multi-Language i18n):** Added complete Spanish (`es`), French (`fr`), and Japanese (`ja`) translation bundles with dynamic `<html lang>` sync and automated Vitest key/placeholder parity checks.
 - **Commit 17 (Phase 3 Docs & Final Verification):** Updated `ARCHITECTURE.md`, `PROGRESS.md`, `CHANGELOG.md`, and `README.md`; verified all 30 Rust tests, 28 Vitest tests, `cargo fmt`, `cargo clippy -- -D warnings`, `tsc -b && vite build`, and `panel.exe` build.
+- **Post-v0.3 Desktop Polish:** Fixed updater plugin default config (`19b13ff`), fit-to-screen full-page default & midpoint pinch / non-conflicting edge taps (`7b461d0`), native-resolution zoomed rendering & raised PDFium render caps (`2f9cba2`), and native Windows Precision Touchpad & mouse wheel/side-button support.
 
 ## In Progress
 - None (Phases 1, 2, and 3 complete; ready for physical touchscreen testing via `TOUCH_TEST_CHECKLIST.md`, real-file performance profiling, and future Linux/macOS builds).

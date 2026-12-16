@@ -270,8 +270,25 @@ export function computePinchTransform(input: PinchTransformInput): {
 }
 
 /**
+ * Computes a smooth zoom multiplier from a `WheelEvent` with `ctrlKey === true`.
+ * Distinguishes continuous Windows Precision Touchpad pinch events (small pixel
+ * deltas) from discrete notched mouse wheel ticks so both feel natural.
+ */
+export function computeWheelZoomFactor(deltaY: number, deltaMode = 0): number {
+  if (deltaY === 0) return 1;
+  const pxDelta = deltaMode === 1 ? deltaY * 32 : deltaMode === 2 ? deltaY * 400 : deltaY;
+  if (Math.abs(pxDelta) < 40) {
+    // Smooth continuous trackpad pinch-to-zoom
+    const factor = Math.exp(-pxDelta * 0.012);
+    return Math.max(0.75, Math.min(1.35, factor));
+  }
+  // Discrete mouse Ctrl+Wheel notch
+  return pxDelta < 0 ? 1.15 : 1 / 1.15;
+}
+
+/**
  * Zooms to `targetZoom` anchored on a single focal point `(focusX, focusY)`
- * (used by double-tap zoom and Ctrl+Wheel cursor zoom).
+ * (used by double-tap zoom, trackpad pinch, and Ctrl+Wheel cursor zoom).
  */
 export function computePointZoomTransform(
   focusX: number,
