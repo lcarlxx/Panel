@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 1;
+pub const CURRENT_SCHEMA_VERSION: i32 = 2;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS folders (
@@ -69,14 +69,92 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 "#;
 
+const MIGRATION_V2: &str = r#"
+ALTER TABLE comics ADD COLUMN writer TEXT;
+ALTER TABLE comics ADD COLUMN penciller TEXT;
+ALTER TABLE comics ADD COLUMN summary TEXT;
+
+CREATE TABLE IF NOT EXISTS collections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS collection_comics (
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    comic_id INTEGER NOT NULL REFERENCES comics(id) ON DELETE CASCADE,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (collection_id, comic_id)
+);
+
+CREATE TABLE IF NOT EXISTS reading_arcs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS arc_items (
+    arc_id INTEGER NOT NULL REFERENCES reading_arcs(id) ON DELETE CASCADE,
+    comic_id INTEGER NOT NULL REFERENCES comics(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (arc_id, comic_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_arc_items_order ON arc_items(arc_id, position);
+
+CREATE TABLE IF NOT EXISTS panel_guides (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    comic_id INTEGER NOT NULL REFERENCES comics(id) ON DELETE CASCADE,
+    page_index INTEGER NOT NULL,
+    panel_order INTEGER NOT NULL,
+    x REAL NOT NULL,
+    y REAL NOT NULL,
+    w REAL NOT NULL,
+    h REAL NOT NULL,
+    source TEXT NOT NULL DEFAULT 'manual'
+);
+
+CREATE INDEX IF NOT EXISTS idx_panel_guides_page ON panel_guides(comic_id, page_index, panel_order);
+
+CREATE TABLE IF NOT EXISTS page_ticks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    comic_id INTEGER NOT NULL REFERENCES comics(id) ON DELETE CASCADE,
+    page_index INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'chapter',
+    UNIQUE(comic_id, page_index, kind)
+);
+
+CREATE INDEX IF NOT EXISTS idx_page_ticks_comic ON page_ticks(comic_id, page_index);
+
+CREATE TABLE IF NOT EXISTS page_text_index (
+    comic_id INTEGER NOT NULL REFERENCES comics(id) ON DELETE CASCADE,
+    page_index INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    source TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (comic_id, page_index)
+);
+"#;
+
 pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
-    let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let mut version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
 
     if version < 1 {
         let tx = conn.transaction()?;
         tx.execute_batch(MIGRATION_V1)?;
         tx.pragma_update(None, "user_version", 1)?;
+        tx.commit()?;
+        version = 1;
+    }
+
+    if version < 2 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V2)?;
+        tx.pragma_update(None, "user_version", 2)?;
         tx.commit()?;
     }
 

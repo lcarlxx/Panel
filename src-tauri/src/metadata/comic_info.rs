@@ -3,6 +3,13 @@ use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ComicInfoPageTick {
+    pub page_index: usize,
+    pub title: String,
+    pub kind: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ComicInfo {
     pub title: Option<String>,
@@ -11,8 +18,10 @@ pub struct ComicInfo {
     pub year: Option<i32>,
     pub page_count: Option<u32>,
     pub writer: Option<String>,
+    pub penciller: Option<String>,
     pub summary: Option<String>,
     pub manga_rtl: bool,
+    pub page_ticks: Vec<ComicInfoPageTick>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -22,7 +31,11 @@ pub struct ParsedMetadata {
     pub issue_number: Option<String>,
     pub year: Option<i32>,
     pub page_count: Option<u32>,
+    pub writer: Option<String>,
+    pub penciller: Option<String>,
+    pub summary: Option<String>,
     pub reading_direction: String,
+    pub page_ticks: Vec<ComicInfoPageTick>,
 }
 
 /// Parses a `ComicInfo.xml` document if valid XML. Returns `None` on malformed XML
@@ -47,10 +60,15 @@ pub fn parse_comic_info_xml(xml_bytes: &[u8]) -> Option<ComicInfo> {
                 let name = e.local_name().as_ref().to_string();
                 if name.eq_ignore_ascii_case("ComicInfo") {
                     saw_root = true;
+                } else if name.eq_ignore_ascii_case("Page") {
+                    extract_page_tick(&e, &mut info.page_ticks);
                 } else {
                     current_tag = Some(name);
                     tag_buf.clear();
                 }
+            }
+            Ok(Event::Empty(e)) if e.local_name().as_ref().eq_ignore_ascii_case("Page") => {
+                extract_page_tick(&e, &mut info.page_ticks);
             }
             Ok(Event::Text(e)) if current_tag.is_some() => {
                 tag_buf.push_str(&e.xml10_content());
@@ -84,6 +102,7 @@ pub fn parse_comic_info_xml(xml_bytes: &[u8]) -> Option<ComicInfo> {
                                 }
                             }
                             "writer" => info.writer = Some(val.to_string()),
+                            "penciller" | "artist" => info.penciller = Some(val.to_string()),
                             "summary" => info.summary = Some(val.to_string()),
                             "manga" => {
                                 let lower = val.to_ascii_lowercase();
@@ -224,7 +243,11 @@ pub fn parse_from_filename(file_name: &str) -> ParsedMetadata {
         issue_number,
         year,
         page_count: None,
+        writer: None,
+        penciller: None,
+        summary: None,
         reading_direction: "ltr".to_string(),
+        page_ticks: Vec::new(),
     }
 }
 
@@ -250,11 +273,61 @@ pub fn merge_metadata(comic_info: Option<&ComicInfo>, file_name: &str) -> Parsed
         issue_number,
         year: ci.year.or(fallback.year),
         page_count: ci.page_count,
+        writer: ci.writer.clone(),
+        penciller: ci.penciller.clone(),
+        summary: ci.summary.clone(),
         reading_direction: if ci.manga_rtl {
             "rtl".to_string()
         } else {
             "ltr".to_string()
         },
+        page_ticks: ci.page_ticks.clone(),
+    }
+}
+
+fn extract_page_tick(e: &quick_xml::events::BytesStart<'_>, out: &mut Vec<ComicInfoPageTick>) {
+    let mut image_idx: Option<usize> = None;
+    let mut bookmark: Option<String> = None;
+    let mut page_type: Option<String> = None;
+    let mut double_page = false;
+
+    for attr in e.attributes().flatten() {
+        let key = attr.key.local_name().as_ref().to_ascii_lowercase();
+        let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::default()) else {
+            continue;
+        };
+        let v = val.trim();
+        match key.as_str() {
+            "image" => image_idx = v.parse::<usize>().ok(),
+            "bookmark" if !v.is_empty() => bookmark = Some(v.to_string()),
+            "type" if !v.is_empty() => page_type = Some(v.to_string()),
+            "doublepage" => double_page = v.eq_ignore_ascii_case("true"),
+            _ => {}
+        }
+    }
+
+    if let Some(page_index) = image_idx {
+        if let Some(bm) = bookmark {
+            out.push(ComicInfoPageTick {
+                page_index,
+                title: bm,
+                kind: "chapter".to_string(),
+            });
+        } else if double_page {
+            out.push(ComicInfoPageTick {
+                page_index,
+                title: format!("Splash (Page {})", page_index + 1),
+                kind: "splash".to_string(),
+            });
+        } else if let Some(pt) = page_type {
+            if pt.eq_ignore_ascii_case("Story") || pt.eq_ignore_ascii_case("FrontCover") {
+                out.push(ComicInfoPageTick {
+                    page_index,
+                    title: pt,
+                    kind: "chapter".to_string(),
+                });
+            }
+        }
     }
 }
 

@@ -1,5 +1,7 @@
 use crate::db::{
-    AppSettings, BookmarkRecord, ComicRecord, DuplicateGroup, FolderRecord, LibraryDb, LibraryQuery,
+    AppSettings, BookmarkRecord, CollectionRecord, ComicRecord, DuplicateGroup, FolderRecord,
+    LibraryDb, LibraryQuery, PageTickRecord, PanelRectInput, PanelRectRecord, ReadingArcRecord,
+    TagRecord, TextSearchHit,
 };
 use crate::formats::{self, PageContent};
 use crate::library::cache::MediaCache;
@@ -490,4 +492,246 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
 #[tauri::command]
 pub fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<(), String> {
     state.db.save_settings(&settings).map_err(|e| e.to_string())
+}
+
+// ── Phase 2: Tags, Collections, Reading Arcs, Panel Guides & Page Ticks ──────
+
+#[tauri::command]
+pub fn list_tags(state: State<'_, AppState>) -> Result<Vec<TagRecord>, String> {
+    state.db.list_tags().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_comic_tags(comic_id: i64, state: State<'_, AppState>) -> Result<Vec<TagRecord>, String> {
+    state.db.get_comic_tags(comic_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn add_tag_to_comic(
+    comic_id: i64,
+    tag_name: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<TagRecord, String> {
+    if tag_name.trim().is_empty() {
+        return Err("Tag name cannot be empty.".to_string());
+    }
+    let tag = state
+        .db
+        .add_tag_to_comic(comic_id, &tag_name)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("panel://library-updated", ());
+    Ok(tag)
+}
+
+#[tauri::command]
+pub fn remove_tag_from_comic(
+    comic_id: i64,
+    tag_id: i64,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .db
+        .remove_tag_from_comic(comic_id, tag_id)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("panel://library-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_tag(tag_id: i64, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.db.delete_tag(tag_id).map_err(|e| e.to_string())?;
+    let _ = app.emit("panel://library-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_collections(state: State<'_, AppState>) -> Result<Vec<CollectionRecord>, String> {
+    state.db.list_collections().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn create_collection(
+    name: String,
+    description: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CollectionRecord, String> {
+    if name.trim().is_empty() {
+        return Err("Collection name cannot be empty.".to_string());
+    }
+    let col = state
+        .db
+        .create_collection(&name, description.as_deref())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("panel://library-updated", ());
+    Ok(col)
+}
+
+#[tauri::command]
+pub fn delete_collection(
+    collection_id: i64,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .db
+        .delete_collection(collection_id)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("panel://library-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn add_comic_to_collection(
+    collection_id: i64,
+    comic_id: i64,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .db
+        .add_comic_to_collection(collection_id, comic_id)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("panel://library-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_comic_from_collection(
+    collection_id: i64,
+    comic_id: i64,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .db
+        .remove_comic_from_collection(collection_id, comic_id)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("panel://library-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_comic_collection_ids(
+    comic_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<i64>, String> {
+    state
+        .db
+        .get_comic_collection_ids(comic_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_arcs(state: State<'_, AppState>) -> Result<Vec<ReadingArcRecord>, String> {
+    state.db.list_arcs().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn create_arc(
+    name: String,
+    description: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<ReadingArcRecord, String> {
+    if name.trim().is_empty() {
+        return Err("Arc name cannot be empty.".to_string());
+    }
+    state
+        .db
+        .create_arc(&name, description.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_arc(arc_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    state.db.delete_arc(arc_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_arc_comics(
+    arc_id: i64,
+    comic_ids: Vec<i64>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .db
+        .set_arc_comics(arc_id, &comic_ids)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_page_panels(
+    comic_id: i64,
+    page_index: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<PanelRectRecord>, String> {
+    state
+        .db
+        .get_page_panels(comic_id, page_index)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_page_panels(
+    comic_id: i64,
+    page_index: i64,
+    panels: Vec<PanelRectInput>,
+    state: State<'_, AppState>,
+) -> Result<Vec<PanelRectRecord>, String> {
+    state
+        .db
+        .save_page_panels(comic_id, page_index, &panels)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_page_ticks(
+    comic_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<PageTickRecord>, String> {
+    state
+        .db
+        .list_page_ticks(comic_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn upsert_page_tick(
+    comic_id: i64,
+    page_index: i64,
+    title: String,
+    kind: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .db
+        .upsert_page_tick(comic_id, page_index, &title, &kind)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_page_tick(
+    comic_id: i64,
+    page_index: i64,
+    kind: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .db
+        .delete_page_tick(comic_id, page_index, &kind)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn search_comic_text(
+    comic_id: i64,
+    query: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<TextSearchHit>, String> {
+    state
+        .db
+        .search_comic_text(comic_id, &query)
+        .map_err(|e| e.to_string())
 }

@@ -24,6 +24,9 @@ pub struct ComicRecord {
     pub series: Option<String>,
     pub issue_number: Option<String>,
     pub year: Option<i32>,
+    pub writer: Option<String>,
+    pub penciller: Option<String>,
+    pub summary: Option<String>,
     pub page_count: i64,
     pub current_page: i64,
     pub read_status: String,
@@ -48,6 +51,9 @@ pub struct ScannedComicInput {
     pub series: Option<String>,
     pub issue_number: Option<String>,
     pub year: Option<i32>,
+    pub writer: Option<String>,
+    pub penciller: Option<String>,
+    pub summary: Option<String>,
     pub page_count: i64,
     pub reading_direction: String,
     pub error_message: Option<String>,
@@ -65,6 +71,79 @@ pub struct BookmarkRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TagRecord {
+    pub id: i64,
+    pub name: String,
+    pub comic_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionRecord {
+    pub id: i64,
+    pub name: String,
+    pub description: Option<String>,
+    pub comic_count: i64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingArcRecord {
+    pub id: i64,
+    pub name: String,
+    pub description: Option<String>,
+    pub created_at: i64,
+    pub comics: Vec<ComicRecord>,
+    pub completed_count: usize,
+    pub total_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelRectRecord {
+    pub id: i64,
+    pub comic_id: i64,
+    pub page_index: i64,
+    pub panel_order: i64,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelRectInput {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageTickRecord {
+    pub id: i64,
+    pub comic_id: i64,
+    pub page_index: i64,
+    pub title: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextSearchHit {
+    pub comic_id: i64,
+    pub page_index: i64,
+    pub snippet: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DuplicateGroup {
     pub content_hash: String,
     pub comics: Vec<ComicRecord>,
@@ -77,6 +156,8 @@ pub struct LibraryQuery {
     pub sort_dir: Option<String>,
     pub filter_status: Option<String>,
     pub folder_id: Option<i64>,
+    pub tag_id: Option<i64>,
+    pub collection_id: Option<i64>,
     pub search: Option<String>,
 }
 

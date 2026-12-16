@@ -391,8 +391,10 @@ pub fn inspect(path: &Path) -> Result<DocumentSummary, FormatError> {
             year: spine.year,
             page_count: Some(spine.chapters.len() as u32),
             writer: spine.creator,
+            penciller: None,
             summary: None,
             manga_rtl: false,
+            page_ticks: Vec::new(),
         })
     } else {
         None

@@ -96,6 +96,9 @@ pub fn scan_single_file(
         series: merged.series,
         issue_number: merged.issue_number,
         year: merged.year,
+        writer: merged.writer,
+        penciller: merged.penciller,
+        summary: merged.summary,
         page_count,
         reading_direction: merged.reading_direction,
         error_message,
@@ -104,6 +107,9 @@ pub fn scan_single_file(
     let record = db
         .upsert_comic_from_scan(&input)
         .map_err(|e| e.to_string())?;
+    for tick in &merged.page_ticks {
+        let _ = db.upsert_page_tick(record.id, tick.page_index as i64, &tick.title, &tick.kind);
+    }
     Ok((record, false))
 }
 

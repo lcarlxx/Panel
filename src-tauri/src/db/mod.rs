@@ -1,5 +1,6 @@
 pub mod migrations;
 pub mod models;
+pub mod phase2;
 
 use chrono::Utc;
 use parking_lot::Mutex;
@@ -24,7 +25,7 @@ pub enum DbError {
 }
 
 pub struct LibraryDb {
-    conn: Mutex<Connection>,
+    pub(crate) conn: Mutex<Connection>,
 }
 
 impl LibraryDb {
@@ -137,12 +138,15 @@ impl LibraryDb {
                     series = ?8,
                     issue_number = ?9,
                     year = ?10,
-                    page_count = CASE WHEN ?11 > 0 THEN ?11 ELSE page_count END,
-                    reading_direction = ?12,
+                    writer = ?11,
+                    penciller = ?12,
+                    summary = ?13,
+                    page_count = CASE WHEN ?14 > 0 THEN ?14 ELSE page_count END,
+                    reading_direction = ?15,
                     is_missing = 0,
-                    error_message = ?13,
-                    updated_at = ?14
-                WHERE id = ?15"#,
+                    error_message = ?16,
+                    updated_at = ?17
+                WHERE id = ?18"#,
                 params![
                     input.folder_id,
                     input.file_name,
@@ -154,6 +158,9 @@ impl LibraryDb {
                     input.series,
                     input.issue_number,
                     input.year,
+                    input.writer,
+                    input.penciller,
+                    input.summary,
                     input.page_count,
                     input.reading_direction,
                     input.error_message,
@@ -188,11 +195,14 @@ impl LibraryDb {
                         series = ?8,
                         issue_number = ?9,
                         year = ?10,
-                        page_count = CASE WHEN ?11 > 0 THEN ?11 ELSE page_count END,
+                        writer = COALESCE(?11, writer),
+                        penciller = COALESCE(?12, penciller),
+                        summary = COALESCE(?13, summary),
+                        page_count = CASE WHEN ?14 > 0 THEN ?14 ELSE page_count END,
                         is_missing = 0,
-                        error_message = ?12,
-                        updated_at = ?13
-                    WHERE id = ?14"#,
+                        error_message = ?15,
+                        updated_at = ?16
+                    WHERE id = ?17"#,
                     params![
                         input.folder_id,
                         input.path,
@@ -204,6 +214,9 @@ impl LibraryDb {
                         input.series,
                         input.issue_number,
                         input.year,
+                        input.writer,
+                        input.penciller,
+                        input.summary,
                         input.page_count,
                         input.error_message,
                         now,
@@ -215,14 +228,16 @@ impl LibraryDb {
                 conn.execute(
                     r#"INSERT INTO comics (
                         folder_id, path, file_name, format, file_size, modified_time,
-                        content_hash, title, series, issue_number, year, page_count,
+                        content_hash, title, series, issue_number, year,
+                        writer, penciller, summary, page_count,
                         current_page, read_status, reading_direction, is_missing,
                         error_message, added_at, updated_at
                     ) VALUES (
                         ?1, ?2, ?3, ?4, ?5, ?6,
-                        ?7, ?8, ?9, ?10, ?11, ?12,
-                        0, 'unread', ?13, 0,
-                        ?14, ?15, ?15
+                        ?7, ?8, ?9, ?10, ?11,
+                        ?12, ?13, ?14, ?15,
+                        0, 'unread', ?16, 0,
+                        ?17, ?18, ?18
                     )"#,
                     params![
                         input.folder_id,
@@ -236,6 +251,9 @@ impl LibraryDb {
                         input.series,
                         input.issue_number,
                         input.year,
+                        input.writer,
+                        input.penciller,
+                        input.summary,
                         input.page_count,
                         input.reading_direction,
                         input.error_message,
@@ -334,7 +352,23 @@ impl LibraryDb {
 
         if let Some(folder_id) = query.folder_id {
             params_vec.push(Box::new(folder_id));
-            conditions.push(format!("folder_id = ?{}", params_vec.len()));
+            conditions.push(format!("comics.folder_id = ?{}", params_vec.len()));
+        }
+
+        if let Some(tag_id) = query.tag_id {
+            params_vec.push(Box::new(tag_id));
+            conditions.push(format!(
+                "EXISTS (SELECT 1 FROM comic_tags ct WHERE ct.comic_id = comics.id AND ct.tag_id = ?{})",
+                params_vec.len()
+            ));
+        }
+
+        if let Some(collection_id) = query.collection_id {
+            params_vec.push(Box::new(collection_id));
+            conditions.push(format!(
+                "EXISTS (SELECT 1 FROM collection_comics cc WHERE cc.comic_id = comics.id AND cc.collection_id = ?{})",
+                params_vec.len()
+            ));
         }
 
         if let Some(ref filter) = query.filter_status {
@@ -640,11 +674,13 @@ pub fn compute_fast_content_hash(path: &Path) -> Result<String, DbError> {
     Ok(hex)
 }
 
-const SELECT_COMIC: &str = r#"SELECT
-    id, folder_id, path, file_name, format, file_size, modified_time,
-    content_hash, title, series, issue_number, year, page_count,
-    current_page, read_status, reading_direction, is_missing,
-    error_message, cover_accent, added_at, last_read_at
+pub(crate) const SELECT_COMIC: &str = r#"SELECT
+    comics.id, comics.folder_id, comics.path, comics.file_name, comics.format,
+    comics.file_size, comics.modified_time, comics.content_hash, comics.title,
+    comics.series, comics.issue_number, comics.year, comics.writer, comics.penciller,
+    comics.summary, comics.page_count, comics.current_page, comics.read_status,
+    comics.reading_direction, comics.is_missing, comics.error_message,
+    comics.cover_accent, comics.added_at, comics.last_read_at
 FROM comics"#;
 
 fn map_folder(row: &Row<'_>) -> Result<FolderRecord, rusqlite::Error> {
@@ -656,7 +692,7 @@ fn map_folder(row: &Row<'_>) -> Result<FolderRecord, rusqlite::Error> {
     })
 }
 
-fn map_comic(row: &Row<'_>) -> Result<ComicRecord, rusqlite::Error> {
+pub(crate) fn map_comic(row: &Row<'_>) -> Result<ComicRecord, rusqlite::Error> {
     Ok(ComicRecord {
         id: row.get(0)?,
         folder_id: row.get(1)?,
@@ -670,15 +706,18 @@ fn map_comic(row: &Row<'_>) -> Result<ComicRecord, rusqlite::Error> {
         series: row.get(9)?,
         issue_number: row.get(10)?,
         year: row.get(11)?,
-        page_count: row.get(12)?,
-        current_page: row.get(13)?,
-        read_status: row.get(14)?,
-        reading_direction: row.get(15)?,
-        is_missing: row.get::<_, i64>(16)? != 0,
-        error_message: row.get(17)?,
-        cover_accent: row.get(18)?,
-        added_at: row.get(19)?,
-        last_read_at: row.get(20)?,
+        writer: row.get(12)?,
+        penciller: row.get(13)?,
+        summary: row.get(14)?,
+        page_count: row.get(15)?,
+        current_page: row.get(16)?,
+        read_status: row.get(17)?,
+        reading_direction: row.get(18)?,
+        is_missing: row.get::<_, i64>(19)? != 0,
+        error_message: row.get(20)?,
+        cover_accent: row.get(21)?,
+        added_at: row.get(22)?,
+        last_read_at: row.get(23)?,
     })
 }
 
@@ -703,6 +742,9 @@ mod tests {
             series: Some("Test Series".to_string()),
             issue_number: Some("1".to_string()),
             year: Some(2024),
+            writer: None,
+            penciller: None,
+            summary: None,
             page_count: 24,
             reading_direction: "ltr".to_string(),
             error_message: None,
@@ -712,7 +754,7 @@ mod tests {
     #[test]
     fn runs_migrations_and_persists_progress_across_moves() {
         let db = LibraryDb::open_in_memory().expect("open memory db");
-        assert_eq!(db.schema_version().expect("version"), 1);
+        assert_eq!(db.schema_version().expect("version"), 2);
 
         let folder = db.add_folder(r"C:\Comics").expect("add folder");
         let comic = db
