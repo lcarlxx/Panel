@@ -1,0 +1,363 @@
+import { useState } from "react";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import type {
+  AppSettings,
+  FitMode,
+  FolderRecord,
+  ReaderLayout,
+  ReadingDirection,
+  ThemeName,
+} from "../../types/panel";
+import { AVAILABLE_LANGUAGES, translate } from "../../i18n";
+import { getRecentLogs, isTauriRuntime } from "../../lib/tauri";
+
+interface SettingsModalProps {
+  settings: AppSettings;
+  folders: FolderRecord[];
+  onChangeSettings: (next: AppSettings) => void;
+  onAddFolder: () => void;
+  onRemoveFolder: (folderId: number) => void;
+  onNotify: (msg: string) => void;
+  onClose: () => void;
+}
+
+export function SettingsModal({
+  settings,
+  folders,
+  onChangeSettings,
+  onAddFolder,
+  onRemoveFolder,
+  onNotify,
+  onClose,
+}: SettingsModalProps) {
+  const lang = settings.language;
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<string | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+
+  const patch = (partial: Partial<AppSettings>) => {
+    onChangeSettings({ ...settings, ...partial });
+  };
+
+  const handleCheckUpdates = async () => {
+    if (!isTauriRuntime()) {
+      setUpdateStatus(translate(lang, "updateCheckUnavailable"));
+      return;
+    }
+    setCheckingUpdate(true);
+    setUpdateStatus(null);
+    setAvailableUpdate(null);
+    try {
+      const update = await check();
+      if (update) {
+        setAvailableUpdate(update);
+        setUpdateStatus(
+          translate(lang, "updateAvailable", { version: update.version }),
+        );
+      } else {
+        setUpdateStatus(translate(lang, "upToDate"));
+      }
+    } catch {
+      setUpdateStatus(translate(lang, "updateCheckUnavailable"));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallApprovedUpdate = async () => {
+    if (!availableUpdate) return;
+    setInstallingUpdate(true);
+    try {
+      await availableUpdate.downloadAndInstall();
+      setUpdateStatus("Update installed. Restart Panel to apply.");
+    } catch (err) {
+      setUpdateStatus(`Update failed: ${String(err)}`);
+    } finally {
+      setInstallingUpdate(false);
+    }
+  };
+
+  const handleCopyLogs = async () => {
+    try {
+      const logs = isTauriRuntime()
+        ? await getRecentLogs()
+        : "Panel preview mode — no desktop log file attached.";
+      await navigator.clipboard.writeText(logs);
+      onNotify(translate(lang, "logsCopied"));
+    } catch (err) {
+      onNotify(`Could not copy logs: ${String(err)}`);
+    }
+  };
+
+  return (
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal-panel">
+        <div className="modal-header">
+          <h2 id="settings-modal-title">{translate(lang, "settingsTitle")}</h2>
+          <button type="button" className="btn" onClick={onClose}>
+            {translate(lang, "close")}
+          </button>
+        </div>
+
+        <div className="modal-body">
+          {/* Appearance & Accessibility */}
+          <section className="modal-section">
+            <h3>{translate(lang, "sectionAppearance")}</h3>
+
+            <div className="field-row">
+              <label htmlFor="setting-theme">{translate(lang, "themeLabel")}</label>
+              <select
+                id="setting-theme"
+                className="select-input"
+                value={settings.theme}
+                onChange={(e) => patch({ theme: e.target.value as ThemeName })}
+              >
+                <option value="comic">{translate(lang, "themeComic")}</option>
+                <option value="high-contrast">
+                  {translate(lang, "themeHighContrast")}
+                </option>
+                <option value="light">{translate(lang, "themeLight")}</option>
+              </select>
+            </div>
+
+            <div className="field-row">
+              <label htmlFor="setting-text-scale">
+                {translate(lang, "textSizeLabel")}
+              </label>
+              <select
+                id="setting-text-scale"
+                className="select-input"
+                value={String(settings.textScale)}
+                onChange={(e) => patch({ textScale: Number(e.target.value) })}
+              >
+                <option value="1">{translate(lang, "textSizeNormal")}</option>
+                <option value="1.2">{translate(lang, "textSizeLarge")}</option>
+                <option value="1.35">
+                  {translate(lang, "textSizeExtraLarge")}
+                </option>
+              </select>
+            </div>
+
+            <div className="field-row">
+              <label htmlFor="setting-language">
+                {translate(lang, "languageLabel")}
+              </label>
+              <select
+                id="setting-language"
+                className="select-input"
+                value={settings.language}
+                onChange={(e) => patch({ language: e.target.value })}
+              >
+                {AVAILABLE_LANGUAGES.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </section>
+
+          {/* Reader Defaults */}
+          <section className="modal-section">
+            <h3>{translate(lang, "sectionReaderDefaults")}</h3>
+
+            <div className="field-row">
+              <label htmlFor="setting-layout">
+                {translate(lang, "defaultLayoutLabel")}
+              </label>
+              <select
+                id="setting-layout"
+                className="select-input"
+                value={settings.defaultLayout}
+                onChange={(e) =>
+                  patch({ defaultLayout: e.target.value as ReaderLayout })
+                }
+              >
+                <option value="single">{translate(lang, "layoutSingle")}</option>
+                <option value="double">{translate(lang, "layoutDouble")}</option>
+                <option value="webtoon">
+                  {translate(lang, "layoutWebtoon")}
+                </option>
+              </select>
+            </div>
+
+            <div className="field-row">
+              <label htmlFor="setting-fit">
+                {translate(lang, "defaultFitLabel")}
+              </label>
+              <select
+                id="setting-fit"
+                className="select-input"
+                value={settings.defaultFitMode}
+                onChange={(e) =>
+                  patch({ defaultFitMode: e.target.value as FitMode })
+                }
+              >
+                <option value="fit-height">{translate(lang, "fitHeight")}</option>
+                <option value="fit-width">{translate(lang, "fitWidth")}</option>
+                <option value="original">{translate(lang, "fitOriginal")}</option>
+              </select>
+            </div>
+
+            <div className="field-row">
+              <label htmlFor="setting-direction">
+                {translate(lang, "defaultDirectionLabel")}
+              </label>
+              <select
+                id="setting-direction"
+                className="select-input"
+                value={settings.defaultReadingDirection}
+                onChange={(e) =>
+                  patch({
+                    defaultReadingDirection: e.target.value as ReadingDirection,
+                  })
+                }
+              >
+                <option value="ltr">{translate(lang, "directionLtr")}</option>
+                <option value="rtl">{translate(lang, "directionRtl")}</option>
+              </select>
+            </div>
+
+            <div className="field-row">
+              <label htmlFor="setting-touch-sens">
+                {translate(lang, "touchSensitivityLabel")} (
+                {settings.touchSensitivity.toFixed(1)}×)
+              </label>
+              <input
+                id="setting-touch-sens"
+                type="range"
+                min={0.5}
+                max={1.8}
+                step={0.1}
+                value={settings.touchSensitivity}
+                onChange={(e) =>
+                  patch({ touchSensitivity: Number(e.target.value) })
+                }
+                style={{ width: "180px", accentColor: "var(--accent)" }}
+              />
+            </div>
+          </section>
+
+          {/* Library Folders */}
+          <section className="modal-section">
+            <div className="field-row">
+              <h3>{translate(lang, "sectionFolders")}</h3>
+              <button type="button" className="btn btn-accent" onClick={onAddFolder}>
+                + {translate(lang, "addFolder")}
+              </button>
+            </div>
+
+            {folders.length === 0 ? (
+              <p style={{ margin: 0, color: "var(--text-secondary)" }}>
+                {translate(lang, "noFoldersYet")}
+              </p>
+            ) : (
+              folders.map((folder) => (
+                <div key={folder.id} className="field-row">
+                  <span
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "0.82rem",
+                      wordBreak: "break-all",
+                      flex: 1,
+                    }}
+                  >
+                    {folder.path}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => onRemoveFolder(folder.id)}
+                  >
+                    {translate(lang, "removeFolder")}
+                  </button>
+                </div>
+              ))
+            )}
+          </section>
+
+          {/* Updates (user-approved only) & Local Logs */}
+          <section className="modal-section">
+            <h3>{translate(lang, "sectionUpdatesAndLogs")}</h3>
+            <p
+              style={{
+                margin: 0,
+                fontSize: "0.85rem",
+                color: "var(--text-secondary)",
+                lineHeight: 1.45,
+              }}
+            >
+              {translate(lang, "updateNoticeOffline")}
+            </p>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.6rem" }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void handleCheckUpdates()}
+                disabled={checkingUpdate}
+              >
+                {checkingUpdate
+                  ? translate(lang, "checkingUpdates")
+                  : translate(lang, "checkForUpdates")}
+              </button>
+
+              {availableUpdate && (
+                <button
+                  type="button"
+                  className="btn btn-accent"
+                  onClick={() => void handleInstallApprovedUpdate()}
+                  disabled={installingUpdate}
+                >
+                  {translate(lang, "installUpdatePrompt")} ({availableUpdate.version})
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void handleCopyLogs()}
+              >
+                {translate(lang, "copyLogs")}
+              </button>
+            </div>
+
+            {updateStatus && (
+              <p
+                role="status"
+                style={{
+                  margin: 0,
+                  fontFamily: "var(--font-mono)",
+                  fontSize: "0.82rem",
+                  color: "var(--accent)",
+                }}
+              >
+                {updateStatus}
+              </p>
+            )}
+
+            <p
+              style={{
+                margin: "0.25rem 0 0",
+                fontFamily: "var(--font-mono)",
+                fontSize: "0.75rem",
+                color: "var(--text-secondary)",
+              }}
+            >
+              {translate(lang, "privacyNote")}
+            </p>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

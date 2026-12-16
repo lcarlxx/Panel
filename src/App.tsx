@@ -1,19 +1,380 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  DEFAULT_SETTINGS,
+  type AppSettings,
+  type ComicRecord,
+  type DuplicateGroup,
+  type FolderRecord,
+  type LibraryFilterStatus,
+  type LibrarySortBy,
+} from "./types/panel";
+import {
+  addFolder,
+  findDuplicates,
+  getSettings,
+  isTauriRuntime,
+  listComics,
+  listFolders,
+  listenDragDrop,
+  listenLibraryUpdated,
+  listenOpenPaths,
+  listenThumbnailReady,
+  openExternalPath,
+  pickFolderDialog,
+  queueThumbnails,
+  removeComicEntry,
+  removeFolder,
+  saveSettings,
+  scanAllFolders,
+  takeLaunchFiles,
+} from "./lib/tauri";
+import { translate } from "./i18n";
+import { LibraryView } from "./components/library/LibraryView";
+import { DuplicatesModal } from "./components/library/DuplicatesModal";
+import { ReaderView } from "./components/reader/ReaderView";
+import { SettingsModal } from "./components/settings/SettingsModal";
+
 export default function App() {
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [folders, setFolders] = useState<FolderRecord[]>([]);
+  const [comics, setComics] = useState<ComicRecord[]>([]);
+  const [duplicates, setDuplicates] = useState<DuplicateGroup[]>([]);
+  const [thumbVersions, setThumbVersions] = useState<Record<number, number>>({});
+
+  const [search, setSearch] = useState("");
+  const [filterStatus, setFilterStatus] = useState<LibraryFilterStatus>("all");
+  const [sortBy, setSortBy] = useState<LibrarySortBy>("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
+
+  const [activeComic, setActiveComic] = useState<ComicRecord | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showDuplicates, setShowDuplicates] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const lang = settings.language;
+
+  const notify = useCallback((message: string) => {
+    setToast(message);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 4200);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  // Apply theme & accessible text scaling to document root
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", settings.theme);
+    document.documentElement.style.setProperty(
+      "--text-scale",
+      String(settings.textScale),
+    );
+  }, [settings.theme, settings.textScale]);
+
+  const refreshLibrary = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const [folderList, comicList, dupGroups] = await Promise.all([
+        listFolders(),
+        listComics({
+          sortBy,
+          sortDir,
+          filterStatus,
+          folderId: selectedFolderId,
+          search,
+        }),
+        findDuplicates(),
+      ]);
+      setFolders(folderList);
+      setComics(comicList);
+      setDuplicates(dupGroups);
+
+      const pendingThumbIds = comicList
+        .filter(
+          (c) =>
+            !c.isMissing &&
+            !c.errorMessage &&
+            c.format !== "epub" &&
+            c.format !== "txt",
+        )
+        .slice(0, 80)
+        .map((c) => c.id);
+      if (pendingThumbIds.length > 0) {
+        void queueThumbnails(pendingThumbIds);
+      }
+    } catch (err) {
+      notify(String(err));
+    }
+  }, [filterStatus, notify, search, selectedFolderId, sortBy, sortDir]);
+
+  const handleOpenExternalPaths = useCallback(
+    async (paths: string[]) => {
+      if (!isTauriRuntime() || paths.length === 0) return;
+      for (const p of paths) {
+        try {
+          const opened = await openExternalPath(p);
+          if (opened) {
+            if (opened.errorMessage) {
+              notify(`${opened.title}: ${opened.errorMessage}`);
+            } else {
+              setActiveComic(opened);
+            }
+          }
+        } catch (err) {
+          notify(String(err));
+        }
+      }
+      await refreshLibrary();
+    },
+    [notify, refreshLibrary],
+  );
+
+  // Initial load: settings, library, and any Windows file-association launch paths
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+
+    getSettings()
+      .then(setSettings)
+      .catch(() => {});
+
+    void refreshLibrary();
+
+    takeLaunchFiles()
+      .then((paths) => {
+        if (paths.length > 0) {
+          void handleOpenExternalPaths(paths);
+        }
+      })
+      .catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Re-query library whenever sort/filter/search/folder changes
+  useEffect(() => {
+    void refreshLibrary();
+  }, [refreshLibrary]);
+
+  // Live backend events (watcher updates, progressive thumbnails, single-instance open, drag-drop)
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    const unlisteners: (() => void)[] = [];
+
+    Promise.all([
+      listenLibraryUpdated(() => {
+        void refreshLibrary();
+      }),
+      listenThumbnailReady(({ comicId, coverAccent }) => {
+        setThumbVersions((prev) => ({
+          ...prev,
+          [comicId]: (prev[comicId] ?? 0) + 1,
+        }));
+        if (coverAccent) {
+          setComics((prev) =>
+            prev.map((c) => (c.id === comicId ? { ...c, coverAccent } : c)),
+          );
+        }
+      }),
+      listenOpenPaths((paths) => {
+        void handleOpenExternalPaths(paths);
+      }),
+      listenDragDrop((ev) => {
+        if (ev.type === "over") {
+          setIsDragOver(true);
+        } else if (ev.type === "leave") {
+          setIsDragOver(false);
+        } else if (ev.type === "drop") {
+          setIsDragOver(false);
+          void handleOpenExternalPaths(ev.paths);
+        }
+      }),
+    ])
+      .then((fns) => {
+        if (!active) {
+          fns.forEach((u) => u());
+        } else {
+          unlisteners.push(...fns);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      unlisteners.forEach((u) => u());
+    };
+  }, [handleOpenExternalPaths, refreshLibrary]);
+
+  const handleAddFolder = async () => {
+    if (!isTauriRuntime()) {
+      notify("Folder picker requires the Panel desktop app.");
+      return;
+    }
+    try {
+      const picked = await pickFolderDialog();
+      if (!picked) return;
+      setIsScanning(true);
+      const [, report] = await addFolder(picked);
+      notify(
+        translate(lang, "scanCompleteNotice", {
+          scanned: report.scannedFiles,
+          added: report.addedOrUpdated,
+          errors: report.errors,
+        }),
+      );
+      await refreshLibrary();
+    } catch (err) {
+      notify(String(err));
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const handleRescan = async () => {
+    if (!isTauriRuntime()) return;
+    setIsScanning(true);
+    try {
+      const report = await scanAllFolders();
+      notify(
+        translate(lang, "scanCompleteNotice", {
+          scanned: report.scannedFiles,
+          added: report.addedOrUpdated,
+          errors: report.errors,
+        }),
+      );
+      await refreshLibrary();
+    } catch (err) {
+      notify(String(err));
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const handleRemoveFolder = async (folderId: number) => {
+    if (!isTauriRuntime()) return;
+    try {
+      await removeFolder(folderId);
+      if (selectedFolderId === folderId) {
+        setSelectedFolderId(null);
+      }
+      await refreshLibrary();
+    } catch (err) {
+      notify(String(err));
+    }
+  };
+
+  const handleRemoveDuplicateEntry = async (comicId: number) => {
+    if (!isTauriRuntime()) return;
+    try {
+      await removeComicEntry(comicId);
+      await refreshLibrary();
+    } catch (err) {
+      notify(String(err));
+    }
+  };
+
+  const handleChangeSettings = (next: AppSettings) => {
+    setSettings(next);
+    if (isTauriRuntime()) {
+      void saveSettings(next).catch((err) => notify(String(err)));
+    }
+  };
+
+  const handleOpenComic = (comic: ComicRecord) => {
+    if (comic.isMissing) {
+      notify(
+        `"${comic.title}" is currently missing on disk (${comic.path}). Reconnect the drive or rescan to re-link without losing reading progress.`,
+      );
+      return;
+    }
+    if (comic.errorMessage) {
+      notify(`${comic.title}: ${comic.errorMessage}`);
+      return;
+    }
+    setActiveComic(comic);
+  };
+
+  const handleProgressUpdated = useCallback((updated: ComicRecord) => {
+    setComics((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    setActiveComic((prev) => (prev && prev.id === updated.id ? updated : prev));
+  }, []);
+
   return (
-    <main className="panel-shell" style={{ padding: "2rem" }}>
-      <h1
-        style={{
-          fontFamily: "var(--font-display)",
-          letterSpacing: "-0.02em",
-          textTransform: "uppercase",
-          margin: 0,
-        }}
-      >
-        Panel
-      </h1>
-      <p style={{ color: "var(--text-secondary)", fontFamily: "var(--font-mono)" }}>
-        v0.1.0 · Offline Comic &amp; Document Reader
-      </p>
-    </main>
+    <>
+      {activeComic ? (
+        <ReaderView
+          comic={activeComic}
+          settings={settings}
+          onExit={() => {
+            setActiveComic(null);
+            void refreshLibrary();
+          }}
+          onProgressUpdated={handleProgressUpdated}
+          onNotify={notify}
+        />
+      ) : (
+        <LibraryView
+          comics={comics}
+          folders={folders}
+          lang={lang}
+          isScanning={isScanning}
+          search={search}
+          filterStatus={filterStatus}
+          sortBy={sortBy}
+          sortDir={sortDir}
+          selectedFolderId={selectedFolderId}
+          duplicateCount={duplicates.length}
+          thumbVersions={thumbVersions}
+          onSearchChange={setSearch}
+          onFilterChange={setFilterStatus}
+          onSortByChange={setSortBy}
+          onToggleSortDir={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+          onSelectFolder={setSelectedFolderId}
+          onAddFolder={() => void handleAddFolder()}
+          onRescan={() => void handleRescan()}
+          onOpenDuplicates={() => setShowDuplicates(true)}
+          onOpenSettings={() => setShowSettings(true)}
+          onOpenComic={handleOpenComic}
+        />
+      )}
+
+      {showDuplicates && (
+        <DuplicatesModal
+          groups={duplicates}
+          lang={lang}
+          onRemoveEntry={(id) => void handleRemoveDuplicateEntry(id)}
+          onClose={() => setShowDuplicates(false)}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsModal
+          settings={settings}
+          folders={folders}
+          onChangeSettings={handleChangeSettings}
+          onAddFolder={() => void handleAddFolder()}
+          onRemoveFolder={(id) => void handleRemoveFolder(id)}
+          onNotify={notify}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {isDragOver && (
+        <div className="drop-overlay" aria-hidden="true">
+          <div className="drop-overlay-box">{translate(lang, "dropHint")}</div>
+        </div>
+      )}
+
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {toast ?? ""}
+      </div>
+      {toast && (
+        <div className="toast-banner" role="status">
+          {toast}
+        </div>
+      )}
+    </>
   );
 }

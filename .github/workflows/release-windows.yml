@@ -1,0 +1,74 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Download BSD-licensed PDFium Windows x64 binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src-tauri/libs/x64 | Out-Null
+          $url = "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-win-x64.tgz"
+          Invoke-WebRequest -Uri $url -OutFile pdfium.tgz
+          tar -xzf pdfium.tgz -C src-tauri/libs/x64 bin/pdfium.dll --strip-components=1
+          Remove-Item pdfium.tgz
+          if (-not (Test-Path src-tauri/libs/x64/pdfium.dll)) {
+            throw "Failed to extract pdfium.dll"
+          }
+
+      - name: Install frontend dependencies & run tests
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Run Rust checks & tests
+        working-directory: src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
+      - name: Build Windows NSIS & MSI installers with Tauri
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Panel ${{ github.ref_name }}"
+          releaseBody: |
+            Windows NSIS and MSI installers for Panel.
+
+            **Note:** Unsigned releases may trigger a Windows SmartScreen prompt ("More info" -> "Run anyway").
+            WebView2 is automatically bootstrapped if not already installed.
+          releaseDraft: true
+          prerelease: false
+          args: --config '{"bundle":{"resources":["libs/x64/pdfium.dll"]}}'
