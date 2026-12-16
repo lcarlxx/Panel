@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import type { BookmarkRecord } from "../../types/panel";
+import type { BookmarkRecord, PageTickRecord } from "../../types/panel";
 import { filmstripThumbUrl } from "../../lib/tauri";
 
 interface FilmstripProps {
@@ -8,13 +8,14 @@ interface FilmstripProps {
   currentPage: number;
   isTextDocument: boolean;
   bookmarks: BookmarkRecord[];
+  pageTicks?: PageTickRecord[];
+  widePages?: ReadonlySet<number>;
   onJumpToPage: (pageIndex: number) => void;
 }
 
 /**
- * Windowed filmstrip scrubber displaying thumbnail tiles and bookmark ticks.
- * Renders a generous 40-page sliding window around the active page so even
- * 300-page PDFs scrub smoothly without flooding the DOM with hundreds of images.
+ * Windowed filmstrip scrubber displaying thumbnail tiles, bookmark ticks,
+ * chapter ticks, and detected wide splash-page ticks.
  */
 export function Filmstrip({
   comicId,
@@ -22,6 +23,8 @@ export function Filmstrip({
   currentPage,
   isTextDocument,
   bookmarks,
+  pageTicks = [],
+  widePages,
   onJumpToPage,
 }: FilmstripProps) {
   const railRef = useRef<HTMLDivElement>(null);
@@ -29,6 +32,22 @@ export function Filmstrip({
     () => new Set(bookmarks.map((b) => b.pageIndex)),
     [bookmarks],
   );
+
+  const chapterMap = useMemo(() => {
+    const map = new Map<number, PageTickRecord>();
+    for (const t of pageTicks) {
+      if (t.kind === "chapter") map.set(t.pageIndex, t);
+    }
+    return map;
+  }, [pageTicks]);
+
+  const splashSet = useMemo(() => {
+    const set = new Set<number>(widePages ? Array.from(widePages) : []);
+    for (const t of pageTicks) {
+      if (t.kind === "splash") set.add(t.pageIndex);
+    }
+    return set;
+  }, [pageTicks, widePages]);
 
   const windowStart = Math.max(0, currentPage - 20);
   const windowEnd = Math.min(totalPages - 1, currentPage + 20);
@@ -58,11 +77,33 @@ export function Filmstrip({
     <div onPointerDown={(e) => e.stopPropagation()}>
       <div className="reader-progress-bar" aria-hidden="true">
         <div className="reader-progress-fill" style={{ width: `${progressPct}%` }} />
+        {Array.from(chapterMap.values()).map((tick) => {
+          const leftPct = totalPages > 1 ? (tick.pageIndex / (totalPages - 1)) * 100 : 0;
+          return (
+            <span
+              key={`ch-${tick.id}`}
+              className="reader-chapter-tick"
+              style={{ left: `${leftPct}%` }}
+              title={`Chapter: ${tick.title} (Page ${tick.pageIndex + 1})`}
+            />
+          );
+        })}
+        {Array.from(splashSet).map((pageIdx) => {
+          const leftPct = totalPages > 1 ? (pageIdx / (totalPages - 1)) * 100 : 0;
+          return (
+            <span
+              key={`sp-${pageIdx}`}
+              className="reader-splash-tick"
+              style={{ left: `${leftPct}%` }}
+              title={`Splash page (Page ${pageIdx + 1})`}
+            />
+          );
+        })}
         {bookmarks.map((bm) => {
           const leftPct = totalPages > 1 ? (bm.pageIndex / (totalPages - 1)) * 100 : 0;
           return (
             <span
-              key={bm.id}
+              key={`bm-${bm.id}`}
               className="reader-bookmark-tick"
               style={{ left: `${leftPct}%` }}
               title={`Bookmark: Page ${bm.pageIndex + 1}`}
@@ -87,30 +128,43 @@ export function Filmstrip({
       </div>
 
       <div ref={railRef} className="filmstrip-rail" role="listbox" aria-label="Page thumbnails">
-        {pages.map((idx) => (
-          <button
-            key={idx}
-            type="button"
-            role="option"
-            aria-selected={idx === currentPage}
-            className={`filmstrip-item${idx === currentPage ? " active" : ""}`}
-            onClick={() => onJumpToPage(idx)}
-            aria-label={`Jump to page ${idx + 1}`}
-          >
-            {isTextDocument ? (
-              <span>{idx + 1}</span>
-            ) : (
-              <img
-                src={filmstripThumbUrl(comicId, idx)}
-                alt=""
-                loading="lazy"
-                decoding="async"
-              />
-            )}
-            {bookmarkSet.has(idx) && <span className="filmstrip-bm-dot" aria-hidden="true" />}
-            <span className="filmstrip-page-num">{idx + 1}</span>
-          </button>
-        ))}
+        {pages.map((idx) => {
+          const chTick = chapterMap.get(idx);
+          const isSplash = splashSet.has(idx);
+          return (
+            <button
+              key={idx}
+              type="button"
+              role="option"
+              aria-selected={idx === currentPage}
+              className={`filmstrip-item${idx === currentPage ? " active" : ""}${isSplash ? " is-splash" : ""}`}
+              onClick={() => onJumpToPage(idx)}
+              title={
+                chTick
+                  ? `${chTick.title} · Page ${idx + 1}`
+                  : isSplash
+                    ? `Splash · Page ${idx + 1}`
+                    : `Page ${idx + 1}`
+              }
+              aria-label={`Jump to page ${idx + 1}`}
+            >
+              {isTextDocument ? (
+                <span>{idx + 1}</span>
+              ) : (
+                <img
+                  src={filmstripThumbUrl(comicId, idx)}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                />
+              )}
+              {bookmarkSet.has(idx) && <span className="filmstrip-bm-dot" aria-hidden="true" />}
+              {chTick && <span className="filmstrip-ch-badge">CH</span>}
+              {!chTick && isSplash && <span className="filmstrip-sp-badge">SP</span>}
+              <span className="filmstrip-page-num">{idx + 1}</span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );

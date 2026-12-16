@@ -13,24 +13,35 @@ import type {
   BookmarkRecord,
   ComicRecord,
   FitMode,
+  PageTickRecord,
+  PanelRectInput,
   ReaderLayout,
   ReadingDirection,
   TextChapterDto,
 } from "../../types/panel";
 import {
   addBookmark,
+  getPagePanels,
   getTextChapter,
   getWindowFullscreen,
   isTauriRuntime,
   listBookmarks,
+  listPageTicks,
   pageImageUrl,
   pickSaveImagePath,
   preloadPages,
   removeBookmark,
   savePageAsImage,
+  savePagePanels,
   setWindowFullscreen,
   updateReadingProgress,
+  upsertPageTick,
 } from "../../lib/tauri";
+import {
+  buildGridPanelPreset,
+  computeGuidedPanelTransform,
+} from "../../lib/panelGuide";
+import { GuidedPanelOverlay } from "./GuidedPanelOverlay";
 import {
   classifyTapZone,
   computeTargetRenderWidth,
@@ -87,9 +98,16 @@ export function ReaderView({
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showBookmarks, setShowBookmarks] = useState(false);
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
+  const [pageTicks, setPageTicks] = useState<PageTickRecord[]>([]);
   const [widePages, setWidePages] = useState<Set<number>>(() => new Set());
   const [pageError, setPageError] = useState<string | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
+
+  // Phase 2: Guided panel-by-panel view state
+  const [guidedMode, setGuidedMode] = useState(false);
+  const [guidedEditMode, setGuidedEditMode] = useState(false);
+  const [pagePanels, setPagePanels] = useState<PanelRectInput[]>([]);
+  const [activePanelIndex, setActivePanelIndex] = useState(0);
 
   // EPUB/TXT chapter state
   const [textChapter, setTextChapter] = useState<TextChapterDto | null>(null);
@@ -157,16 +175,55 @@ export function ReaderView({
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // Load bookmarks & initial fullscreen state
+  // Load bookmarks, page chapter/splash ticks & initial fullscreen state
   useEffect(() => {
     if (!isTauriRuntime()) return;
     listBookmarks(comic.id)
       .then(setBookmarks)
       .catch(() => {});
+    listPageTicks(comic.id)
+      .then(setPageTicks)
+      .catch(() => {});
     getWindowFullscreen()
       .then(setIsFullscreen)
       .catch(() => {});
   }, [comic.id]);
+
+  // Load saved panel guide definitions for the current page when Guided View is active
+  useEffect(() => {
+    if (!guidedMode || isTextDoc) return;
+    let cancelled = false;
+    setActivePanelIndex(0);
+    if (!isTauriRuntime()) {
+      setPagePanels((prev) =>
+        prev.length > 0 ? prev : buildGridPanelPreset(2, 2, direction),
+      );
+      return;
+    }
+    getPagePanels(comic.id, currentPage)
+      .then((rows) => {
+        if (cancelled) return;
+        if (rows.length > 0) {
+          setPagePanels(
+            rows.map((r) => ({
+              x: r.x,
+              y: r.y,
+              w: r.w,
+              h: r.h,
+              source: r.source,
+            })),
+          );
+        } else {
+          setPagePanels(buildGridPanelPreset(2, 2, direction));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setPagePanels(buildGridPanelPreset(2, 2, direction));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [comic.id, currentPage, direction, guidedMode, isTextDoc]);
 
   // Persist reading progress & warm next 3 pages off UI thread
   const targetRenderWidth = useMemo(() => {
@@ -239,13 +296,70 @@ export function ReaderView({
 
   const stepPage = useCallback(
     (delta: 1 | -1) => {
+      // In Guided Panel View (outside edit mode), step panel-to-panel first
+      if (guidedMode && !guidedEditMode && !isTextDoc && pagePanels.length > 0) {
+        const nextPanel = activePanelIndex + delta;
+        if (nextPanel >= 0 && nextPanel < pagePanels.length) {
+          setActivePanelIndex(nextPanel);
+          return;
+        }
+        // Advancing past last panel turns to next page; stepping back past first turns to prev page
+        const targetPage = stepPageIndex(currentPage, totalPages, delta, "single", widePages);
+        if (targetPage !== currentPage) {
+          goToPage(targetPage);
+        }
+        return;
+      }
+
       const next = stepPageIndex(currentPage, totalPages, delta, layout, widePages);
       if (next !== currentPage) {
         goToPage(next);
       }
     },
-    [currentPage, goToPage, layout, totalPages, widePages],
+    [
+      activePanelIndex,
+      currentPage,
+      goToPage,
+      guidedEditMode,
+      guidedMode,
+      isTextDoc,
+      layout,
+      pagePanels.length,
+      totalPages,
+      widePages,
+    ],
   );
+
+  const handleSaveGuidedPanels = useCallback(
+    async (nextPanels: PanelRectInput[]) => {
+      setPagePanels(nextPanels);
+      setActivePanelIndex(0);
+      if (isTauriRuntime()) {
+        try {
+          await savePagePanels(comic.id, currentPage, nextPanels);
+          onNotify("Saved panel guide for this page.");
+        } catch (err) {
+          onNotify(String(err));
+        }
+      }
+    },
+    [comic.id, currentPage, onNotify],
+  );
+
+  const handleAddChapterTick = useCallback(async () => {
+    const title = `Chapter (Page ${currentPage + 1})`;
+    if (isTauriRuntime()) {
+      await upsertPageTick(comic.id, currentPage, title, "chapter").catch(() => {});
+      const updated = await listPageTicks(comic.id).catch(() => pageTicks);
+      setPageTicks(updated);
+    } else {
+      setPageTicks((prev) => [
+        ...prev.filter((t) => !(t.pageIndex === currentPage && t.kind === "chapter")),
+        { id: Date.now(), comicId: comic.id, pageIndex: currentPage, title, kind: "chapter" },
+      ]);
+    }
+    onNotify(`Added chapter tick on page ${currentPage + 1}`);
+  }, [comic.id, currentPage, onNotify, pageTicks]);
 
   const adjustZoom = useCallback((factorOrValue: number, absolute = false) => {
     setFitMode("custom");
@@ -605,6 +719,14 @@ export function ReaderView({
           next.add(pageIdx);
           return next;
         });
+        if (isTauriRuntime()) {
+          void upsertPageTick(
+            comic.id,
+            pageIdx,
+            `Splash (Page ${pageIdx + 1})`,
+            "splash",
+          ).catch(() => {});
+        }
       }
     }
   };
@@ -658,6 +780,26 @@ export function ReaderView({
                 : layout === "double"
                   ? translate(lang, "layoutDouble")
                   : translate(lang, "layoutWebtoon")}
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn"
+              aria-pressed={guidedMode}
+              onClick={() => {
+                setGuidedMode((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setLayout("single");
+                    resetTransform();
+                  } else {
+                    setGuidedEditMode(false);
+                  }
+                  return next;
+                });
+              }}
+            >
+              {guidedMode ? translate(lang, "guidedExit") : translate(lang, "guidedView")}
             </button>
 
             <button
@@ -738,6 +880,14 @@ export function ReaderView({
         <button
           type="button"
           className="icon-btn"
+          onClick={() => void handleAddChapterTick()}
+        >
+          {translate(lang, "chapterTickAdd")}
+        </button>
+
+        <button
+          type="button"
+          className="icon-btn"
           aria-pressed={isFullscreen}
           onClick={() => void toggleFullscreen()}
         >
@@ -800,6 +950,68 @@ export function ReaderView({
             ))
           )}
         </aside>
+      )}
+
+      {/* Guided Panel View control strip */}
+      {guidedMode && !isTextDoc && (
+        <div
+          className="guided-bar"
+          onPointerDown={(e) => e.stopPropagation()}
+          role="toolbar"
+          aria-label="Guided panel view controls"
+        >
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.78rem" }}>
+            {pagePanels.length > 0
+              ? translate(lang, "guidedPanelIndicator", {
+                  current: Math.min(activePanelIndex + 1, pagePanels.length),
+                  total: pagePanels.length,
+                })
+              : "0 panels"}
+          </span>
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={guidedEditMode}
+            onClick={() => setGuidedEditMode((v) => !v)}
+          >
+            {translate(lang, "guidedEdit")}
+          </button>
+          <button
+            type="button"
+            className="chip"
+            onClick={() => void handleSaveGuidedPanels(buildGridPanelPreset(2, 2, direction))}
+          >
+            {translate(lang, "guidedPreset4")}
+          </button>
+          <button
+            type="button"
+            className="chip"
+            onClick={() => void handleSaveGuidedPanels(buildGridPanelPreset(2, 3, direction))}
+          >
+            {translate(lang, "guidedPreset6")}
+          </button>
+          {guidedEditMode && (
+            <>
+              <button
+                type="button"
+                className="chip"
+                onClick={() => setPagePanels([])}
+              >
+                {translate(lang, "guidedClear")}
+              </button>
+              <button
+                type="button"
+                className="chip active"
+                onClick={() => {
+                  void handleSaveGuidedPanels(pagePanels);
+                  setGuidedEditMode(false);
+                }}
+              >
+                {translate(lang, "guidedSave")}
+              </button>
+            </>
+          )}
+        </div>
       )}
 
       {/* Main viewport: EPUB/TXT vs Webtoon vs Single/Double Spread */}
@@ -892,31 +1104,57 @@ export function ReaderView({
               </div>
             </div>
           ) : (
-            <div
-              className="reader-page-group"
-              style={{
-                transform: `translate3d(${pan.x + swipeOffset}px, ${pan.y}px, 0) scale(${zoom})`,
-              }}
-            >
-              {visiblePages.map((idx) => (
-                <img
-                  key={`${comic.id}-${idx}-${targetRenderWidth}-${retryCounter}`}
-                  className={pageFitClass}
-                  src={pageImageUrl(
-                    comic.id,
-                    idx,
-                    comic.format === "pdf" ? targetRenderWidth : undefined,
-                  )}
-                  alt={`Page ${idx + 1} of ${totalPages}`}
-                  decoding="async"
-                  draggable={false}
-                  onLoad={(e) => handleImageLoad(idx, e.currentTarget)}
-                  onError={() =>
-                    setPageError(`Failed to load page ${idx + 1}. The image may be damaged.`)
-                  }
-                />
-              ))}
-            </div>
+            (() => {
+              const activePanel =
+                guidedMode && !guidedEditMode ? pagePanels[activePanelIndex] : undefined;
+              const guidedTf = activePanel ? computeGuidedPanelTransform(activePanel) : null;
+              const groupTransform = guidedTf
+                ? `scale(${guidedTf.scale}) translate3d(${guidedTf.translateXPercent}%, ${guidedTf.translateYPercent}%, 0)`
+                : `translate3d(${pan.x + swipeOffset}px, ${pan.y}px, 0) scale(${zoom})`;
+
+              return (
+                <div
+                  className={`reader-page-group${guidedMode ? " guided-motion" : ""}`}
+                  style={{ transform: groupTransform }}
+                >
+                  {(guidedMode ? [currentPage] : visiblePages).map((idx) => (
+                    <div key={`${comic.id}-${idx}-${targetRenderWidth}-${retryCounter}`} className="reader-page-wrap">
+                      <img
+                        className={pageFitClass}
+                        src={pageImageUrl(
+                          comic.id,
+                          idx,
+                          comic.format === "pdf" ? targetRenderWidth : undefined,
+                        )}
+                        alt={`Page ${idx + 1} of ${totalPages}`}
+                        decoding="async"
+                        draggable={false}
+                        onLoad={(e) => handleImageLoad(idx, e.currentTarget)}
+                        onError={() =>
+                          setPageError(
+                            `Failed to load page ${idx + 1}. The image may be damaged.`,
+                          )
+                        }
+                      />
+                      {guidedMode && idx === currentPage && (
+                        <GuidedPanelOverlay
+                          panels={pagePanels}
+                          activePanelIndex={activePanelIndex}
+                          editMode={guidedEditMode}
+                          onAddPanel={(rect) =>
+                            setPagePanels((prev) => [...prev, rect])
+                          }
+                          onRemovePanel={(rmIdx) =>
+                            setPagePanels((prev) => prev.filter((_, i) => i !== rmIdx))
+                          }
+                          onSelectPanel={(selIdx) => setActivePanelIndex(selIdx)}
+                        />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              );
+            })()
           )}
         </div>
       )}
@@ -948,6 +1186,8 @@ export function ReaderView({
           currentPage={currentPage}
           isTextDocument={isTextDoc}
           bookmarks={bookmarks}
+          pageTicks={pageTicks}
+          widePages={widePages}
           onJumpToPage={goToPage}
         />
       </footer>
