@@ -36,6 +36,9 @@ unrar = "=0.5.8"
 unarc-rs = { version = "=0.8.1", default-features = false }
 pdfium-render = "=0.9.7"
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+walkdir = "=2.5.1"
+rayon = "=1.12.0"
+notify = "=9.0.0"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

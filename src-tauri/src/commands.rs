@@ -1,0 +1,493 @@
+use crate::db::{
+    AppSettings, BookmarkRecord, ComicRecord, DuplicateGroup, FolderRecord, LibraryDb, LibraryQuery,
+};
+use crate::formats::{self, PageContent};
+use crate::library::cache::MediaCache;
+use crate::library::scanner::{self, ScanReport};
+use crate::library::watcher::LibraryWatcher;
+use crate::logging;
+use crate::platform::normalize_fs_path;
+use image::ImageFormat;
+use parking_lot::Mutex;
+use serde::Serialize;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, State};
+
+pub struct AppState {
+    pub db: Arc<LibraryDb>,
+    pub cache: Arc<MediaCache>,
+    pub watcher: Arc<LibraryWatcher>,
+    pub launch_queue: Mutex<Vec<String>>,
+    pub inflight_thumbs: Arc<Mutex<HashSet<i64>>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageMetadataDto {
+    pub page_index: usize,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub is_spread: bool,
+    pub is_text: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextChapterDto {
+    pub title: String,
+    pub paragraphs: Vec<String>,
+    pub chapter_index: usize,
+    pub total_chapters: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThumbnailReadyPayload {
+    pub comic_id: i64,
+    pub cover_accent: Option<String>,
+}
+
+#[tauri::command]
+pub fn get_app_info() -> serde_json::Value {
+    serde_json::json!({
+        "name": "Panel",
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+#[tauri::command]
+pub fn get_recent_logs(app: AppHandle) -> Result<String, String> {
+    let log_path = logging::log_file_path(&app)?;
+    logging::read_recent_logs(&log_path, 64 * 1024).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn take_launch_files(state: State<'_, AppState>) -> Vec<String> {
+    let mut queue = state.launch_queue.lock();
+    std::mem::take(&mut *queue)
+}
+
+#[tauri::command]
+pub fn list_folders(state: State<'_, AppState>) -> Result<Vec<FolderRecord>, String> {
+    state.db.list_folders().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn add_folder(
+    path: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(FolderRecord, ScanReport), String> {
+    let normalized = normalize_fs_path(Path::new(&path));
+    if !normalized.is_dir() {
+        return Err("Selected path is not an accessible directory.".to_string());
+    }
+    let path_str = normalized.to_string_lossy().into_owned();
+    let folder = state.db.add_folder(&path_str).map_err(|e| e.to_string())?;
+    state.watcher.watch_folder(folder.id, normalized.clone());
+
+    let db = Arc::clone(&state.db);
+    let pdfium_dirs = state.cache.pdfium_dirs().to_vec();
+    let folder_id = folder.id;
+
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        scanner::scan_folder(&db, folder_id, &normalized, &pdfium_dirs)
+    })
+    .await
+    .map_err(|e| format!("scan worker failed: {e}"))??;
+
+    let _ = app.emit("panel://library-updated", ());
+    Ok((folder, report))
+}
+
+#[tauri::command]
+pub fn remove_folder(
+    folder_id: i64,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.watcher.unwatch_folder(folder_id);
+    state
+        .db
+        .remove_folder(folder_id)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("panel://library-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn scan_all_folders(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ScanReport, String> {
+    let folders = state.db.list_folders().map_err(|e| e.to_string())?;
+    let db = Arc::clone(&state.db);
+    let pdfium_dirs = state.cache.pdfium_dirs().to_vec();
+
+    let combined = tauri::async_runtime::spawn_blocking(move || {
+        let mut total = ScanReport::default();
+        for folder in folders {
+            if let Ok(r) =
+                scanner::scan_folder(&db, folder.id, Path::new(&folder.path), &pdfium_dirs)
+            {
+                total.scanned_files += r.scanned_files;
+                total.added_or_updated += r.added_or_updated;
+                total.skipped_unchanged += r.skipped_unchanged;
+                total.marked_missing += r.marked_missing;
+                total.errors += r.errors;
+            }
+        }
+        total
+    })
+    .await
+    .map_err(|e| format!("scan worker failed: {e}"))?;
+
+    let _ = app.emit("panel://library-updated", ());
+    Ok(combined)
+}
+
+#[tauri::command]
+pub async fn open_external_path(
+    path: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<ComicRecord>, String> {
+    let normalized = normalize_fs_path(Path::new(&path));
+    if normalized.is_dir() {
+        let path_str = normalized.to_string_lossy().into_owned();
+        let folder = state.db.add_folder(&path_str).map_err(|e| e.to_string())?;
+        state.watcher.watch_folder(folder.id, normalized.clone());
+        let db = Arc::clone(&state.db);
+        let pdfium_dirs = state.cache.pdfium_dirs().to_vec();
+        let fid = folder.id;
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = scanner::scan_folder(&db, fid, &normalized, &pdfium_dirs);
+        })
+        .await
+        .map_err(|e| format!("scan failed: {e}"))?;
+        let _ = app.emit("panel://library-updated", ());
+        return Ok(None);
+    }
+
+    if normalized.is_file() {
+        let db = Arc::clone(&state.db);
+        let pdfium_dirs = state.cache.pdfium_dirs().to_vec();
+        let (comic, _) = tauri::async_runtime::spawn_blocking(move || {
+            scanner::scan_single_file(&db, None, &normalized, &pdfium_dirs)
+        })
+        .await
+        .map_err(|e| format!("open failed: {e}"))??;
+        let _ = app.emit("panel://library-updated", ());
+        return Ok(Some(comic));
+    }
+
+    Err("Dropped or opened path does not exist.".to_string())
+}
+
+#[tauri::command]
+pub fn list_comics(
+    query: Option<LibraryQuery>,
+    state: State<'_, AppState>,
+) -> Result<Vec<ComicRecord>, String> {
+    state
+        .db
+        .list_comics(&query.unwrap_or_default())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_comic(comic_id: i64, state: State<'_, AppState>) -> Result<Option<ComicRecord>, String> {
+    state.db.get_comic(comic_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn remove_comic_entry(
+    comic_id: i64,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .db
+        .remove_comic_entry(comic_id)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("panel://library-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn find_duplicates(state: State<'_, AppState>) -> Result<Vec<DuplicateGroup>, String> {
+    state.db.find_duplicate_groups().map_err(|e| e.to_string())
+}
+
+/// Queues progressive background thumbnail generation for the requested comic IDs.
+/// Emits `panel://thumbnail-ready` as each thumbnail finishes without blocking the UI.
+#[tauri::command]
+pub fn queue_thumbnails(
+    comic_ids: Vec<i64>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    for comic_id in comic_ids {
+        {
+            let mut inflight = state.inflight_thumbs.lock();
+            if inflight.contains(&comic_id) {
+                continue;
+            }
+            inflight.insert(comic_id);
+        }
+
+        let db = Arc::clone(&state.db);
+        let cache = Arc::clone(&state.cache);
+        let inflight = Arc::clone(&state.inflight_thumbs);
+        let app_clone = app.clone();
+
+        rayon::spawn(move || {
+            if let Ok(Some(comic)) = db.get_comic(comic_id) {
+                if !comic.is_missing
+                    && comic.error_message.is_none()
+                    && comic.format != "epub"
+                    && comic.format != "txt"
+                {
+                    let already_cached = cache.has_cached_thumbnail(&comic);
+                    if let Ok((_bytes, accent)) = cache.get_or_generate_cover(&comic) {
+                        if let Some(ref hex) = accent {
+                            if comic.cover_accent.as_deref() != Some(hex.as_str()) {
+                                let _ = db.update_comic_accent(comic_id, hex);
+                            }
+                        }
+                        if !already_cached || accent != comic.cover_accent {
+                            let _ = app_clone.emit(
+                                "panel://thumbnail-ready",
+                                ThumbnailReadyPayload {
+                                    comic_id,
+                                    cover_accent: accent,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            inflight.lock().remove(&comic_id);
+        });
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_page_metadata(
+    comic_id: i64,
+    page_index: usize,
+    target_width: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<PageMetadataDto, String> {
+    let comic = state
+        .db
+        .get_comic(comic_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Comic not found.".to_string())?;
+
+    if comic.format == "epub" || comic.format == "txt" {
+        return Ok(PageMetadataDto {
+            page_index,
+            width: None,
+            height: None,
+            is_spread: false,
+            is_text: true,
+        });
+    }
+
+    let cache = Arc::clone(&state.cache);
+    let comic_clone = comic.clone();
+    let decoded = tauri::async_runtime::spawn_blocking(move || {
+        cache.get_or_decode_image_page(&comic_clone, page_index, target_width)
+    })
+    .await
+    .map_err(|e| format!("decode worker error: {e}"))?
+    .map_err(|e| e.to_string())?;
+
+    // Trigger lookahead preloading for the next 3 pages
+    state
+        .cache
+        .preload_ahead(comic, page_index, 3, target_width);
+
+    let is_spread = match (decoded.width, decoded.height) {
+        (Some(w), Some(h)) if h > 0 => (f64::from(w) / f64::from(h)) > 1.25,
+        _ => false,
+    };
+
+    Ok(PageMetadataDto {
+        page_index,
+        width: decoded.width,
+        height: decoded.height,
+        is_spread,
+        is_text: false,
+    })
+}
+
+#[tauri::command]
+pub async fn get_text_chapter(
+    comic_id: i64,
+    chapter_index: usize,
+    state: State<'_, AppState>,
+) -> Result<TextChapterDto, String> {
+    let comic = state
+        .db
+        .get_comic(comic_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Document not found.".to_string())?;
+
+    let pdfium_dirs = state.cache.pdfium_dirs().to_vec();
+    let path = PathBuf::from(&comic.path);
+    let page = tauri::async_runtime::spawn_blocking(move || {
+        formats::read_document_page(&path, chapter_index, None, &pdfium_dirs)
+    })
+    .await
+    .map_err(|e| format!("reader worker error: {e}"))?
+    .map_err(|e| e.to_string())?;
+
+    match page {
+        PageContent::TextChapter {
+            title,
+            paragraphs,
+            chapter_index,
+            total_chapters,
+        } => Ok(TextChapterDto {
+            title,
+            paragraphs,
+            chapter_index,
+            total_chapters,
+        }),
+        PageContent::Image { .. } => Err("Requested document is not a text document.".to_string()),
+    }
+}
+
+#[tauri::command]
+pub fn preload_pages(
+    comic_id: i64,
+    current_page: usize,
+    target_width: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if let Ok(Some(comic)) = state.db.get_comic(comic_id) {
+        state
+            .cache
+            .preload_ahead(comic, current_page, 3, target_width);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn update_reading_progress(
+    comic_id: i64,
+    current_page: i64,
+    page_count: Option<i64>,
+    state: State<'_, AppState>,
+) -> Result<ComicRecord, String> {
+    state
+        .db
+        .update_reading_progress(comic_id, current_page, page_count)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_bookmarks(
+    comic_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<BookmarkRecord>, String> {
+    state.db.list_bookmarks(comic_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn add_bookmark(
+    comic_id: i64,
+    page_index: i64,
+    label: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<BookmarkRecord, String> {
+    state
+        .db
+        .add_bookmark(comic_id, page_index, label.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn remove_bookmark(
+    comic_id: i64,
+    page_index: i64,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .db
+        .remove_bookmark(comic_id, page_index)
+        .map_err(|e| e.to_string())
+}
+
+/// Saves the current comic/PDF page as PNG or JPEG to the user-chosen destination path.
+#[tauri::command]
+pub async fn save_page_as_image(
+    comic_id: i64,
+    page_index: usize,
+    dest_path: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let comic = state
+        .db
+        .get_comic(comic_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Comic not found.".to_string())?;
+
+    let cache = Arc::clone(&state.cache);
+    let dest = PathBuf::from(&dest_path);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let page = cache
+            .get_or_decode_image_page(&comic, page_index, Some(2400))
+            .map_err(|e| e.to_string())?;
+
+        let ext = dest
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_else(|| "png".to_string());
+
+        let target_format = match ext.as_str() {
+            "jpg" | "jpeg" => ImageFormat::Jpeg,
+            _ => ImageFormat::Png,
+        };
+
+        // Fast path: if raw bytes already match requested format, write directly
+        let already_matches = (target_format == ImageFormat::Png && page.mime_type == "image/png")
+            || (target_format == ImageFormat::Jpeg && page.mime_type == "image/jpeg");
+
+        if already_matches {
+            std::fs::write(&dest, page.bytes.as_slice()).map_err(|e| e.to_string())?;
+        } else {
+            let img =
+                formats::security::decode_image_safely(&page.bytes).map_err(|e| e.to_string())?;
+            match target_format {
+                ImageFormat::Jpeg => img
+                    .to_rgb8()
+                    .save_with_format(&dest, ImageFormat::Jpeg)
+                    .map_err(|e| e.to_string())?,
+                _ => img
+                    .save_with_format(&dest, ImageFormat::Png)
+                    .map_err(|e| e.to_string())?,
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("save worker failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
+    state.db.get_settings().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<(), String> {
+    state.db.save_settings(&settings).map_err(|e| e.to_string())
+}

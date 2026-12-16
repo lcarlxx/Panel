@@ -7,9 +7,10 @@
 - **Commit 1 (Scaffold):** Repository initialized (`main` branch, MIT `LICENSE`, `NOTICE`, `README.md` with CBA/ACE & UnRAR licensing disclosures, `CHANGELOG.md`, `TOUCH_TEST_CHECKLIST.md`, `ARCHITECTURE.md`, `PROGRESS.md`). Tauri 2 + React + TypeScript + Vite scaffold with strict CSP, Windows file associations, single-instance handling, window state persistence, and bounded local file logger. All checks green (`cargo fmt`, `cargo clippy`, `cargo test`, `vitest`, `tsc`, `vite build`).
 - **Commit 2 (Database & Metadata):** SQLite (`rusqlite` bundled) database with versioned migrations (`user_version = 1`), WAL mode, folders/comics/bookmarks/tags/settings tables, fast SHA-256 content fingerprinting, automatic move/rename re-linking preserving progress and bookmarks, hash-based duplicate detection, `ComicInfo.xml` & filename metadata parsers, natural page sorting, and junk-entry filtering. 14 Rust unit tests passing.
 - **Commit 3 (All 8 Format Decoders):** Hostile-safe, in-memory decoders for CBZ (`zip`), CBR (`unrar` behind panic-isolated wrapper + verbatim RARLAB license in `NOTICE`/`README`), CB7 (`sevenz-rust2`), CBT (`tar`), CBA (`unarc-rs`), PDF (`pdfium-render`), EPUB (`zip` + XSS-safe XHTML text extractor), and TXT. Zip-slip, zip-bomb, max-dimension, and password/DRM guards plus synthetic fixture tests. 23 Rust unit tests passing.
+- **Commit 4 (Scanner, Watcher, Cache & Commands):** Recursive folder scanner (`walkdir`), debounced `notify` auto-watcher, on-disk cover/filmstrip/PDF cache keyed by `(path, size, mtime)`, bounded 192 MiB RAM LRU page cache with worker-thread lookahead preloading (`rayon`), async `panel://` URI scheme protocol for zero-Base64 image streaming, save-page-as-image, and full Tauri IPC command layer. 27 Rust unit tests passing.
 
 ## In Progress
-- **Commit 4:** Recursive folder scanner, `notify` auto-watcher, on-disk thumbnail & page cache keyed by `(path, size, mtime)`, bounded RAM page cache + worker-thread preloader, `panel://` custom protocol, and Tauri backend commands.
+- **Commit 5:** Print-comic design system (CSS variables for Print-Comic `#111111`, High-Contrast, Light), i18n English strings, Tauri API bridge, and Library UI (progressive cover grid, sort/filter, read progress, duplicate resolver, folder management, drag-and-drop).
 
 ## Known Bugs
 - None yet.

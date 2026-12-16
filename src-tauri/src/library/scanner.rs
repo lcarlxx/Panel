@@ -1,0 +1,243 @@
+use crate::db::{compute_fast_content_hash, ComicRecord, LibraryDb, ScannedComicInput};
+use crate::formats::{self, ComicFormat};
+use crate::metadata::comic_info::merge_metadata;
+use crate::platform::normalize_fs_path;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+use walkdir::WalkDir;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanReport {
+    pub scanned_files: usize,
+    pub added_or_updated: usize,
+    pub skipped_unchanged: usize,
+    pub marked_missing: usize,
+    pub errors: usize,
+}
+
+fn file_size_and_mtime(path: &Path) -> Option<(i64, i64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let size = i64::try_from(meta.len()).unwrap_or(i64::MAX);
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(0))
+        .unwrap_or(0);
+    Some((size, mtime))
+}
+
+/// Scans a single comic/document file and upserts it into SQLite.
+/// Never fails the entire scan if a single file is corrupt or password-protected;
+/// instead stores the clear `error_message` on the comic record.
+pub fn scan_single_file(
+    db: &LibraryDb,
+    folder_id: Option<i64>,
+    raw_path: &Path,
+    pdfium_dirs: &[PathBuf],
+) -> Result<(ComicRecord, bool), String> {
+    let format =
+        ComicFormat::from_path(raw_path).ok_or_else(|| "Unsupported format".to_string())?;
+    let normalized = normalize_fs_path(raw_path);
+    let path_str = normalized.to_string_lossy().into_owned();
+    let file_name = normalized
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Untitled")
+        .to_string();
+
+    let (file_size, modified_time) = file_size_and_mtime(&normalized)
+        .ok_or_else(|| format!("File not accessible: {path_str}"))?;
+
+    // Fast path: unchanged file already indexed cleanly
+    if let Ok(Some(existing)) = db.get_comic_by_path(&path_str) {
+        if !existing.is_missing
+            && existing.file_size == file_size
+            && existing.modified_time == modified_time
+            && existing.error_message.is_none()
+            && existing.page_count > 0
+        {
+            return Ok((existing, true));
+        }
+    }
+
+    let content_hash = compute_fast_content_hash(&normalized).unwrap_or_default();
+
+    let (page_count, comic_info, error_message) =
+        match formats::inspect_document(&normalized, pdfium_dirs) {
+            Ok(summary) => (
+                i64::try_from(summary.page_count).unwrap_or(0),
+                summary.comic_info,
+                None,
+            ),
+            Err(err) => {
+                log::warn!("Failed to inspect {}: {err}", path_str);
+                (0, None, Some(err.to_string()))
+            }
+        };
+
+    let merged = merge_metadata(comic_info.as_ref(), &file_name);
+
+    let input = ScannedComicInput {
+        folder_id,
+        path: path_str,
+        file_name,
+        format: format.as_str().to_string(),
+        file_size,
+        modified_time,
+        content_hash,
+        title: merged.title,
+        series: merged.series,
+        issue_number: merged.issue_number,
+        year: merged.year,
+        page_count,
+        reading_direction: merged.reading_direction,
+        error_message,
+    };
+
+    let record = db
+        .upsert_comic_from_scan(&input)
+        .map_err(|e| e.to_string())?;
+    Ok((record, false))
+}
+
+/// Recursively scans a library folder, indexing supported formats and marking
+/// missing files without losing reading progress.
+pub fn scan_folder(
+    db: &LibraryDb,
+    folder_id: i64,
+    folder_path: &Path,
+    pdfium_dirs: &[PathBuf],
+) -> Result<ScanReport, String> {
+    let mut report = ScanReport::default();
+
+    // If a drive is unplugged or folder temporarily unavailable, mark its comics missing
+    // rather than deleting anything.
+    if !folder_path.exists() {
+        report.marked_missing = db
+            .mark_missing_comics_in_folder(folder_id, &HashSet::new())
+            .map_err(|e| e.to_string())?;
+        return Ok(report);
+    }
+
+    let mut seen_paths: HashSet<String> = HashSet::new();
+
+    for entry in WalkDir::new(folder_path)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(Result::ok)
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        if ComicFormat::from_path(path).is_none() {
+            continue;
+        }
+
+        report.scanned_files += 1;
+        let normalized = normalize_fs_path(path);
+        seen_paths.insert(normalized.to_string_lossy().into_owned());
+
+        match scan_single_file(db, Some(folder_id), &normalized, pdfium_dirs) {
+            Ok((rec, skipped)) => {
+                if skipped {
+                    report.skipped_unchanged += 1;
+                } else {
+                    report.added_or_updated += 1;
+                }
+                if rec.error_message.is_some() {
+                    report.errors += 1;
+                }
+            }
+            Err(err) => {
+                log::warn!("Skipping {}: {err}", normalized.display());
+                report.errors += 1;
+            }
+        }
+    }
+
+    report.marked_missing = db
+        .mark_missing_comics_in_folder(folder_id, &seen_paths)
+        .map_err(|e| e.to_string())?;
+    let _ = db.touch_folder_scanned(folder_id);
+
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageFormat, Rgb, RgbImage};
+    use std::io::{Cursor, Write};
+
+    #[test]
+    fn scans_folder_recursively_and_records_errors_without_crashing() {
+        let dir = std::env::temp_dir().join(format!("panel_scan_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sub = dir.join("Nested");
+        std::fs::create_dir_all(&sub).expect("mkdir");
+
+        // 1. Valid CBZ
+        let valid = sub.join("Batman #001 (1940).cbz");
+        {
+            let file = std::fs::File::create(&valid).expect("cbz");
+            let mut w = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            let img = RgbImage::from_pixel(40, 60, Rgb([200, 180, 40]));
+            let mut png = Cursor::new(Vec::new());
+            img.write_to(&mut png, ImageFormat::Png).expect("png");
+            w.start_file("01.png", opts).expect("start");
+            w.write_all(png.get_ref()).expect("write");
+            w.finish().expect("finish");
+        }
+
+        // 2. Corrupt CBZ
+        let broken = dir.join("Broken Issue.cbz");
+        std::fs::write(&broken, b"not valid zip").expect("broken");
+
+        // 3. Ignored file
+        std::fs::write(dir.join("notes.json"), b"{}").expect("ignore");
+
+        let db = LibraryDb::open_in_memory().expect("db");
+        let folder = db.add_folder(&dir.to_string_lossy()).expect("add folder");
+
+        let r1 = scan_folder(&db, folder.id, &dir, &[]).expect("scan 1");
+        assert_eq!(r1.scanned_files, 2);
+        assert_eq!(r1.added_or_updated, 2);
+        assert_eq!(r1.errors, 1);
+
+        // Second scan skips unchanged valid comic
+        let r2 = scan_folder(&db, folder.id, &dir, &[]).expect("scan 2");
+        assert_eq!(r2.skipped_unchanged, 1);
+
+        let comics = db
+            .list_comics(&crate::db::LibraryQuery::default())
+            .expect("list");
+        assert_eq!(comics.len(), 2);
+        let ok_comic = comics
+            .iter()
+            .find(|c| c.error_message.is_none())
+            .expect("ok");
+        assert_eq!(ok_comic.year, Some(1940));
+        assert_eq!(ok_comic.page_count, 1);
+
+        let bad_comic = comics
+            .iter()
+            .find(|c| c.error_message.is_some())
+            .expect("bad");
+        assert!(bad_comic
+            .error_message
+            .as_deref()
+            .unwrap_or("")
+            .contains("could not be read"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

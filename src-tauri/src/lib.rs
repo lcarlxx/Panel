@@ -1,35 +1,21 @@
+pub mod commands;
 pub mod db;
 pub mod formats;
+pub mod library;
 pub mod logging;
 pub mod metadata;
 pub mod platform;
 
+use commands::AppState;
+use db::LibraryDb;
+use library::cache::MediaCache;
+use library::watcher::LibraryWatcher;
 use parking_lot::Mutex;
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::http::{header, Response, StatusCode};
 use tauri::{Emitter, Manager};
-
-/// Holds any file path passed via OS file association / "Open with" before the UI mounts.
-pub struct LaunchQueue(pub Mutex<Vec<String>>);
-
-#[tauri::command]
-fn get_app_info() -> serde_json::Value {
-    serde_json::json!({
-        "name": "Panel",
-        "version": env!("CARGO_PKG_VERSION"),
-    })
-}
-
-#[tauri::command]
-fn get_recent_logs(app: tauri::AppHandle) -> Result<String, String> {
-    let log_path = logging::log_file_path(&app).map_err(|e| e.to_string())?;
-    logging::read_recent_logs(&log_path, 64 * 1024).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn take_launch_files(state: tauri::State<'_, LaunchQueue>) -> Vec<String> {
-    let mut queue = state.0.lock();
-    std::mem::take(&mut *queue)
-}
 
 fn extract_openable_args<I, S>(args: I) -> Vec<String>
 where
@@ -43,16 +29,65 @@ where
         .collect()
 }
 
+fn parse_query_width(query: Option<&str>) -> Option<u32> {
+    let q = query?;
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == "w" {
+                if let Ok(parsed) = v.parse::<u32>() {
+                    return Some(parsed);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn build_error_response(status: StatusCode, msg: &str) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(msg.as_bytes().to_vec())
+        .unwrap_or_else(|_| Response::new(Vec::new()))
+}
+
+fn build_binary_response(
+    bytes: Vec<u8>,
+    mime: &str,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Response<Vec<u8>> {
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CACHE_CONTROL, "public, max-age=3600")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            "X-Page-Width, X-Page-Height",
+        );
+
+    if let Some(w) = width {
+        builder = builder.header("X-Page-Width", w.to_string());
+    }
+    if let Some(h) = height {
+        builder = builder.header("X-Page-Height", h.to_string());
+    }
+    builder
+        .body(bytes)
+        .unwrap_or_else(|_| Response::new(Vec::new()))
+}
+
 pub fn run() {
     let initial_files = extract_openable_args(std::env::args());
 
     tauri::Builder::default()
-        .manage(LaunchQueue(Mutex::new(initial_files)))
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let paths = extract_openable_args(argv);
             if !paths.is_empty() {
-                if let Some(queue) = app.try_state::<LaunchQueue>() {
-                    queue.0.lock().extend(paths.clone());
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.launch_queue.lock().extend(paths.clone());
                 }
                 let _ = app.emit("panel://open-paths", paths);
             }
@@ -64,18 +99,208 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
+        .register_asynchronous_uri_scheme_protocol("panel", |ctx, request, responder| {
+            let app_handle = ctx.app_handle().clone();
+            let uri = request.uri().clone();
+            let path_str = uri.path().trim_start_matches('/').to_string();
+            let query_w = parse_query_width(uri.query());
+
+            rayon::spawn(move || {
+                let Some(state) = app_handle.try_state::<AppState>() else {
+                    responder.respond(build_error_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "App state not initialized",
+                    ));
+                    return;
+                };
+
+                let segments: Vec<&str> = path_str.split('/').collect();
+                match segments.as_slice() {
+                    ["thumb", id_str] => {
+                        let Ok(comic_id) = id_str.parse::<i64>() else {
+                            responder.respond(build_error_response(
+                                StatusCode::BAD_REQUEST,
+                                "Invalid comic id",
+                            ));
+                            return;
+                        };
+                        let Ok(Some(comic)) = state.db.get_comic(comic_id) else {
+                            responder.respond(build_error_response(
+                                StatusCode::NOT_FOUND,
+                                "Comic not found",
+                            ));
+                            return;
+                        };
+                        match state.cache.get_or_generate_cover(&comic) {
+                            Ok((bytes, accent)) => {
+                                if let Some(ref hex) = accent {
+                                    if comic.cover_accent.as_deref() != Some(hex.as_str()) {
+                                        let _ = state.db.update_comic_accent(comic_id, hex);
+                                    }
+                                }
+                                responder.respond(build_binary_response(
+                                    bytes,
+                                    "image/jpeg",
+                                    None,
+                                    None,
+                                ));
+                            }
+                            Err(err) => responder.respond(build_error_response(
+                                StatusCode::NOT_FOUND,
+                                &err.to_string(),
+                            )),
+                        }
+                    }
+                    ["page", id_str, page_str] => {
+                        let (Ok(comic_id), Ok(page_index)) =
+                            (id_str.parse::<i64>(), page_str.parse::<usize>())
+                        else {
+                            responder.respond(build_error_response(
+                                StatusCode::BAD_REQUEST,
+                                "Invalid page request",
+                            ));
+                            return;
+                        };
+                        let Ok(Some(comic)) = state.db.get_comic(comic_id) else {
+                            responder.respond(build_error_response(
+                                StatusCode::NOT_FOUND,
+                                "Comic not found",
+                            ));
+                            return;
+                        };
+                        match state
+                            .cache
+                            .get_or_decode_image_page(&comic, page_index, query_w)
+                        {
+                            Ok(page) => {
+                                state.cache.preload_ahead(comic, page_index, 3, query_w);
+                                responder.respond(build_binary_response(
+                                    (*page.bytes).clone(),
+                                    &page.mime_type,
+                                    page.width,
+                                    page.height,
+                                ));
+                            }
+                            Err(err) => responder.respond(build_error_response(
+                                StatusCode::UNPROCESSABLE_ENTITY,
+                                &err.to_string(),
+                            )),
+                        }
+                    }
+                    ["filmstrip", id_str, page_str] => {
+                        let (Ok(comic_id), Ok(page_index)) =
+                            (id_str.parse::<i64>(), page_str.parse::<usize>())
+                        else {
+                            responder.respond(build_error_response(
+                                StatusCode::BAD_REQUEST,
+                                "Invalid filmstrip request",
+                            ));
+                            return;
+                        };
+                        let Ok(Some(comic)) = state.db.get_comic(comic_id) else {
+                            responder.respond(build_error_response(
+                                StatusCode::NOT_FOUND,
+                                "Comic not found",
+                            ));
+                            return;
+                        };
+                        match state
+                            .cache
+                            .get_or_generate_filmstrip_thumb(&comic, page_index)
+                        {
+                            Ok(bytes) => responder.respond(build_binary_response(
+                                bytes,
+                                "image/jpeg",
+                                None,
+                                None,
+                            )),
+                            Err(err) => responder.respond(build_error_response(
+                                StatusCode::NOT_FOUND,
+                                &err.to_string(),
+                            )),
+                        }
+                    }
+                    _ => responder.respond(build_error_response(
+                        StatusCode::NOT_FOUND,
+                        "Unknown panel:// route",
+                    )),
+                }
+            });
+        })
+        .setup(move |app| {
             if let Ok(log_path) = logging::log_file_path(app.handle()) {
                 let _ = logging::init_file_logger(log_path);
             }
             platform::configure_main_window(app.handle());
+
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| format!("failed to resolve app data dir: {e}"))?;
+            let cache_dir = app
+                .path()
+                .app_cache_dir()
+                .map_err(|e| format!("failed to resolve app cache dir: {e}"))?;
+
+            let mut pdfium_dirs = Vec::new();
+            if let Ok(res_dir) = app.path().resource_dir() {
+                pdfium_dirs.push(res_dir.join("libs").join("x64"));
+                pdfium_dirs.push(res_dir);
+            }
+
+            let db = Arc::new(
+                LibraryDb::open(&data_dir.join("panel.db"))
+                    .map_err(|e| format!("failed to open library db: {e}"))?,
+            );
+            let cache = Arc::new(
+                MediaCache::new(cache_dir.join("media"), pdfium_dirs.clone())
+                    .map_err(|e| format!("failed to initialize media cache: {e}"))?,
+            );
+            let watcher =
+                LibraryWatcher::start(app.handle().clone(), Arc::clone(&db), pdfium_dirs)?;
+
+            // Start watching all previously added folders
+            if let Ok(folders) = db.list_folders() {
+                for folder in folders {
+                    watcher.watch_folder(folder.id, PathBuf::from(&folder.path));
+                }
+            }
+
+            app.manage(AppState {
+                db,
+                cache,
+                watcher,
+                launch_queue: Mutex::new(initial_files),
+                inflight_thumbs: Arc::new(Mutex::new(HashSet::new())),
+            });
+
             log::info!("Panel {} started", env!("CARGO_PKG_VERSION"));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_app_info,
-            get_recent_logs,
-            take_launch_files,
+            commands::get_app_info,
+            commands::get_recent_logs,
+            commands::take_launch_files,
+            commands::list_folders,
+            commands::add_folder,
+            commands::remove_folder,
+            commands::scan_all_folders,
+            commands::open_external_path,
+            commands::list_comics,
+            commands::get_comic,
+            commands::remove_comic_entry,
+            commands::find_duplicates,
+            commands::queue_thumbnails,
+            commands::get_page_metadata,
+            commands::get_text_chapter,
+            commands::preload_pages,
+            commands::update_reading_progress,
+            commands::list_bookmarks,
+            commands::add_bookmark,
+            commands::remove_bookmark,
+            commands::save_page_as_image,
+            commands::get_settings,
+            commands::save_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Panel application");
@@ -83,12 +308,19 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::extract_openable_args;
+    use super::{extract_openable_args, parse_query_width};
 
     #[test]
     fn skips_executable_and_flags() {
         let args = vec!["panel.exe", "--minimized", "-v", "nonexistent_file.cbz"];
         let found = extract_openable_args(args);
         assert!(found.is_empty());
+    }
+
+    #[test]
+    fn parses_query_width_parameter() {
+        assert_eq!(parse_query_width(Some("w=1800&v=2")), Some(1800));
+        assert_eq!(parse_query_width(Some("v=1")), None);
+        assert_eq!(parse_query_width(None), None);
     }
 }
