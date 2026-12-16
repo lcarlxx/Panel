@@ -122,5 +122,14 @@ describe("readerNavigation", () => {
     // Standard notched mouse wheel (deltaY = -100) steps cleanly by 1.15x
     expect(computeWheelZoomFactor(-100, 0)).toBeCloseTo(1.15, 3);
     expect(computeWheelZoomFactor(100, 0)).toBeCloseTo(1 / 1.15, 3);
+
+    // Tiny 120Hz Windows Precision Touchpad pinch ticks (-0.08px) accumulate cleanly from 1.0 without snapping back
+    let z = 1.0;
+    for (let i = 0; i < 40; i++) {
+      const f = computeWheelZoomFactor(-0.08, 0);
+      const next = computePointZoomTransform(500, 400, z, z * f, 0, 0, 500, 400, 600, 800, 1000, 800);
+      z = next.zoom;
+    }
+    expect(z).toBeGreaterThan(1.04);
   });
 });

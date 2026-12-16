@@ -172,26 +172,52 @@ describe("ReaderView", () => {
       fireEvent.load(img);
       const baseWidth = parseInt(img.style.width, 10);
 
-      // 1. Trackpad pinch-out (native WheelEvent with ctrlKey=true) zooms smoothly and prevents browser zoom
-      const pinchEvent = new WheelEvent("wheel", {
-        deltaY: -25,
-        ctrlKey: true,
-        clientX: 500,
-        clientY: 400,
-        cancelable: true,
-        bubbles: true,
-      });
+      // 1. Trackpad pinch-out with tiny high-frequency Precision Touchpad ticks zooms smoothly and prevents browser zoom
+      let pinchPrevented = false;
       act(() => {
-        stage.dispatchEvent(pinchEvent);
+        for (let i = 0; i < 25; i++) {
+          const ev = new WheelEvent("wheel", {
+            deltaY: -0.8,
+            ctrlKey: true,
+            clientX: 500,
+            clientY: 400,
+            cancelable: true,
+            bubbles: true,
+          });
+          stage.dispatchEvent(ev);
+          pinchPrevented = ev.defaultPrevented;
+        }
       });
-      expect(pinchEvent.defaultPrevented).toBe(true);
+      expect(pinchPrevented).toBe(true);
 
       act(() => {
         vi.advanceTimersByTime(150);
       });
       // Zoom settled & committed to crisp expanded layout width while staying on Page 3
-      expect(parseInt(img.style.width, 10)).toBeGreaterThan(baseWidth);
+      const zoomedWidth = parseInt(img.style.width, 10);
+      expect(zoomedWidth).toBeGreaterThan(baseWidth);
       expect(screen.getByText(/Page 3 \/ 10/)).toBeTruthy();
+
+      // Pinch-in shrinks smoothly back toward full-page view
+      act(() => {
+        for (let i = 0; i < 10; i++) {
+          stage.dispatchEvent(
+            new WheelEvent("wheel", {
+              deltaY: 0.8,
+              ctrlKey: true,
+              clientX: 500,
+              clientY: 400,
+              cancelable: true,
+              bubbles: true,
+            }),
+          );
+        }
+      });
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+      expect(parseInt(img.style.width, 10)).toBeLessThan(zoomedWidth);
+      expect(parseInt(img.style.width, 10)).toBeGreaterThan(baseWidth);
 
       // 2. Trackpad two-finger scroll while zoomed pans instead of flipping pages
       const panWheel = new WheelEvent("wheel", {

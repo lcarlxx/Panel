@@ -241,10 +241,10 @@ export function computePinchTransform(input: PinchTransformInput): {
   const maxZoom = input.maxZoom ?? 5.0;
   const safeStartDist = Math.max(10, input.startDist);
   const rawZoom = input.startZoom * (input.currentDist / safeStartDist);
-  const zoom = Number(Math.max(minZoom, Math.min(maxZoom, rawZoom)).toFixed(3));
+  const zoom = Math.max(minZoom, Math.min(maxZoom, rawZoom));
 
-  if (zoom <= 1.001) {
-    return { zoom: 1, pan: { x: 0, y: 0 } };
+  if (zoom <= minZoom) {
+    return { zoom: minZoom, pan: { x: 0, y: 0 } };
   }
 
   const ratio = zoom / input.startZoom;
@@ -278,9 +278,9 @@ export function computeWheelZoomFactor(deltaY: number, deltaMode = 0): number {
   if (deltaY === 0) return 1;
   const pxDelta = deltaMode === 1 ? deltaY * 32 : deltaMode === 2 ? deltaY * 400 : deltaY;
   if (Math.abs(pxDelta) < 40) {
-    // Smooth continuous trackpad pinch-to-zoom
-    const factor = Math.exp(-pxDelta * 0.012);
-    return Math.max(0.75, Math.min(1.35, factor));
+    // Smooth continuous trackpad pinch-to-zoom (supports tiny 0.05..30px Windows Precision Touchpad ticks)
+    const factor = Math.exp(-pxDelta * 0.016);
+    return Math.max(0.65, Math.min(1.5, factor));
   }
   // Discrete mouse Ctrl+Wheel notch
   return pxDelta < 0 ? 1.15 : 1 / 1.15;

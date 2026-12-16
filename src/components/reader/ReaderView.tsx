@@ -936,7 +936,13 @@ export function ReaderView({
     // All pointers lifted
     setIsDragging(false);
     setIsPinching(false);
-    setCommittedZoom(zoom);
+    const settledZoom = zoom < 1.01 ? 1 : zoom;
+    if (settledZoom === 1) {
+      setFitMode("fit-screen");
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+    }
+    setCommittedZoom(settledZoom);
     const now = performance.now();
 
     if (gestureSessionRef.current.hadMultiTouch) {
@@ -1060,69 +1066,84 @@ export function ReaderView({
   };
 
   useEffect(() => {
-    const el = readerRootRef.current;
-    if (!el) return;
+    const applyPinchFactor = (factor: number, clientX: number, clientY: number) => {
+      const st = wheelStateRef.current;
+      if (st.isTextDoc || factor === 1 || !Number.isFinite(factor)) return;
+
+      const rect = stageRef.current?.getBoundingClientRect();
+      const stageW = rect && rect.width > 0 ? rect.width : st.stageSize.width;
+      const stageH = rect && rect.height > 0 ? rect.height : st.stageSize.height;
+      const centerX = rect ? rect.left + stageW / 2 : stageW / 2;
+      const centerY = rect ? rect.top + stageH / 2 : stageH / 2;
+      const focusX = clientX === 0 && clientY === 0 ? centerX : clientX;
+      const focusY = clientX === 0 && clientY === 0 ? centerY : clientY;
+
+      const targetZoom = Math.max(1.0, Math.min(5.0, st.zoom * factor));
+      const next = computePointZoomTransform(
+        focusX,
+        focusY,
+        st.zoom,
+        targetZoom,
+        st.pan.x,
+        st.pan.y,
+        centerX,
+        centerY,
+        st.contentBounds.width,
+        st.contentBounds.height,
+        stageW,
+        stageH,
+      );
+
+      // Update ref synchronously so high-frequency 120Hz trackpad pinch events never drop deltas
+      st.zoom = next.zoom;
+      st.pan = next.pan;
+      setFitMode(next.zoom <= 1.0 ? "fit-screen" : "custom");
+      setIsPinching(true);
+      setZoom(next.zoom);
+      setPan(next.pan);
+
+      if (wheelPinchSettleTimerRef.current !== null) {
+        window.clearTimeout(wheelPinchSettleTimerRef.current);
+      }
+      wheelPinchSettleTimerRef.current = window.setTimeout(() => {
+        wheelPinchSettleTimerRef.current = null;
+        const finalZoom = wheelStateRef.current.zoom < 1.01 ? 1 : wheelStateRef.current.zoom;
+        if (finalZoom === 1) {
+          wheelStateRef.current.zoom = 1;
+          wheelStateRef.current.pan = { x: 0, y: 0 };
+          setFitMode("fit-screen");
+          setZoom(1);
+          setPan({ x: 0, y: 0 });
+        }
+        setIsPinching(false);
+        setCommittedZoom(finalZoom);
+      }, 110);
+    };
 
     const onNativeWheel = (e: WheelEvent) => {
       const st = wheelStateRef.current;
       const targetEl = e.target instanceof Element ? e.target : null;
-      const isOverOverlay = Boolean(
+      const isOverModalOrDrawer = Boolean(
+        targetEl?.closest(".modal-backdrop, .search-drawer, .bookmarks-popover"),
+      );
+      const isOverScrollableChrome = Boolean(
         targetEl?.closest(
           ".modal-backdrop, .search-drawer, .bookmarks-popover, .reader-hud-bottom, .reader-hud-top, .guided-bar",
         ),
       );
 
-      // 1. Trackpad pinch-to-zoom & Mouse Ctrl+Wheel (must be non-passive so WebView2 doesn't zoom the app UI)
+      // 1. Trackpad pinch-to-zoom & Mouse Ctrl+Wheel (capture on window so WebView2 never zooms UI chrome)
       if (e.ctrlKey) {
         e.preventDefault();
-        if (st.isTextDoc || isOverOverlay) return;
-
-        const factor = computeWheelZoomFactor(e.deltaY, e.deltaMode);
-        if (factor === 1) return;
-
-        const rect = stageRef.current?.getBoundingClientRect();
-        const stageW = rect && rect.width > 0 ? rect.width : st.stageSize.width;
-        const stageH = rect && rect.height > 0 ? rect.height : st.stageSize.height;
-        const centerX = rect ? rect.left + stageW / 2 : stageW / 2;
-        const centerY = rect ? rect.top + stageH / 2 : stageH / 2;
-
-        const targetZoom = Math.max(1.0, Math.min(5.0, st.zoom * factor));
-        const next = computePointZoomTransform(
-          e.clientX,
-          e.clientY,
-          st.zoom,
-          targetZoom,
-          st.pan.x,
-          st.pan.y,
-          centerX,
-          centerY,
-          st.contentBounds.width,
-          st.contentBounds.height,
-          stageW,
-          stageH,
-        );
-
-        // Update ref synchronously so high-frequency 120Hz trackpad pinch events never drop deltas
-        st.zoom = next.zoom;
-        st.pan = next.pan;
-        setFitMode(next.zoom <= 1.001 ? "fit-screen" : "custom");
-        setIsPinching(true);
-        setZoom(next.zoom);
-        setPan(next.pan);
-
-        if (wheelPinchSettleTimerRef.current !== null) {
-          window.clearTimeout(wheelPinchSettleTimerRef.current);
-        }
-        wheelPinchSettleTimerRef.current = window.setTimeout(() => {
-          wheelPinchSettleTimerRef.current = null;
-          setIsPinching(false);
-          setCommittedZoom(next.zoom);
-        }, 110);
+        if (st.isTextDoc || isOverModalOrDrawer) return;
+        const primaryDelta = e.deltaY !== 0 ? e.deltaY : e.deltaZ;
+        const factor = computeWheelZoomFactor(primaryDelta, e.deltaMode);
+        applyPinchFactor(factor, e.clientX, e.clientY);
         return;
       }
 
       // Let modals, drawers, popovers, and the filmstrip handle their own scrolling natively
-      if (isOverOverlay || st.layout === "webtoon" || st.isTextDoc) return;
+      if (isOverScrollableChrome || st.layout === "webtoon" || st.isTextDoc) return;
 
       const scaleMult = e.deltaMode === 1 ? 28 : e.deltaMode === 2 ? 400 : 1;
       const rawDx = e.deltaX * scaleMult;
@@ -1192,9 +1213,35 @@ export function ReaderView({
       }
     };
 
-    el.addEventListener("wheel", onNativeWheel, { passive: false });
+    // WebKit/Safari trackpad pinch events (future macOS parity, no-op on Windows WebView2)
+    let lastGestureScale = 1;
+    const onGestureStart = (e: Event) => {
+      e.preventDefault();
+      lastGestureScale = (e as unknown as { scale?: number }).scale ?? 1;
+    };
+    const onGestureChange = (e: Event) => {
+      e.preventDefault();
+      const ge = e as unknown as { scale?: number; clientX?: number; clientY?: number };
+      const scale = ge.scale ?? 1;
+      if (lastGestureScale > 0 && scale > 0) {
+        applyPinchFactor(scale / lastGestureScale, ge.clientX ?? 0, ge.clientY ?? 0);
+      }
+      lastGestureScale = scale;
+    };
+    const onGestureEnd = (e: Event) => {
+      e.preventDefault();
+      lastGestureScale = 1;
+    };
+
+    window.addEventListener("wheel", onNativeWheel, { passive: false, capture: true });
+    window.addEventListener("gesturestart", onGestureStart, { passive: false });
+    window.addEventListener("gesturechange", onGestureChange, { passive: false });
+    window.addEventListener("gestureend", onGestureEnd, { passive: false });
     return () => {
-      el.removeEventListener("wheel", onNativeWheel);
+      window.removeEventListener("wheel", onNativeWheel, { capture: true });
+      window.removeEventListener("gesturestart", onGestureStart);
+      window.removeEventListener("gesturechange", onGestureChange);
+      window.removeEventListener("gestureend", onGestureEnd);
       if (wheelPinchSettleTimerRef.current !== null) {
         window.clearTimeout(wheelPinchSettleTimerRef.current);
         wheelPinchSettleTimerRef.current = null;
@@ -1575,7 +1622,16 @@ export function ReaderView({
           onMouseMove={revealHud}
         >
           {webtoonPages.map((idx) => (
-            <div key={idx} data-webtoon-page={idx} className="webtoon-page-slot">
+            <div
+              key={idx}
+              data-webtoon-page={idx}
+              className="webtoon-page-slot"
+              style={
+                zoom > 1.01
+                  ? { width: `${Math.round(920 * zoom)}px`, maxWidth: "none" }
+                  : undefined
+              }
+            >
               <div className={`reader-page-wrap paper-${paperStock}`} style={{ width: "100%" }}>
                 <img
                   src={pageImageUrl(

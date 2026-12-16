@@ -111,8 +111,8 @@
   width: 100%;
   height: 100%;
   overflow-y: auto;
-  overflow-x: hidden;
-  touch-action: pan-y pinch-zoom;
+  overflow-x: auto;
+  touch-action: pan-x pan-y;
   display: flex;
   flex-direction: column;
   align-items: center;

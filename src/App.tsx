@@ -98,6 +98,28 @@ export default function App() {
     );
   }, [settings.language, settings.theme, settings.textScale]);
 
+  // Keep WebView2 native pinch/zoom enabled (so Windows Precision Touchpad DirectManipulation
+  // always delivers wheel+ctrlKey pinch events to the reader), while preventing WebView2 from
+  // zooming the app UI chrome itself.
+  useEffect(() => {
+    const preventBrowserZoomWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) {
+        e.preventDefault();
+      }
+    };
+    const preventBrowserZoomKeys = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && ["+", "=", "-", "_", "0"].includes(e.key)) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("wheel", preventBrowserZoomWheel, { passive: false });
+    window.addEventListener("keydown", preventBrowserZoomKeys);
+    return () => {
+      window.removeEventListener("wheel", preventBrowserZoomWheel);
+      window.removeEventListener("keydown", preventBrowserZoomKeys);
+    };
+  }, []);
+
   const refreshLibrary = useCallback(async () => {
     if (!isTauriRuntime()) return;
     try {
