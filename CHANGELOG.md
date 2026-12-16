@@ -4,6 +4,14 @@ All notable changes to **Panel** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - Unreleased (Phase 3 Complete)
+
+### Added
+- **Paper-Stock Looks:** Lightweight hardware-friendly reader toggle for Raw Digital (default), warm matte Newsprint, and Glossy modern looks, configurable per session and as a Settings default.
+- **Image Adjustments:** Live reader popover (`Look`) with brightness (50%–150%), contrast (50%–150%), grayscale, invert colors, and one-click reset.
+- **WCAG-Safe Spot Color Sampling:** Enforced >= 4.5:1 WCAG AA contrast on cover-sampled spot colors against `#111111`, plus a Settings toggle (`Sample Cover Spot Color`) that always defers to the High-Contrast theme.
+- **Additional UI Languages:** Complete Spanish (`es`), French (`fr`), and Japanese (`ja`) translation bundles with automated key/placeholder parity tests and dynamic `<html lang>` synchronization.
+
 ## [0.2.0] - Unreleased (Phase 2 Complete)
 
 ### Added

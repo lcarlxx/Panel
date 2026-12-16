@@ -23,6 +23,12 @@
 - **Guided Panel View & Filmstrip Ticks:** Panel-by-panel camera framing (dimming surrounding artwork to 25% opacity), drag-to-draw panel editor with LTR/RTL grid presets, and chapter/splash-page ticks on the filmstrip.
 - **In-Page Text Search & Offline OCR:** Direct search on PDF text layers and EPUB/TXT files, plus a pausable background Windows OCR job (`Windows.Media.Ocr`) cached in SQLite with live progress (`Ctrl+F` or `/` inside the reader).
 
+## Features (Phase 3 / v0.3)
+- **Paper-Stock Toggle:** Switch between Raw Digital (default), warm matte Newsprint, and Glossy modern paper looks with lightweight composited rendering.
+- **Image Adjustments:** Live brightness, contrast, grayscale, and invert toggles inside the reader (`Look` menu) with instant reset.
+- **WCAG-Safe Spot Color Controls:** Cover spot-color sampling guarantees >= 4.5:1 contrast on `#111111` charcoal, falls back cleanly on monochrome covers, can be toggled in Settings, and always defers to the High-Contrast theme.
+- **Multi-Language UI:** Complete English, Spanish (`Español`), French (`Français`), and Japanese (`日本語`) localization.
+
 ---
 
 ## Installation (Windows)

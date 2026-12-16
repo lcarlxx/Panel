@@ -15,11 +15,11 @@
 │   ├── main.tsx                # Entry point
 │   ├── App.tsx                 # Top-level shell (Library / Longbox / Arcs / Reader / Settings)
 │   ├── types/panel.ts          # Shared TypeScript DTOs matching Rust IPC models
-│   ├── i18n/                   # Externalized UI strings (English complete)
-│   ├── lib/                    # Tauri IPC bridge, panel:// URLs, metadata, reader & panel-guide math
+│   ├── i18n/                   # Externalized UI strings (en, es, fr, ja + parity tests)
+│   ├── lib/                    # Tauri IPC bridge, panel:// URLs, metadata, reader, panel-guide & imageEffects
 │   ├── components/
 │   │   ├── library/            # LibraryView, ComicCard, LongboxView, ArcStrip, InstantPeekModal, DuplicatesModal
-│   │   ├── reader/             # ReaderView, Filmstrip, GuidedPanelOverlay, SearchDrawer, ThumbArcMenu, TextReaderPane, ShortcutsModal
+│   │   ├── reader/             # ReaderView, Filmstrip, GuidedPanelOverlay, DisplayEffectsPopover, SearchDrawer, ThumbArcMenu, TextReaderPane, ShortcutsModal
 │   │   └── settings/           # SettingsModal (themes, scale, defaults, folders, updater, Copy Logs)
 │   └── styles/                 # tokens.css (themes), app.css (Library/Longbox/Arcs/Peek), reader.css (Reader/Guided/Search)
 ├── src-tauri/                  # Rust + Tauri 2 backend
