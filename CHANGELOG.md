@@ -4,6 +4,17 @@ All notable changes to **Panel** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - Unreleased (Phase 2 Complete)
+
+### Added
+- **SQLite Schema v2:** Non-destructive migration adding `writer`/`penciller`/`summary` credits, `collections`, `reading_arcs`, `panel_guides`, `page_ticks`, and `page_text_index`.
+- **Tags & Collections:** Create/assign/filter tags and collections from the Library toolbar or Instant Peek.
+- **Instant Peek:** Long-press (hold) or right-click any cover to inspect credits, synopsis, tags/collections, and a scrubbable interior page strip with direct page jump.
+- **Longbox View:** Stacked 3D perspective cover browser with touch/wheel/keyboard flicking and hover-visible spines scaled by page count so trades and omnibuses look visibly thicker.
+- **Arc Strip:** Horizontal reading-order timelines linking issues across folders with progress tracking, 1-click Continue Arc, and inline reordering.
+- **Guided Panel View & Filmstrip Ticks:** Panel-by-panel camera framing dimming surrounding artwork to 25% opacity with a spot-color active border, manual drag-to-draw panel editor + LTR/RTL grid presets saved in SQLite, and chapter (`CH`) / splash-page (`SP`) ticks on the filmstrip and progress bar.
+- **In-Page Text Search & Pausable Offline OCR:** Direct text search on PDF text layers and EPUB/TXT files, plus a pausable background OCR job (native offline `Windows.Media.Ocr`, cached in SQLite with live progress) and in-reader `SearchDrawer` (`Ctrl+F` / `/`).
+
 ## [0.1.0] - Unreleased (Phase 1 Complete)
 
 ### Added

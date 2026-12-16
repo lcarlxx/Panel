@@ -3,7 +3,7 @@
 > Read this file and `PROGRESS.md` first at the start of any session to orient quickly.
 
 ## Overview
-**Panel** is an offline-first, open-source (MIT) desktop comic and document reader built with **Rust + Tauri 2** (backend) and **React + TypeScript + Vite** (frontend). Windows is the initial target; OS-specific hooks are isolated in `src-tauri/src/platform/`.
+**Panel** is an offline-first, open-source (MIT) desktop comic and document reader built with **Rust + Tauri 2** (backend) and **React + TypeScript + Vite** (frontend). Windows is the initial target; OS-specific hooks (including Windows OCR) are isolated in `src-tauri/src/platform/`.
 
 ## Directory Structure
 ```text
@@ -13,15 +13,15 @@
 │   └── release-windows.yml     # Tagged Windows NSIS/MSI release build + BSD pdfium.dll bundling
 ├── src/                        # React + TypeScript + Vite frontend
 │   ├── main.tsx                # Entry point
-│   ├── App.tsx                 # Top-level shell (Library / Reader / Settings / Events / DragDrop)
+│   ├── App.tsx                 # Top-level shell (Library / Longbox / Arcs / Reader / Settings)
 │   ├── types/panel.ts          # Shared TypeScript DTOs matching Rust IPC models
 │   ├── i18n/                   # Externalized UI strings (English complete)
-│   ├── lib/                    # Tauri IPC bridge, panel:// URLs, metadata & reader navigation logic
+│   ├── lib/                    # Tauri IPC bridge, panel:// URLs, metadata, reader & panel-guide math
 │   ├── components/
-│   │   ├── library/            # LibraryView, ComicCard, DuplicatesModal
-│   │   ├── reader/             # ReaderView, Filmstrip, ThumbArcMenu, TextReaderPane, ShortcutsModal
+│   │   ├── library/            # LibraryView, ComicCard, LongboxView, ArcStrip, InstantPeekModal, DuplicatesModal
+│   │   ├── reader/             # ReaderView, Filmstrip, GuidedPanelOverlay, SearchDrawer, ThumbArcMenu, TextReaderPane, ShortcutsModal
 │   │   └── settings/           # SettingsModal (themes, scale, defaults, folders, updater, Copy Logs)
-│   └── styles/                 # tokens.css (themes), app.css (Library/Modals), reader.css (Reader/HUD)
+│   └── styles/                 # tokens.css (themes), app.css (Library/Longbox/Arcs/Peek), reader.css (Reader/Guided/Search)
 ├── src-tauri/                  # Rust + Tauri 2 backend
 │   ├── tauri.conf.json         # App identity, strict CSP, Windows file associations, bundler
 │   ├── capabilities/           # Least-privilege Tauri 2 capability definitions
@@ -29,13 +29,19 @@
 │   └── src/
 │       ├── main.rs             # Binary entry point
 │       ├── lib.rs              # Tauri builder, plugins, async panel:// protocol, state setup
-│       ├── commands.rs         # Full Tauri IPC command layer
+│       ├── commands.rs         # Full Tauri IPC command layer (Phase 1 & Phase 2)
 │       ├── logging.rs          # Bounded local file logger + recent-logs reader
-│       ├── platform/mod.rs     # Isolated OS-specific helpers (Windows first)
-│       ├── db/                 # SQLite library DB, versioned migrations, models, SHA-256 hashing
-│       ├── metadata/           # ComicInfo.xml parser, filename parser, natural sort, junk filter
-│       ├── formats/            # Hostile-safe CBZ/CBR/CB7/CBT/CBA/PDF/EPUB/TXT decoders + security
-│       └── library/            # Recursive scanner, debounced notify watcher, bounded RAM/disk cache
+│       ├── platform/
+│       │   ├── mod.rs          # Isolated OS-specific helpers (Windows first)
+│       │   └── ocr.rs          # Offline Windows.Media.Ocr engine (isolated for cross-OS future)
+│       ├── db/
+│       │   ├── migrations.rs   # Versioned SQLite migrations (schema v2)
+│       │   ├── models.rs       # Shared DB/IPC models
+│       │   ├── mod.rs          # Core library, bookmarks, duplicates, settings queries
+│       │   └── phase2.rs       # Tags, collections, reading arcs, panel guides, page ticks, text/OCR index
+│       ├── metadata/           # ComicInfo.xml parser (credits, summary, <Pages> ticks), filename parser, natural sort
+│       ├── formats/            # Hostile-safe CBZ/CBR/CB7/CBT/CBA/PDF/EPUB/TXT decoders + PDF text extraction
+│       └── library/            # Recursive scanner, notify watcher, bounded RAM/disk cache, pausable OcrJobManager
 ├── test_fixtures/README.md     # Synthetic fixture docs (incl. local CBR creation steps)
 ├── ARCHITECTURE.md             # This file
 ├── PROGRESS.md                 # Current status, bugs, next tasks
@@ -48,4 +54,4 @@
 - **Zero telemetry / offline by default:** Strict CSP blocks all remote origins. The only network call is the user-approved Tauri updater check triggered manually from Settings, which never installs silently.
 - **Hostile archives:** All archives are read in memory or as streams—never extracted to disk—with strict zip-slip path validation, entry count (`10,000`), per-entry byte (`100 MiB`), total uncompressed (`4 GiB`), and image dimension (`16,384px` / `100 MP`) caps. UnRAR C++ code is isolated in `formats/cbr.rs` behind `std::panic::catch_unwind`.
 - **Fast binary delivery & bounded RAM:** Pages, cover thumbnails, and filmstrip thumbnails are served off-thread via Tauri's async `panel://` URI scheme (`http://panel.localhost/...` on Windows WebView2) backed by a disk cache keyed by `(path, size, mtime)` and a 192 MiB RAM LRU cache with `rayon` 3-page lookahead preloading.
-- **Unified touch + mouse:** `ReaderView` uses Pointer Events (`onPointerDown/Move/Up`) for swipe momentum, thumb edge taps, pinch-to-zoom crisp re-render, double-tap zoom, and drag-to-pan alongside full keyboard navigation.
+- **Offline text search & OCR:** PDFs with text layers and EPUB/TXT files are searched directly; scanned comic/PDF pages are OCR'd offline on a background thread via `Windows.Media.Ocr`, cached per page in SQLite (`page_text_index`), and pausable/resumable with live `panel://ocr-progress` updates.

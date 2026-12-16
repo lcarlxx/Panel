@@ -1,25 +1,27 @@
 # Panel — Progress Tracker
 
 ## Current Phase
-**Phase 1 (v0.1)** — Complete; awaiting user review and approval before starting Phase 2 (v0.2).
+**Phase 2 (v0.2)** — Complete; awaiting user review and approval before starting Phase 3 (v0.3).
 
 ## Done (Phase 1 / v0.1)
-- **Commit 1 (Scaffold):** Repository initialized (`main` branch, MIT `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md`, `TOUCH_TEST_CHECKLIST.md`, `ARCHITECTURE.md`, `PROGRESS.md`), Tauri 2 + React + TypeScript + Vite scaffold with strict CSP, Windows file associations, single-instance handling, window-state persistence, and bounded local file logging.
-- **Commit 2 (Database & Metadata):** Bundled SQLite (`rusqlite`) with versioned migrations (`user_version = 1`), WAL mode, SHA-256 content fingerprinting, automatic move/rename re-linking preserving progress and bookmarks, duplicate detection, `ComicInfo.xml` & filename metadata parsers, natural page sorting, and junk-entry filtering.
-- **Commit 3 (All 8 Format Decoders):** Hostile-safe in-memory decoders for CBZ, CBR (isolated UnRAR wrapper + verbatim RARLAB license in `NOTICE`/`README`), CB7 (`sevenz-rust2`), CBT, CBA (`unarc-rs`), PDF (`pdfium-render`), EPUB (XSS-safe text chapter extraction), and TXT, with synthetic fixture tests.
-- **Commit 4 (Scanner, Watcher, Cache & Commands):** Recursive folder scanner (`walkdir`), debounced `notify` auto-watcher, on-disk cache keyed by `(path, size, mtime)`, bounded 192 MiB RAM LRU page cache with `rayon` lookahead preloading, async `panel://` protocol, save-page-as-image, and Tauri IPC command layer.
-- **Commit 5 (Themes, i18n & Library UI):** Print-Comic (`#111111`), High-Contrast (WCAG AA), and Light themes, externalized English i18n, typed Tauri API bridge, progressive `ComicCard` cover grid, sort/filter/folder controls, and `DuplicatesModal`.
-- **Commit 6 (Reader UI & Gestures):** Single/double-page spread (auto wide-spread detection), webtoon scroll, RTL manga, fit modes, stepped zero-chrome HUD, windowed `Filmstrip` scrubber with bookmark ticks, bookmarks, save page, fullscreen, EPUB/TXT `TextReaderPane`, unified Pointer Events (swipe momentum, edge taps, pinch zoom, double-tap, drag pan), corner `ThumbArcMenu`, and `ShortcutsModal`.
-- **Commit 7 (Settings, Updater, CI & Full Verification):** `SettingsModal` (themes, text scaling, reader defaults, touch sensitivity, folder management, language, Copy Logs, user-approved updater check), full `App.tsx` orchestration (drag-and-drop, OS launch files, live watcher/thumbnail events, ARIA live status), GitHub Actions CI & Windows NSIS/MSI release workflow, and full Rust + frontend build/test verification.
+- **Commits 1–7:** Tauri 2 + React + TypeScript scaffold, SQLite v1 library/bookmarks/settings, hostile-safe decoders for all 8 formats (CBZ, CBR, CB7, CBT, CBA, PDF, EPUB, TXT), recursive scanner + `notify` watcher + bounded cache + `panel://` protocol, print-comic/high-contrast/light themes + English i18n + Library UI, zero-chrome Reader UI with unified Pointer Events gestures + ThumbArcMenu + ShortcutsModal, SettingsModal + user-approved updater + Windows CI.
+
+## Done (Phase 2 / v0.2)
+- **Commit 8 (SQLite v2 & Backend Layer):** Versioned SQLite migration `v1 -> v2` adding `writer`/`penciller`/`summary`, `collections`, `collection_comics`, `reading_arcs`, `arc_items`, `panel_guides`, `page_ticks`, and `page_text_index`; extended `ComicInfo.xml` parser to capture credits, synopsis, and `<Pages>` chapter/splash ticks; added full Phase 2 DB IPC commands.
+- **Commit 9 (Tags, Collections & Instant Peek):** Tag & Collection creation/filtering bar in `LibraryView`; hold (420ms long-press) or right-click `InstantPeekModal` showing credits, synopsis, quick tag/collection editing, and a scrubbable interior page strip that jumps straight into any page.
+- **Commit 10 (Longbox View & Arc Strip):** 3D perspective `LongboxView` with touch/wheel/keyboard flicking and hover-visible spines scaled by page count for trades and omnibuses; horizontal `ArcStrip` timeline linking issues across folders with progress tracking, 1-click Continue Arc, and inline issue reordering.
+- **Commit 11 (Guided Panel View & Filmstrip Ticks):** Panel-by-panel Guided View with smooth camera framing, 75% matte veil dimming surrounding panels to 25% opacity, `--spot-color` active panel border, drag-to-draw panel editor with LTR/RTL grid presets persisted in SQLite, and distinct chapter (`CH`) + splash-page (`SP`) ticks on the filmstrip and progress bar.
+- **Commit 12 (In-Page Text Search & Pausable Offline OCR):** Direct PDF text-layer extraction (`pdfium-render`) and EPUB/TXT indexing, isolated offline Windows OCR (`Windows.Media.Ocr` via MIT/Apache-2.0 `windows` crate), pausable background `OcrJobManager` cached per page in SQLite with live progress events, and in-reader `SearchDrawer` (`Ctrl+F` / `/`) jumping directly to matched pages.
+- **Commit 13 (Phase 2 Docs & Final Verification):** Updated `ARCHITECTURE.md`, `PROGRESS.md`, `CHANGELOG.md`, `NOTICE`, and `README.md`; verified all 29 Rust tests, 21 Vitest tests, `cargo fmt`, `cargo clippy -- -D warnings`, `tsc -b && vite build`, and `panel.exe` build.
 
 ## In Progress
-- None (Phase 1 complete — paused for user review & manual touch testing via `TOUCH_TEST_CHECKLIST.md` before Phase 2).
+- None (Phase 2 complete — paused for user approval before Phase 3).
 
 ## Known Bugs / Notes
-- `pdfium.dll` is downloaded automatically during tagged Windows CI releases (`release-windows.yml`). For local source dev testing of PDF files, place `pdfium.dll` from `bblanchon/pdfium-binaries` next to `panel.exe` or set `PDFIUM_DLL_PATH`; otherwise Panel displays a clear non-crashing message explaining why PDF rendering is unavailable.
-- Real touchscreen gestures require physical device verification using `TOUCH_TEST_CHECKLIST.md`.
+- Offline OCR currently targets Windows 10/11 via `Windows.Media.Ocr` (isolated in `src-tauri/src/platform/ocr.rs`); non-Windows targets return a clear message until Linux/macOS builds are added.
+- Manual touchscreen testing checklist remains in `TOUCH_TEST_CHECKLIST.md`.
 
-## Next 3 Tasks (Phase 2 — v0.2, Awaiting Approval)
-1. Tags and collections UI backed by the existing `tags` and `comic_tags` SQLite tables.
-2. Longbox perspective view, Arc Strip reading-order timeline, and Instant Peek cover popover.
-3. Guided panel-by-panel view, filmstrip chapter ticks, PDF text search, and pausable background OCR cached in SQLite.
+## Next 3 Tasks (Phase 3 — v0.3, Awaiting Approval)
+1. Paper-stock look toggle (raw digital default, warm matte newsprint, glossy modern) with lightweight hardware-friendly rendering.
+2. Reader image adjustments (brightness, contrast, grayscale, invert) with live preview and reset.
+3. Enhanced cover spot-color sampling controls and additional UI languages (e.g., Spanish, French, Japanese) in `src/i18n/`.

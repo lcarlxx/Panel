@@ -15,6 +15,14 @@
 - **Touch, Mouse & Keyboard:** Unified Pointer Events—swipe with momentum, thumb edge taps, crisp pinch-to-zoom, double-tap zoom, drag-to-pan, one-handed corner thumb-arc menu, scroll wheel / `Ctrl+Wheel`, and full keyboard navigation with a shortcut overlay.
 - **Accessibility & Themes:** Print-Comic (`#111111`), High-Contrast (WCAG AA), and Light themes; scalable text size; reduced-motion support; full keyboard navigation and ARIA labels.
 
+## Features (Phase 2 / v0.2)
+- **Tags & Collections:** Tag issues and group them into custom collections with instant toolbar filtering.
+- **Longbox View:** Flip through covers stacked in 3D perspective with hover-visible spines whose thickness scales for trades and omnibuses.
+- **Arc Strip:** Build horizontal reading-order timelines across folders with per-arc progress bars and 1-click Continue Arc.
+- **Instant Peek:** Right-click or hold any cover to view credits, synopsis, quick tag/collection editors, and a scrubbable interior page strip.
+- **Guided Panel View & Filmstrip Ticks:** Panel-by-panel camera framing (dimming surrounding artwork to 25% opacity), drag-to-draw panel editor with LTR/RTL grid presets, and chapter/splash-page ticks on the filmstrip.
+- **In-Page Text Search & Offline OCR:** Direct search on PDF text layers and EPUB/TXT files, plus a pausable background Windows OCR job (`Windows.Media.Ocr`) cached in SQLite with live progress (`Ctrl+F` or `/` inside the reader).
+
 ---
 
 ## Installation (Windows)
