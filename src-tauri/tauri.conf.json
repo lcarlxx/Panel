@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Panel",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "identifier": "dev.panel.reader",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -93,7 +93,7 @@
   "plugins": {
     "updater": {
       "endpoints": [],
-      "pubkey": ""
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE4RTc2MDhFQjNFODRDNTYKUldSV1RPaXpqbURuR0dWV200dVBPNnVpeW0ycmJsREhmenhlQ0FDSXFBaWYwd2JJRVF1a2JwZW8K"
     }
   }
 }

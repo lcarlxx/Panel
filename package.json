@@ -1,14 +1,19 @@
 {
   "name": "panel",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:e2e": "node scripts/e2e-dev-server.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:e2e:install": "playwright install chromium",
+    "perf:fixtures": "node scripts/gen-perf-fixtures.mjs",
+    "perf:run": "cargo test --manifest-path src-tauri/Cargo.toml --release --test perf_profile -- --ignored --nocapture",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -19,6 +24,7 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@tauri-apps/cli": "2.13.1",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.4",

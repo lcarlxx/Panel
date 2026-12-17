@@ -19,3 +19,15 @@ Thumbs.db
 
 # Optional local native PDFium DLL (downloaded by scripts/CI, not committed)
 /src-tauri/libs/
+
+# Local release secrets (updater signing keypair) — never commit
+/.tauri/
+
+# Generated perf fixtures (npm run perf:fixtures)
+/.perf-fixtures/
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/

@@ -1,5 +1,14 @@
 name: Release Windows Installer
 
+# Builds, code-signs, and publishes Panel for Windows.
+#
+# Produces:
+#   - NSIS (setup.exe) and MSI installers, Authenticode-signed when a certificate is configured
+#   - Updater artifacts (<installer>.sig) signed with the Tauri minisign updater key
+#   - latest.json: the signed update manifest the in-app updater polls
+#
+# See docs/RELEASING.md for the required repository secrets and for how to rotate keys.
+
 on:
   push:
     tags:
@@ -11,6 +20,16 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    env:
+      # Minisign keypair used for the updater manifest. Required: the release fails without it.
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      # Optional Authenticode signing certificate (base64-encoded .pfx). Builds stay unsigned when unset.
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      # Endpoint baked into the shipped binary at build time (no placeholder values in tauri.conf.json).
+      PANEL_UPDATER_ENDPOINT: https://github.com/${{ github.repository }}/releases/latest/download/latest.json
+
     steps:
       - uses: actions/checkout@v4
 
@@ -55,20 +74,134 @@ jobs:
           cargo clippy --all-targets -- -D warnings
           cargo test
 
-      - name: Build Windows NSIS & MSI installers with Tauri
+      - name: Require the updater signing key
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            Write-Error "TAURI_SIGNING_PRIVATE_KEY is not configured, so no signed latest.json can be produced. Generate a keypair with 'npm run tauri signer generate -- -w .tauri/panel-updater.key -f' and store the private key in the repository secret TAURI_SIGNING_PRIVATE_KEY. See docs/RELEASING.md."
+            exit 1
+          }
+
+      - name: Import Authenticode certificate
+        if: env.WINDOWS_CERTIFICATE != ''
+        shell: pwsh
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "panel-signing.pfx"
+          [System.IO.File]::WriteAllBytes(
+            $pfxPath,
+            [System.Convert]::FromBase64String($env:WINDOWS_CERTIFICATE)
+          )
+          $securePwd = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+          $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePwd
+          Remove-Item $pfxPath -Force
+          "PANEL_SIGN_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Imported code signing certificate $($cert.Subject) ($($cert.Thumbprint))"
+
+      - name: Compose merged Tauri release config
+        shell: pwsh
+        run: |
+          $windows = [ordered]@{}
+          if (-not [string]::IsNullOrWhiteSpace($env:PANEL_SIGN_THUMBPRINT)) {
+            $windows["certificateThumbprint"] = $env:PANEL_SIGN_THUMBPRINT
+            $windows["digestAlgorithm"] = "sha256"
+            $windows["timestampUrl"] = "http://timestamp.digicert.com"
+          }
+
+          $bundle = [ordered]@{
+            resources              = @("libs/x64/pdfium.dll")
+            createUpdaterArtifacts = $true
+          }
+          if ($windows.Count -gt 0) {
+            $bundle["windows"] = $windows
+          }
+
+          $config = [ordered]@{
+            bundle  = $bundle
+            plugins = [ordered]@{
+              updater = [ordered]@{ endpoints = @($env:PANEL_UPDATER_ENDPOINT) }
+            }
+          }
+
+          $configPath = Join-Path $env:RUNNER_TEMP "panel-release-config.json"
+          $config | ConvertTo-Json -Depth 8 | Set-Content -Path $configPath -Encoding utf8
+          "PANEL_RELEASE_CONFIG=$configPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          # Installers are Authenticode-signed only when a certificate is configured, so the
+          # published release notes must say which of the two it is.
+          if ($windows.Count -eq 0) {
+            $note = "> **Unsigned build:** no code-signing certificate is configured, so the installers are not Authenticode-signed and Windows SmartScreen may warn. Choose *More info -> Run anyway*. **Updates are still cryptographically verified:** Panel checks the signature of ``latest.json`` and of every downloaded installer against its built-in updater key."
+            "PANEL_SIGNING_NOTE=$note" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          } else {
+            $note = "> **Signed build:** the installers are Authenticode-signed and timestamped. Updates are verified against Panel's built-in updater key."
+            "PANEL_SIGNING_NOTE=$note" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+
+          Write-Host "Merged Tauri config:"
+          Get-Content $configPath
+          if ($windows.Count -eq 0) {
+            Write-Warning "No Authenticode certificate configured: installers will be unsigned and SmartScreen may warn users."
+          }
+
+      - name: Build, sign & publish installers
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Panel ${{ github.ref_name }}"
           releaseBody: |
             Windows NSIS and MSI installers for Panel.
 
-            **Note:** Unsigned releases may trigger a Windows SmartScreen prompt ("More info" -> "Run anyway").
-            WebView2 is automatically bootstrapped if not already installed.
+            ${{ env.PANEL_SIGNING_NOTE }}
+
+            **Staying up to date:** Panel checks for updates only when you click
+            Settings -> Check for Updates, and never installs one without your approval.
+
+            WebView2 is automatically bootstrapped if it is not already installed.
           releaseDraft: true
           prerelease: false
-          args: --config '{"bundle":{"resources":["libs/x64/pdfium.dll"]}}'
+          uploadUpdaterJson: true
+          uploadUpdaterSignatures: true
+          updaterJsonPreferNsis: true
+          args: --config "${{ env.PANEL_RELEASE_CONFIG }}"
+
+      - name: Verify updater signatures were produced
+        shell: pwsh
+        run: |
+          $bundleDir = "src-tauri/target/release/bundle"
+          $signatures = Get-ChildItem -Path $bundleDir -Recurse -Filter *.sig -ErrorAction SilentlyContinue
+          if (-not $signatures) {
+            throw "No updater signature files (*.sig) were produced under $bundleDir."
+          }
+          Write-Host "Updater signatures:"
+          $signatures | ForEach-Object { Write-Host "  $($_.Name)" }
+
+      - name: Verify Authenticode signatures
+        if: env.WINDOWS_CERTIFICATE != ''
+        shell: pwsh
+        run: |
+          $signtool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin" `
+            -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*x64*" } |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) {
+            throw "signtool.exe not found; cannot verify Authenticode signatures."
+          }
+
+          $installers = Get-ChildItem -Path "src-tauri/target/release/bundle" -Recurse -File -Include *.exe,*.msi |
+            Where-Object { $_.Name -match "setup|\.msi$" }
+          if (-not $installers) {
+            throw "No installers found to verify."
+          }
+
+          $failed = @()
+          foreach ($installer in $installers) {
+            Write-Host "Verifying $($installer.Name)"
+            & $signtool verify /pa /v $installer.FullName
+            if ($LASTEXITCODE -ne 0) {
+              $failed += $installer.Name
+            }
+          }
+          if ($failed.Count -gt 0) {
+            throw "Authenticode verification failed for: $($failed -join ', ')"
+          }
