@@ -55,11 +55,18 @@ jobs:
           New-Item -ItemType Directory -Force -Path src-tauri/libs/x64 | Out-Null
           $url = "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-win-x64.tgz"
           Invoke-WebRequest -Uri $url -OutFile pdfium.tgz
-          tar -xzf pdfium.tgz --strip-components=1 -C src-tauri/libs/x64 bin/pdfium.dll
-          Remove-Item pdfium.tgz
-          if (-not (Test-Path src-tauri/libs/x64/pdfium.dll)) {
+
+          # Do NOT pass --strip-components. The runner's `tar` is bsdtar, which treats
+          # that flag as another archive member and fails with "Not found in archive"
+          # (GNU tar in Git Bash accepts it, so this only breaks on CI). Matching
+          # `bin/pdfium.dll` exactly already extracts the file straight into the
+          # output directory, so the flag buys nothing.
+          tar -xzf pdfium.tgz -C src-tauri/libs/x64 bin/pdfium.dll
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path src-tauri/libs/x64/pdfium.dll)) {
             throw "Failed to extract pdfium.dll"
           }
+          Remove-Item pdfium.tgz
+          Write-Host "pdfium.dll ready: $((Get-Item src-tauri/libs/x64/pdfium.dll).Length) bytes"
 
       - name: Install frontend dependencies & run tests
         run: |
