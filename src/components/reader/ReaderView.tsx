@@ -63,6 +63,7 @@ import {
   horizontalActionToStep,
   stepPageIndex,
 } from "../../lib/readerNavigation";
+import { useProgressiveRender } from "../../lib/progressiveRender";
 import { translate } from "../../i18n";
 import { Filmstrip } from "./Filmstrip";
 import { ShortcutsModal } from "./ShortcutsModal";
@@ -108,7 +109,7 @@ export function ReaderView({
   const [isDragging, setIsDragging] = useState(false);
   const [isPinching, setIsPinching] = useState(false);
 
-  const [hudVisible, setHudVisible] = useState(true);
+  const [hudVisible, setHudVisible] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showBookmarks, setShowBookmarks] = useState(false);
@@ -179,37 +180,12 @@ export function ReaderView({
   const wheelSwipeYAccumRef = useRef<number>(0);
   const lastWheelTimeRef = useRef<number>(0);
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
-  const hudTimerRef = useRef<number | null>(null);
   const wheelCooldownRef = useRef<number>(0);
   const readerRootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const webtoonRef = useRef<HTMLDivElement>(null);
 
   const totalPages = Math.max(1, comic.pageCount);
-
-  // Auto-hide HUD after 2.4s of inactivity for zero-chrome reading
-  const scheduleHudHide = useCallback(() => {
-    if (hudTimerRef.current !== null) {
-      window.clearTimeout(hudTimerRef.current);
-    }
-    hudTimerRef.current = window.setTimeout(() => {
-      if (!showBookmarks && !showShortcuts && !showSearch && !showEffects) {
-        setHudVisible(false);
-      }
-    }, 2400);
-  }, [showBookmarks, showEffects, showSearch, showShortcuts]);
-
-  const revealHud = useCallback(() => {
-    setHudVisible(true);
-    scheduleHudHide();
-  }, [scheduleHudHide]);
-
-  useEffect(() => {
-    scheduleHudHide();
-    return () => {
-      if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current);
-    };
-  }, [scheduleHudHide]);
 
   // Commit layout zoom immediately when not actively pinching so Chromium rasterizes
   // the <img> directly from true native source pixels (zero stretched-bitmap blur).
@@ -311,6 +287,14 @@ export function ReaderView({
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     return computeTargetRenderWidth(stageSize.width, renderZoom, dpr, layout);
   }, [stageSize.width, renderZoom, layout]);
+
+  // Progressive PDF rendering: show a cheap preview while a large render rasterizes.
+  const progressive = useProgressiveRender(
+    targetRenderWidth,
+    comic.format === "pdf" && !isTextDoc,
+    `${comic.id}-${currentPage}`,
+  );
+  const effectiveRenderWidth = comic.format === "pdf" ? progressive.renderWidth : undefined;
 
   useEffect(() => {
     setPageError(null);
@@ -822,11 +806,6 @@ export function ReaderView({
   };
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "mouse" && pointersRef.current.size === 0) {
-      revealHud();
-      return;
-    }
-
     if (!pointersRef.current.has(e.pointerId)) return;
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -1015,21 +994,13 @@ export function ReaderView({
     const runSingleTapAction = () => {
       pendingTapTimerRef.current = null;
       if (zone === "center") {
-        setHudVisible((v) => {
-          const next = !v;
-          if (next) scheduleHudHide();
-          return next;
-        });
+        setHudVisible((v) => !v);
       } else if (zoom <= 1.02) {
         // Turn pages on clean left/right edge tap from full-page view
         stepPage(horizontalActionToStep(zone, direction));
       } else {
         // When zoomed in, single tap reveals/hides controls rather than accidentally flipping page
-        setHudVisible((v) => {
-          const next = !v;
-          if (next) scheduleHudHide();
-          return next;
-        });
+        setHudVisible((v) => !v);
       }
     };
 
@@ -1619,7 +1590,6 @@ export function ReaderView({
           ref={webtoonRef}
           className="webtoon-scroller"
           onClick={() => setHudVisible((v) => !v)}
-          onMouseMove={revealHud}
         >
           {webtoonPages.map((idx) => (
             <div
@@ -1755,7 +1725,7 @@ export function ReaderView({
                     };
                     const imgKey =
                       comic.format === "pdf"
-                        ? `${comic.id}-${idx}-${targetRenderWidth}-${retryCounter}`
+                        ? `${comic.id}-${idx}-${effectiveRenderWidth}-${retryCounter}`
                         : `${comic.id}-${idx}-${retryCounter}`;
                     return (
                       <div
@@ -1765,15 +1735,17 @@ export function ReaderView({
                         <img
                           className={`${pageFitClass}${hasExact ? " has-exact-size" : ""}`}
                           style={imgStyle}
-                          src={pageImageUrl(
-                            comic.id,
-                            idx,
-                            comic.format === "pdf" ? targetRenderWidth : undefined,
-                          )}
+                          src={pageImageUrl(comic.id, idx, effectiveRenderWidth)}
                           alt={`Page ${idx + 1} of ${totalPages}`}
                           decoding="async"
                           draggable={false}
-                          onLoad={(e) => handleImageLoad(idx, e.currentTarget)}
+                          onLoad={(e) => {
+                            handleImageLoad(idx, e.currentTarget);
+                            // Only a full-resolution render retires the preview.
+                            if (comic.format === "pdf" && !progressive.isPreview) {
+                              progressive.markLoaded();
+                            }
+                          }}
                           onError={() =>
                             setPageError(
                               `Failed to load page ${idx + 1}. The image may be damaged.`,
