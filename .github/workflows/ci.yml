@@ -31,14 +31,22 @@ jobs:
       - name: Download BSD-licensed PDFium Windows x64 binary
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path src-tauri/libs/x64 | Out-Null
+          $ErrorActionPreference = "Stop"
+          $dest = "src-tauri/libs/x64"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
           $url = "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-win-x64.tgz"
           Invoke-WebRequest -Uri $url -OutFile pdfium.tgz
-          tar -xzf pdfium.tgz -C src-tauri/libs/x64 bin/pdfium.dll
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path src-tauri/libs/x64/pdfium.dll)) {
-            throw "Failed to extract pdfium.dll"
-          }
-          Remove-Item pdfium.tgz
+
+          # bsdtar on the runner rejects member flags; extract everything and copy the DLL.
+          $stage = "pdfium-extract"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          & tar -xzf pdfium.tgz -C $stage
+          if ($LASTEXITCODE -ne 0) { throw "tar failed to extract $url" }
+          $dll = Get-ChildItem -Path $stage -Recurse -Filter pdfium.dll -File | Select-Object -First 1
+          if (-not $dll) { throw "pdfium.dll not found in $url" }
+          Copy-Item $dll.FullName (Join-Path $dest "pdfium.dll") -Force
+          Remove-Item pdfium.tgz, $stage -Recurse -Force
+          Write-Host "pdfium.dll ready: $((Get-Item (Join-Path $dest 'pdfium.dll')).Length) bytes"
 
       - name: Install frontend dependencies
         run: npm ci
