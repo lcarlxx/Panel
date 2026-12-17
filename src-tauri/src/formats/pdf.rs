@@ -6,6 +6,21 @@ use image::ImageFormat;
 use pdfium_render::prelude::*;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// The live PDFium instance for this process.
+///
+/// PDFium is process-global (`FPDF_InitLibrary` / `FPDF_DestroyLibrary`) and is not cheap to
+/// reload: once a `Pdfium` is dropped, a later `bind_to_library` in the same process fails and
+/// every PDF page renders as "pdfium.dll not found". Binding once and sharing the handle keeps
+/// scanning, thumbnails, paging, and OCR working across arbitrarily many calls.
+pub fn shared_pdfium(search_dirs: &[PathBuf]) -> Result<&'static Pdfium, FormatError> {
+    static PDFIUM: OnceLock<Result<Pdfium, String>> = OnceLock::new();
+    match PDFIUM.get_or_init(|| bind_pdfium(search_dirs).map_err(|e| e.to_string())) {
+        Ok(pdfium) => Ok(pdfium),
+        Err(message) => Err(FormatError::PdfiumUnavailable(message.clone())),
+    }
+}
 
 fn bind_pdfium(search_dirs: &[PathBuf]) -> Result<Pdfium, FormatError> {
     // 1. Explicit environment override (useful for dev / CI)
@@ -16,28 +31,24 @@ fn bind_pdfium(search_dirs: &[PathBuf]) -> Result<Pdfium, FormatError> {
         } else {
             p
         };
-        if let Ok(bindings) = Pdfium::bind_to_library(target) {
-            return Ok(Pdfium::new(bindings));
+        if let Some(pdfium) = try_bind(&target) {
+            return Ok(pdfium);
         }
     }
 
     // 2. App resource dirs & executable dir
     for dir in search_dirs {
         let candidate = Pdfium::pdfium_platform_library_name_at_path(dir);
-        if candidate.exists() {
-            if let Ok(bindings) = Pdfium::bind_to_library(&candidate) {
-                return Ok(Pdfium::new(bindings));
-            }
+        if let Some(pdfium) = try_bind(&candidate) {
+            return Ok(pdfium);
         }
     }
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let candidate = Pdfium::pdfium_platform_library_name_at_path(dir);
-            if candidate.exists() {
-                if let Ok(bindings) = Pdfium::bind_to_library(&candidate) {
-                    return Ok(Pdfium::new(bindings));
-                }
+            if let Some(pdfium) = try_bind(&candidate) {
+                return Ok(pdfium);
             }
         }
     }
@@ -50,6 +61,23 @@ fn bind_pdfium(search_dirs: &[PathBuf]) -> Result<Pdfium, FormatError> {
                 "PDFium library (pdfium.dll) not found. Install a release build or place pdfium.dll next to Panel.".to_string(),
             )
         })
+}
+
+/// Attempts to load PDFium bindings from `candidate`.
+///
+/// `pdfium-render` feeding a bare directory to `LoadLibraryExW` fails with
+/// `ERROR_MOD_NOT_FOUND` (126) on Windows; only a path to the actual file loads. When
+/// `candidate` is a directory, the platform library name is appended before binding.
+fn try_bind(candidate: &std::path::Path) -> Option<Pdfium> {
+    let path = if candidate.is_dir() {
+        Pdfium::pdfium_platform_library_name_at_path(candidate)
+    } else {
+        candidate.to_path_buf()
+    };
+    if !path.exists() {
+        return None;
+    }
+    Pdfium::bind_to_library(&path).ok().map(Pdfium::new)
 }
 
 fn map_pdf_err(err: PdfiumError) -> FormatError {
@@ -76,7 +104,7 @@ pub fn inspect(path: &Path, search_dirs: &[PathBuf]) -> Result<DocumentSummary, 
         ));
     }
 
-    let pdfium = bind_pdfium(search_dirs)?;
+    let pdfium = shared_pdfium(search_dirs)?;
     let doc = pdfium.load_pdf_from_file(path, None).map_err(map_pdf_err)?;
     let count = usize::try_from(doc.pages().len()).unwrap_or(0);
     if count == 0 {
@@ -97,7 +125,7 @@ pub fn render_page(
     target_width: u32,
     search_dirs: &[PathBuf],
 ) -> Result<PageContent, FormatError> {
-    let pdfium = bind_pdfium(search_dirs)?;
+    let pdfium = shared_pdfium(search_dirs)?;
     let doc = pdfium.load_pdf_from_file(path, None).map_err(map_pdf_err)?;
 
     let idx = i32::try_from(page_index).map_err(|_| FormatError::PageOutOfRange)?;
@@ -138,7 +166,7 @@ pub fn extract_page_text(
     page_index: usize,
     search_dirs: &[PathBuf],
 ) -> Result<String, FormatError> {
-    let pdfium = bind_pdfium(search_dirs)?;
+    let pdfium = shared_pdfium(search_dirs)?;
     let doc = pdfium.load_pdf_from_file(path, None).map_err(map_pdf_err)?;
     let idx = i32::try_from(page_index).map_err(|_| FormatError::PageOutOfRange)?;
     let page = doc
@@ -147,4 +175,52 @@ pub fn extract_page_text(
         .map_err(|_| FormatError::PageOutOfRange)?;
     let text = page.text().map_err(map_pdf_err)?.all();
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression test: PDFium is process-global, and dropping the `Pdfium` handle used to
+    /// make every later bind fail ("pdfium.dll not found") because `FPDF_InitLibrary` cannot
+    /// be re-run after `FPDF_DestroyLibrary`. Repeated lookups must return the same instance.
+    ///
+    /// Only meaningful on a machine with a local `pdfium.dll` (CI downloads one); otherwise
+    /// the lookup legitimately fails and there is nothing to compare.
+    #[test]
+    fn shared_pdfium_is_not_dropped_between_calls() {
+        let Some(dir) = local_pdfium_dir() else {
+            eprintln!("skipping: no local pdfium.dll");
+            return;
+        };
+        let dirs = [dir];
+
+        let first = shared_pdfium(&dirs).is_ok();
+        for attempt in 1..=5 {
+            assert_eq!(
+                shared_pdfium(&dirs).is_ok(),
+                first,
+                "pdfium availability changed on attempt {attempt}"
+            );
+        }
+        if first {
+            assert!(
+                std::ptr::eq(
+                    shared_pdfium(&dirs).expect("shared pdfium"),
+                    shared_pdfium(&dirs).expect("shared pdfium"),
+                ),
+                "shared_pdfium must return one stable instance"
+            );
+        }
+    }
+
+    fn local_pdfium_dir() -> Option<PathBuf> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("libs")
+            .join("x64");
+        let has_dll = ["pdfium.dll", "libpdfium.so", "libpdfium.dylib"]
+            .iter()
+            .any(|name| dir.join(name).is_file());
+        has_dll.then_some(dir)
+    }
 }
