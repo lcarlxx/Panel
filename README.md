@@ -34,8 +34,9 @@
 ## Installation (Windows)
 1. Download the latest NSIS (`.exe`) or MSI (`.msi`) installer from the GitHub Releases page.
 2. **WebView2:** Panel requires Microsoft Edge WebView2 Runtime (pre-installed on Windows 11 and modern Windows 10). The installer automatically bootstraps WebView2 if missing.
-3. **SmartScreen Notice:** Early releases are unsigned and will trigger a Windows SmartScreen warning ("Windows protected your PC" → *More info* → *Run anyway*). Code signing is planned for a future release.
-4. **PDF Rendering (`pdfium.dll`):** Release installers bundle the BSD-licensed `pdfium.dll` (from `bblanchon/pdfium-binaries`). For local development, see **Building from Source** below.
+3. **Code signing:** Release installers are Authenticode-signed when a signing certificate is configured for the build. If a build ships unsigned, Windows SmartScreen may warn ("Windows protected your PC" → *More info* → *Run anyway*).
+4. **Updates:** Settings → *Check for Updates* verifies a signed manifest before offering an update; nothing downloads or installs without your approval. See [`docs/RELEASING.md`](./docs/RELEASING.md) for how releases are signed.
+5. **PDF Rendering (`pdfium.dll`):** Release installers bundle the BSD-licensed `pdfium.dll` (from `bblanchon/pdfium-binaries`). For local development, see **Building from Source** below.
 
 ---
 
@@ -58,6 +59,20 @@ To run in development mode:
 ```powershell
 npm run tauri dev
 ```
+
+## Testing
+
+| Suite | Command | Scope |
+| --- | --- | --- |
+| Frontend unit | `npm test` | Components, i18n parity, reader navigation, image effects (Vitest + jsdom) |
+| Rust unit/integration | `cargo test` (in `src-tauri`) | Decoders, SQLite, scanner, cache, OCR jobs, PDFium lifecycle |
+| UI end-to-end | `npm run test:e2e` | 12 Playwright tests of the real UI in Chromium against mocked IPC |
+| Performance | `npm run perf:fixtures`, then `npm run perf:run` | 50 MB CBZ + 300-page PDF throughput |
+
+The E2E suite needs a Chromium build (`npm run test:e2e:install`). Behind a proxy, point it at a local browser instead:
+`PLAYWRIGHT_CHROMIUM_PATH="C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" npm run test:e2e`.
+
+Measured performance and methodology live in [`PERFORMANCE.md`](./PERFORMANCE.md).
 
 ---
 

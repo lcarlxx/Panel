@@ -28,6 +28,18 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Download BSD-licensed PDFium Windows x64 binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src-tauri/libs/x64 | Out-Null
+          $url = "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-win-x64.tgz"
+          Invoke-WebRequest -Uri $url -OutFile pdfium.tgz
+          tar -xzf pdfium.tgz -C src-tauri/libs/x64 bin/pdfium.dll --strip-components=1
+          Remove-Item pdfium.tgz
+          if (-not (Test-Path src-tauri/libs/x64/pdfium.dll)) {
+            throw "Failed to extract pdfium.dll"
+          }
+
       - name: Install frontend dependencies
         run: npm ci
 
@@ -42,3 +54,19 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
           cargo test
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: UI end-to-end smoke suite
+        run: npx playwright test
+
+      - name: Upload E2E artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7

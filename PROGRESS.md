@@ -1,7 +1,8 @@
 # Panel — Progress Tracker
 
 ## Current Phase
-**Phase 3 (v0.3)** — Complete! All Windows v0.1–v0.3 phases are delivered and verified.
+**Phase 3 (v0.3)** — Complete and hardened. All Windows v0.1–v0.3 features are delivered;
+release signing, performance profiling, and the Playwright UI smoke suite are now in place.
 
 ## Done (Phase 1 / v0.1)
 - **Commits 1–7:** Tauri 2 + React + TypeScript scaffold, SQLite v1 library/bookmarks/settings, hostile-safe decoders for all 8 formats (CBZ, CBR, CB7, CBT, CBA, PDF, EPUB, TXT), recursive scanner + `notify` watcher + bounded cache + `panel://` protocol, print-comic/high-contrast/light themes + English i18n + Library UI, zero-chrome Reader UI with unified Pointer Events gestures + ThumbArcMenu + ShortcutsModal, SettingsModal + user-approved updater + Windows CI.
@@ -14,16 +15,42 @@
 - **Commit 15 (Paper-Stock Looks & Image Adjustments):** Added hardware-friendly Paper Stock toggle (`Raw Digital`, warm matte `Newsprint`, `Glossy`), live `DisplayEffectsPopover` (brightness, contrast, grayscale, invert, reset), and dynamic cover spot-color toggle honoring High-Contrast accessibility override.
 - **Commit 16 (Multi-Language i18n):** Added complete Spanish (`es`), French (`fr`), and Japanese (`ja`) translation bundles with dynamic `<html lang>` sync and automated Vitest key/placeholder parity checks.
 - **Commit 17 (Phase 3 Docs & Final Verification):** Updated `ARCHITECTURE.md`, `PROGRESS.md`, `CHANGELOG.md`, and `README.md`; verified all 30 Rust tests, 28 Vitest tests, `cargo fmt`, `cargo clippy -- -D warnings`, `tsc -b && vite build`, and `panel.exe` build.
-- **Post-v0.3 Desktop Polish:** Fixed updater plugin default config (`19b13ff`), fit-to-screen full-page default & midpoint pinch / non-conflicting edge taps (`7b461d0`), native-resolution zoomed rendering & raised PDFium render caps (`2f9cba2`), and native Windows Precision Touchpad & mouse wheel/side-button support.
+- **Post-v0.3 Desktop Polish:** Fixed updater plugin default config (`19b13ff`), fit-to-screen full-page default & midpoint pinch / non-conflicting edge taps (`7b461d0`), native-resolution zoomed rendering & raised PDFium render caps (`2f9cba2`), native Windows Precision Touchpad & mouse wheel/side-button support (`76a5713`), and WebView2 trackpad pinch-to-zoom with the small-delta zoom deadlock fixed (`61b357d`).
+
+## Done (Roadmap item: Release signing)
+- **Code signing + signed updater manifest:** `release-windows.yml` now imports an optional Authenticode `.pfx` (thumbprint + SHA-256 + timestamp), always produces `bundle.createUpdaterArtifacts`, injects the updater endpoint from `${{ github.repository }}` via a merged `--config`, fails fast when the updater key is missing, and verifies `*.sig` + `signtool /pa` on every installer. A local Minisign keypair was generated into `.tauri/` (gitignored) and its public key embedded in `tauri.conf.json`. Full procedure in [`docs/RELEASING.md`](./docs/RELEASING.md).
+
+## Done (Roadmap item: Performance profiling)
+- **Perf harness:** `scripts/gen-perf-fixtures.mjs` (dependency-free, deterministic) builds a 51.11 MB CBZ (57 pages @ 1600×2400) and a 300-page vector PDF; `src-tauri/tests/perf_profile.rs` (`#[ignore]`d, release-only) reports index, sequential/random read, thumbnail, rasterization, and text-extraction timings. Results and methodology in [`PERFORMANCE.md`](./PERFORMANCE.md): **~1.1 ms/page warm on the 50 MB CBZ**, **~12 ms/page rasterizing PDF at 1200 px**, **~37 ms at 2400 px**.
+
+## Done (Roadmap item: E2E smoke suite)
+- **Playwright UI smoke suite:** `tests/e2e/smoke.spec.ts` (12 tests) drives the real React app in Chromium against in-memory Tauri mocks (`src/e2e/`, aliased by `vite.config.ts` only when `PANEL_E2E=1`). Covers library render/search/filter/longbox/Instant Peek, reader resume + keyboard paging + progress persistence + bookmarks + shortcuts + in-page search, and settings theme/language/updater. Runs in CI after the Rust job.
+
+## Bugs fixed during this pass
+- **PDFium bind path:** `bind_pdfium` handed a *directory* to `LoadLibraryExW` (fails with `ERROR_MOD_NOT_FOUND`/126); it now appends the platform library name when given a directory.
+- **PDFium lifecycle:** PDFium was re-bound and dropped on every call. Because `FPDF_DestroyLibrary` is process-global, the *second* PDF page render/thumbnail/OCR pass in a session failed with "pdfium.dll not found". PDFium is now bound once into a `OnceLock` and shared (`formats::pdf::shared_pdfium`), with a regression test.
+
+## Current verification status
+| Check | Result |
+| --- | --- |
+| `cargo fmt --check` | clean |
+| `cargo clippy --all-targets -- -D warnings` | clean |
+| `cargo test` | **31 passed** (added the pdfium lifecycle regression test) |
+| `npm test` (Vitest) | **34 passed** across 13 files |
+| `npx playwright test` (E2E) | **12 passed** |
+| `npm run build` (`tsc -b && vite build`) | clean |
+| `npm run perf:run` | CBZ + PDF sections complete, 300/300 PDF pages rendered |
 
 ## In Progress
-- None (Phases 1, 2, and 3 complete; ready for physical touchscreen testing via `TOUCH_TEST_CHECKLIST.md`, real-file performance profiling, and future Linux/macOS builds).
+- None.
 
 ## Known Bugs / Notes
 - Offline OCR targets Windows 10/11 via `Windows.Media.Ocr` (`src-tauri/src/platform/ocr.rs`); non-Windows targets return a clear message until Linux/macOS builds are added.
-- Run `npm run tauri dev` on Windows to verify interactively, and complete `TOUCH_TEST_CHECKLIST.md` on a touchscreen device.
+- The perf PDF fixture is vector-only (1 MB); a real scanned 300-page PDF is disk/image-bound and will rasterize slower than the numbers in `PERFORMANCE.md`.
+- Playwright's pinned Chromium download can fail behind a proxy; set `PLAYWRIGHT_CHROMIUM_PATH` (or `PLAYWRIGHT_CHANNEL=msedge`) to use a local browser.
+- Run `npm run tauri dev` on Windows to verify trackpad/mouse input interactively, and complete `TOUCH_TEST_CHECKLIST.md` on a real touchscreen — the E2E suite runs in a browser and cannot cover native input.
 
-## Next 3 Tasks (Later Roadmap — Awaiting User Direction)
+## Next Tasks (Later Roadmap — Awaiting User Direction)
 1. Linux and macOS target builds + cross-platform OCR backend (`ocrs` or Tesseract) inside `src-tauri/src/platform/ocr.rs`.
-2. Windows code signing setup and signed Tauri updater manifest publishing on GitHub Releases.
-3. Benchmark profiling on a 50 MB CBZ and 300-page PDF + Playwright E2E UI smoke suite.
+2. **Remaining release step:** `TAURI_SIGNING_PRIVATE_KEY` is configured; stay without an Authenticode certificate for now (releases are unsigned but update-verified). Cut the first signed-updater `v0.3.0` release per `docs/RELEASING.md`, then add `WINDOWS_CERTIFICATE` / `WINDOWS_CERTIFICATE_PASSWORD` once a certificate is purchased — no workflow change needed.
+3. Performance follow-ups from `PERFORMANCE.md`: avoid reopening/re-indexing the archive on every page read (0.7 ms of a 1.1 ms read), and add a progressive low-res → full-res PDF preview for the 2400 px path.

@@ -11,6 +11,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Image Adjustments:** Live reader popover (`Look`) with brightness (50%–150%), contrast (50%–150%), grayscale, invert colors, and one-click reset.
 - **WCAG-Safe Spot Color Sampling:** Enforced >= 4.5:1 WCAG AA contrast on cover-sampled spot colors against `#111111`, plus a Settings toggle (`Sample Cover Spot Color`) that always defers to the High-Contrast theme.
 - **Additional UI Languages:** Complete Spanish (`es`), French (`fr`), and Japanese (`ja`) translation bundles with automated key/placeholder parity tests and dynamic `<html lang>` synchronization.
+- **Signed Windows Releases:** Release builds now produce update artifacts signed with a Tauri Minisign key plus a signed `latest.json` manifest, and Authenticode-sign the NSIS/MSI installers when a certificate is configured. See [`docs/RELEASING.md`](./docs/RELEASING.md).
+- **Performance Profiling Harness:** Deterministic 50 MB CBZ and 300-page PDF fixture generator (`npm run perf:fixtures`) and a release-mode benchmark (`npm run perf:run`). Results in [`PERFORMANCE.md`](./PERFORMANCE.md).
+- **Playwright UI Smoke Suite:** 12 end-to-end tests driving the real UI in Chromium against an in-memory Tauri IPC mock (`npm run test:e2e`), wired into CI.
+
+### Fixed
+- **PDF pages failing to render after the first one:** PDFium was re-bound and destroyed on every call, so the second PDF render, thumbnail, or OCR pass in a session reported "pdfium.dll not found". PDFium is now bound once per process and shared.
+- **PDFium not found from a directory path:** library lookup passed a directory to `LoadLibraryExW`, which fails on Windows; the platform library name is now appended.
+- **Trackpad & mouse input:** Native Windows Precision Touchpad pinch/pan/swipe, mouse wheel and side buttons, WebView2 pinch-to-zoom, small-delta zoom deadlock, fit-to-screen full-page default, and native-resolution zoomed rendering.
 
 ## [0.2.0] - Unreleased (Phase 2 Complete)
 
