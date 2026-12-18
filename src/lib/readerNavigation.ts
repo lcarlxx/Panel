@@ -129,6 +129,33 @@ export function computeTargetRenderWidth(
   return quantized;
 }
 
+/**
+ * Widths below which progressive rendering kicks in.
+ *
+ * A full-resolution PDF page at 2400 px costs ~37 ms of rasterization, so when the
+ * reader first lands on a page after a zoom or turn the user would stare at an empty
+ * slot for several frames. Rendering a cheap preview first keeps the page visible,
+ * then the full-resolution render replaces it.
+ */
+const PROGRESSIVE_FROM_WIDTH = 1200;
+const PREVIEW_WIDTH = 800;
+
+/**
+ * Chooses the low-resolution preview width to show while the full-resolution PDF
+ * render is still loading, or `null` when no preview is worthwhile.
+ *
+ * Previews only pay off when the full render is expensive and the preview really is
+ * cheaper; for small targets the extra request would just delay the real image.
+ */
+export function computeProgressivePreviewWidth(targetRenderWidth: number): number | null {
+  if (!Number.isFinite(targetRenderWidth) || targetRenderWidth < PROGRESSIVE_FROM_WIDTH) {
+    return null;
+  }
+  const previewWidth = Math.min(PREVIEW_WIDTH, targetRenderWidth);
+  // Never preview at (or above) the real width: that would double the work for nothing.
+  return previewWidth < targetRenderWidth ? previewWidth : null;
+}
+
 export interface FittedBox {
   width: number;
   height: number;

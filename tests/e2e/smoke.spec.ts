@@ -15,6 +15,20 @@ const PNG_1X1 = Buffer.from(
   "base64",
 );
 
+// The in-memory backend mock keeps mutable state (library contents, progress) and the
+// dev server is reused across runs, so reset it before every test. Without this a
+// filtered or emptied library from an earlier test leaked into later ones. The reset
+// hook is installed by the app bundle, so it only exists after the page has loaded.
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(
+    () => Boolean((window as unknown as { __PANEL_E2E__?: { reset?: () => void } }).__PANEL_E2E__?.reset),
+  );
+  await page.evaluate(() => {
+    (window as unknown as { __PANEL_E2E__: { reset: () => void } }).__PANEL_E2E__.reset();
+  });
+});
+
 async function openLibrary(page: Page): Promise<void> {
   await page.route(/panel\.localhost/, (route) =>
     route.fulfill({ status: 200, contentType: "image/png", body: PNG_1X1 }),
@@ -148,7 +162,11 @@ test.describe("Reader", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "Keyboard & Gesture Shortcuts" })).toHaveCount(0);
 
-    await page.getByRole("button", { name: /Library/ }).first().click();
+    // The zero-chrome HUD starts hidden, so reveal it before clicking its back button.
+    await page.keyboard.press("h");
+    const backToLibrary = page.getByRole("button", { name: "← Library" });
+    await expect(backToLibrary).toBeVisible();
+    await backToLibrary.click();
     await expect(page.getByRole("heading", { level: 1, name: "Panel" })).toBeVisible();
   });
 
