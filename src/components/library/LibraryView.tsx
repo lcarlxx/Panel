@@ -29,6 +29,7 @@ interface LibraryViewProps {
   selectedCollectionId: number | null;
   duplicateCount: number;
   thumbVersions: Record<number, number>;
+  showFormatBadge?: boolean;
   longboxContent?: ReactNode;
   arcStripContent?: ReactNode;
   onSearchChange: (value: string) => void;
@@ -77,6 +78,7 @@ export function LibraryView({
   selectedCollectionId,
   duplicateCount,
   thumbVersions,
+  showFormatBadge = true,
   longboxContent,
   arcStripContent,
   onSearchChange,
@@ -452,6 +454,7 @@ export function LibraryView({
                 comic={comic}
                 lang={lang}
                 thumbVersion={thumbVersions[comic.id] ?? 0}
+                showFormatBadge={showFormatBadge}
                 onOpen={onOpenComic}
                 onPeek={onPeekComic}
               />

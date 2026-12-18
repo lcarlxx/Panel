@@ -18,6 +18,7 @@ interface ComicCardProps {
   thumbVersion: number;
   onOpen: (comic: ComicRecord) => void;
   onPeek?: (comic: ComicRecord) => void;
+  showFormatBadge?: boolean;
 }
 
 export function ComicCard({
@@ -26,6 +27,7 @@ export function ComicCard({
   thumbVersion,
   onOpen,
   onPeek,
+  showFormatBadge = true,
 }: ComicCardProps) {
   const isTextDoc = comic.format === "epub" || comic.format === "txt";
   const hasError = Boolean(comic.errorMessage);
@@ -157,7 +159,7 @@ export function ComicCard({
         )}
 
         <div className="cover-badge-row">
-          <span className="format-tag">{comic.format.toUpperCase()}</span>
+          {showFormatBadge && <span className="format-tag">{comic.format.toUpperCase()}</span>}
           {comic.isMissing && (
             <span className="status-tag error">{translate(lang, "missingBadge")}</span>
           )}

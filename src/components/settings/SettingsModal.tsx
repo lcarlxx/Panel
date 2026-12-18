@@ -261,6 +261,17 @@ export function SettingsModal({
             </div>
 
             <div className="field-row">
+              <label htmlFor="setting-format-badge">Show file format badge on covers</label>
+              <input
+                id="setting-format-badge"
+                type="checkbox"
+                checked={settings.showFormatBadge ?? true}
+                onChange={(e) => patch({ showFormatBadge: e.target.checked })}
+                style={{ width: "18px", height: "18px", accentColor: "var(--accent)" }}
+              />
+            </div>
+
+            <div className="field-row">
               <label htmlFor="setting-touch-sens">
                 {translate(lang, "touchSensitivityLabel")} (
                 {settings.touchSensitivity.toFixed(1)}×)

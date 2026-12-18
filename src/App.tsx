@@ -537,6 +537,7 @@ export default function App() {
           selectedCollectionId={selectedCollectionId}
           duplicateCount={duplicates.length}
           thumbVersions={thumbVersions}
+          showFormatBadge={settings.showFormatBadge ?? true}
           longboxContent={
             <LongboxView
               comics={comics}

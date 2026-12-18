@@ -176,6 +176,12 @@ pub struct AppSettings {
     pub check_updates_prompt: bool,
     #[serde(default)]
     pub comicvine_api_key: String,
+    #[serde(default = "default_true")]
+    pub show_format_badge: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -192,6 +198,7 @@ impl Default for AppSettings {
             language: "en".to_string(),
             check_updates_prompt: true,
             comicvine_api_key: String::new(),
+            show_format_badge: true,
         }
     }
 }

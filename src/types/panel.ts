@@ -182,6 +182,7 @@ export interface AppSettings {
   language: string;
   checkUpdatesPrompt: boolean;
   comicvineApiKey?: string;
+  showFormatBadge?: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
