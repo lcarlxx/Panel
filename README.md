@@ -3,7 +3,7 @@
 **Panel** is a free, open-source (MIT) offline desktop comic and document reader built with Rust and Tauri 2. Designed for speed, clean print-comic typography, and first-class touchscreen and mouse support on Windows (with Linux and macOS planned later).
 
 - **No accounts, no sign-in, no telemetry, no ads, no paywalls.**
-- **100% offline.** The only network call is an optional, user-approved update check.
+- **Offline-first.** Network calls are strictly optional and user-triggered (update checks and optional ComicVine metadata lookup).
 - **Never modifies your files.** Your comics stay untouched on disk.
 
 ---
@@ -37,6 +37,15 @@
 3. **Code signing:** Release installers are Authenticode-signed when a signing certificate is configured for the build. If a build ships unsigned, Windows SmartScreen may warn ("Windows protected your PC" → *More info* → *Run anyway*).
 4. **Updates:** Settings → *Check for Updates* verifies a signed manifest before offering an update; nothing downloads or installs without your approval. See [`docs/RELEASING.md`](./docs/RELEASING.md) for how releases are signed.
 5. **PDF Rendering (`pdfium.dll`):** Release installers bundle the BSD-licensed `pdfium.dll` (from `bblanchon/pdfium-binaries`). For local development, see **Building from Source** below.
+
+---
+
+## Online Metadata Lookup (Optional — ComicVine)
+For comics without an embedded `ComicInfo.xml`, Panel can look up series, issue number, year, writer, penciller, and synopsis from **ComicVine** using your own free API key:
+
+1. Get a free API key at [comicvine.gamespot.com/api](https://comicvine.gamespot.com/api/) (or click **Get free API key ↗** in Panel's Settings).
+2. Open **Panel → Settings → Online Metadata (ComicVine)** and paste your key directly into **ComicVine API Key** (stored locally in your app database — never committed to git).
+3. Click **`+`** (or right-click / hold) on any comic cover to open **Instant Peek**, then click **Fetch online metadata**.
 
 ---
 
