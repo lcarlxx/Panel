@@ -1,9 +1,8 @@
 use crate::formats::security::{
     is_safe_archive_path, read_bounded, validate_and_probe_image, MAX_ARCHIVE_ENTRIES,
-    MAX_ARCHIVE_UNCOMPRESSED_BYTES, MAX_ENTRY_BYTES, MAX_TEXT_ENTRY_BYTES,
+    MAX_ARCHIVE_UNCOMPRESSED_BYTES, MAX_ENTRY_BYTES,
 };
 use crate::formats::{ComicFormat, DocumentSummary, FormatError, PageContent};
-use crate::metadata::comic_info::{parse_comic_info_xml, ComicInfo};
 use crate::metadata::natural_sort::{is_supported_image_entry, natural_cmp};
 use std::collections::HashMap;
 use std::fs::File;
@@ -16,7 +15,6 @@ use zip::ZipArchive;
 #[derive(Debug, Clone)]
 struct CbzIndex {
     image_indices: Vec<(String, usize)>,
-    comic_info_index: Option<usize>,
 }
 
 /// Identity of an archive on disk. Any rewrite changes size and/or mtime, which
@@ -96,7 +94,6 @@ fn index_cbz(archive: &mut ZipArchive<File>) -> Result<CbzIndex, FormatError> {
 
     let mut total_uncompressed: u64 = 0;
     let mut image_indices: Vec<(String, usize)> = Vec::new();
-    let mut comic_info_index: Option<usize> = None;
 
     for idx in 0..count {
         let entry = match archive.by_index_raw(idx) {
@@ -122,19 +119,13 @@ fn index_cbz(archive: &mut ZipArchive<File>) -> Result<CbzIndex, FormatError> {
             ));
         }
 
-        let file_name = name.rsplit(['/', '\\']).next().unwrap_or(&name);
-        if comic_info_index.is_none() && file_name.eq_ignore_ascii_case("ComicInfo.xml") {
-            comic_info_index = Some(idx);
-        } else if is_supported_image_entry(&name) {
+        if is_supported_image_entry(&name) {
             image_indices.push((name, idx));
         }
     }
 
     image_indices.sort_by(|a, b| natural_cmp(&a.0, &b.0));
-    Ok(CbzIndex {
-        image_indices,
-        comic_info_index,
-    })
+    Ok(CbzIndex { image_indices })
 }
 
 /// Opens the archive and returns its index, reusing the cached index when the
@@ -159,22 +150,15 @@ fn open_indexed(path: &Path) -> Result<(ZipArchive<File>, Arc<CbzIndex>), Format
 }
 
 pub fn inspect(path: &Path) -> Result<DocumentSummary, FormatError> {
-    let (mut archive, index) = open_indexed(path)?;
+    let (_archive, index) = open_indexed(path)?;
 
     if index.image_indices.is_empty() {
         return Err(FormatError::EmptyDocument);
     }
 
-    let comic_info: Option<ComicInfo> = index.comic_info_index.and_then(|ci_idx| {
-        let entry = archive.by_index(ci_idx).ok()?;
-        let bytes = read_bounded(entry, MAX_TEXT_ENTRY_BYTES).ok()?;
-        parse_comic_info_xml(&bytes)
-    });
-
     Ok(DocumentSummary {
         format: ComicFormat::Cbz,
         page_count: index.image_indices.len(),
-        comic_info,
         is_text_document: false,
     })
 }

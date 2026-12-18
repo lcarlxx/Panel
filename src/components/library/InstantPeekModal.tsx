@@ -9,6 +9,7 @@ import {
   getComicCollectionIds,
   getComicTags,
   isTauriRuntime,
+  removeComicEntry,
   removeComicFromCollection,
   removeTagFromComic,
 } from "../../lib/tauri";
@@ -158,14 +159,35 @@ export function InstantPeekModal({
       }}
     >
       <div className="modal-panel peek-modal">
-        <div className="modal-header">
-          <div>
-            <h2 id="instant-peek-title">{comic.title}</h2>
+        <div className="modal-header" style={{ gap: "0.75rem" }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h2 id="instant-peek-title" style={{ overflowWrap: "anywhere" }}>
+              {comic.title}
+            </h2>
             <div className="comic-submeta">
               {formatComicSubmeta(liveComic)} · {liveComic.format.toUpperCase()} · {sizeMb} MB
             </div>
           </div>
-          <div style={{ display: "flex", gap: "0.5rem" }}>
+          <div style={{ display: "flex", gap: "0.5rem", flexShrink: 0 }}>
+            {comic.isMissing && (
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => {
+                  if (isTauriRuntime()) {
+                    void removeComicEntry(comic.id).then(() => {
+                      onLibraryMutated();
+                      onClose();
+                    });
+                  } else {
+                    onLibraryMutated();
+                    onClose();
+                  }
+                }}
+              >
+                Remove from library
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-accent"

@@ -112,7 +112,6 @@ pub fn inspect(path: &Path, search_dirs: &[PathBuf]) -> Result<DocumentSummary, 
     Ok(DocumentSummary {
         format: ComicFormat::Pdf,
         page_count: count,
-        comic_info: None,
         is_text_document: false,
     })
 }

@@ -140,7 +140,7 @@ export const fr: TranslationBundle = {
   peekWriter: "Scénario",
   peekPenciller: "Dessin",
   peekSynopsis: "Synopsis",
-  peekNoSynopsis: "Aucun synopsis ComicInfo.xml intégré dans cet album.",
+  peekNoSynopsis: "Aucun synopsis disponible pour le moment.",
   peekInteriorPages: "Pages intérieures (cliquer pour ouvrir)",
   peekReadNow: "Lire maintenant",
   peekHint: "Clic droit ou appui long pour l'aperçu",

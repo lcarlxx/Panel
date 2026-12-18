@@ -1,6 +1,6 @@
 use crate::db::{compute_fast_content_hash, ComicRecord, LibraryDb, ScannedComicInput};
 use crate::formats::{self, ComicFormat};
-use crate::metadata::comic_info::merge_metadata;
+use crate::metadata::comic_info::parse_from_filename;
 use crate::platform::normalize_fs_path;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -69,20 +69,15 @@ pub fn scan_single_file(
 
     let content_hash = compute_fast_content_hash(&normalized).unwrap_or_default();
 
-    let (page_count, comic_info, error_message) =
-        match formats::inspect_document(&normalized, pdfium_dirs) {
-            Ok(summary) => (
-                i64::try_from(summary.page_count).unwrap_or(0),
-                summary.comic_info,
-                None,
-            ),
-            Err(err) => {
-                log::warn!("Failed to inspect {}: {err}", path_str);
-                (0, None, Some(err.to_string()))
-            }
-        };
+    let (page_count, error_message) = match formats::inspect_document(&normalized, pdfium_dirs) {
+        Ok(summary) => (i64::try_from(summary.page_count).unwrap_or(0), None),
+        Err(err) => {
+            log::warn!("Failed to inspect {}: {err}", path_str);
+            (0, Some(err.to_string()))
+        }
+    };
 
-    let merged = merge_metadata(comic_info.as_ref(), &file_name);
+    let merged = parse_from_filename(&file_name);
 
     let input = ScannedComicInput {
         folder_id,
@@ -107,9 +102,6 @@ pub fn scan_single_file(
     let record = db
         .upsert_comic_from_scan(&input)
         .map_err(|e| e.to_string())?;
-    for tick in &merged.page_ticks {
-        let _ = db.upsert_page_tick(record.id, tick.page_index as i64, &tick.title, &tick.kind);
-    }
     Ok((record, false))
 }
 

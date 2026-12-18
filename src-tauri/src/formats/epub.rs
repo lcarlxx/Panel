@@ -7,7 +7,6 @@ use crate::formats::security::{
     is_safe_archive_path, read_bounded, MAX_ARCHIVE_ENTRIES, MAX_TEXT_ENTRY_BYTES,
 };
 use crate::formats::{ComicFormat, DocumentSummary, FormatError, PageContent};
-use crate::metadata::comic_info::ComicInfo;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::HashMap;
@@ -15,6 +14,7 @@ use std::fs::File;
 use std::path::Path;
 use zip::ZipArchive;
 
+#[allow(dead_code)]
 struct EpubSpine {
     chapters: Vec<String>,
     title: Option<String>,
@@ -383,27 +383,9 @@ pub fn inspect(path: &Path) -> Result<DocumentSummary, FormatError> {
         .map_err(|e| FormatError::Corrupt(format!("invalid EPUB archive: {e}")))?;
     let spine = load_spine(&mut archive)?;
 
-    let comic_info = if spine.title.is_some() || spine.creator.is_some() || spine.year.is_some() {
-        Some(ComicInfo {
-            title: spine.title,
-            series: None,
-            issue_number: None,
-            year: spine.year,
-            page_count: Some(spine.chapters.len() as u32),
-            writer: spine.creator,
-            penciller: None,
-            summary: None,
-            manga_rtl: false,
-            page_ticks: Vec::new(),
-        })
-    } else {
-        None
-    };
-
     Ok(DocumentSummary {
         format: ComicFormat::Epub,
         page_count: spine.chapters.len(),
-        comic_info,
         is_text_document: true,
     })
 }

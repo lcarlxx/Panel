@@ -68,7 +68,6 @@ pub fn inspect(path: &Path) -> Result<DocumentSummary, FormatError> {
     Ok(DocumentSummary {
         format: ComicFormat::Txt,
         page_count: pages.len(),
-        comic_info: None,
         is_text_document: true,
     })
 }

@@ -8,7 +8,6 @@ pub mod pdf;
 pub mod security;
 pub mod txt;
 
-use crate::metadata::comic_info::ComicInfo;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -84,7 +83,6 @@ pub enum FormatError {
 pub struct DocumentSummary {
     pub format: ComicFormat,
     pub page_count: usize,
-    pub comic_info: Option<ComicInfo>,
     pub is_text_document: bool,
 }
 
@@ -212,9 +210,6 @@ mod tests {
         let summary = inspect_document(&path, &[]).expect("inspect cbz");
         assert_eq!(summary.format, ComicFormat::Cbz);
         assert_eq!(summary.page_count, 2);
-        let ci = summary.comic_info.expect("ComicInfo present");
-        assert_eq!(ci.series.as_deref(), Some("Synthetic Hero"));
-        assert_eq!(ci.issue_number.as_deref(), Some("7"));
 
         // Page 0 must be page2.png (80x120), NOT page10.png (64x96)
         match read_document_page(&path, 0, None, &[]).expect("page 0") {
@@ -484,10 +479,6 @@ mod tests {
         assert_eq!(summary.format, ComicFormat::Epub);
         assert!(summary.is_text_document);
         assert_eq!(summary.page_count, 1);
-        assert_eq!(
-            summary.comic_info.as_ref().and_then(|c| c.title.as_deref()),
-            Some("Ink & Paper")
-        );
 
         match read_document_page(&path, 0, None, &[]).expect("read ch1") {
             PageContent::TextChapter {

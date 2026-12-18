@@ -146,7 +146,7 @@ export const en = {
   peekWriter: "Writer",
   peekPenciller: "Art",
   peekSynopsis: "Synopsis",
-  peekNoSynopsis: "No ComicInfo.xml synopsis embedded in this issue.",
+  peekNoSynopsis: "No synopsis available yet.",
   peekInteriorPages: "Interior Pages (click to jump)",
   peekReadNow: "Read Issue",
   peekHint: "Right-click or hold cover to peek",

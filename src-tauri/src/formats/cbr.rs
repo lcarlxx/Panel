@@ -6,10 +6,9 @@
 
 use crate::formats::security::{
     is_safe_archive_path, validate_and_probe_image, MAX_ARCHIVE_ENTRIES,
-    MAX_ARCHIVE_UNCOMPRESSED_BYTES, MAX_ENTRY_BYTES, MAX_TEXT_ENTRY_BYTES,
+    MAX_ARCHIVE_UNCOMPRESSED_BYTES, MAX_ENTRY_BYTES,
 };
 use crate::formats::{ComicFormat, DocumentSummary, FormatError, PageContent};
-use crate::metadata::comic_info::{parse_comic_info_xml, ComicInfo};
 use crate::metadata::natural_sort::{is_supported_image_entry, natural_cmp};
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -81,7 +80,6 @@ fn list_cbr_entries(path: &Path) -> Result<(Vec<String>, Option<String>), Format
     let mut count = 0usize;
     let mut total_size: u64 = 0;
     let mut images: Vec<String> = Vec::new();
-    let mut comic_info_path: Option<String> = None;
 
     while let Some(header_cursor) = archive.read_header().map_err(map_unrar_err)? {
         count += 1;
@@ -106,10 +104,7 @@ fn list_cbr_entries(path: &Path) -> Result<(Vec<String>, Option<String>), Format
                     ));
                 }
 
-                let file_name = name.rsplit(['/', '\\']).next().unwrap_or(&name);
-                if comic_info_path.is_none() && file_name.eq_ignore_ascii_case("ComicInfo.xml") {
-                    comic_info_path = Some(name);
-                } else if is_supported_image_entry(&name) {
+                if is_supported_image_entry(&name) {
                     images.push(name);
                 }
             }
@@ -119,7 +114,7 @@ fn list_cbr_entries(path: &Path) -> Result<(Vec<String>, Option<String>), Format
     }
 
     images.sort_by(|a, b| natural_cmp(a, b));
-    Ok((images, comic_info_path))
+    Ok((images, None::<String>))
 }
 
 fn read_cbr_entry_bytes(
@@ -163,20 +158,14 @@ fn read_cbr_entry_bytes(
 
 pub fn inspect(path: &Path) -> Result<DocumentSummary, FormatError> {
     catch_unwind(AssertUnwindSafe(|| {
-        let (images, comic_info_path) = list_cbr_entries(path)?;
+        let (images, _) = list_cbr_entries(path)?;
         if images.is_empty() {
             return Err(FormatError::EmptyDocument);
         }
 
-        let comic_info: Option<ComicInfo> = comic_info_path.and_then(|ci_name| {
-            let bytes = read_cbr_entry_bytes(path, &ci_name, MAX_TEXT_ENTRY_BYTES).ok()?;
-            parse_comic_info_xml(&bytes)
-        });
-
         Ok(DocumentSummary {
             format: ComicFormat::Cbr,
             page_count: images.len(),
-            comic_info,
             is_text_document: false,
         })
     }))

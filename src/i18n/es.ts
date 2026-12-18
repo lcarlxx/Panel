@@ -140,7 +140,7 @@ export const es: TranslationBundle = {
   peekWriter: "Guion",
   peekPenciller: "Arte",
   peekSynopsis: "Sinopsis",
-  peekNoSynopsis: "Este número no incluye sinopsis en ComicInfo.xml.",
+  peekNoSynopsis: "Aún no hay sinopsis disponible.",
   peekInteriorPages: "Páginas interiores (clic para saltar)",
   peekReadNow: "Leer número",
   peekHint: "Clic derecho o mantén pulsado para vista rápida",

@@ -140,7 +140,7 @@ export const ja: TranslationBundle = {
   peekWriter: "原作",
   peekPenciller: "作画",
   peekSynopsis: "あらすじ",
-  peekNoSynopsis: "ComicInfo.xml のあらすじ情報はありません。",
+  peekNoSynopsis: "あらすじ情報はまだありません。",
   peekInteriorPages: "収録ページ（クリックでジャンプ）",
   peekReadNow: "今すぐ読む",
   peekHint: "右クリックまたは長押しでプレビュー",

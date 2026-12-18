@@ -10,7 +10,7 @@
 
 ## Features (Phase 1 / v0.1)
 - **Formats:** CBZ, CBR (RAR4/RAR5), CB7, CBT, CBA (ACE), PDF, EPUB, and plain text (`.txt`).
-- **Library:** Multi-folder recursive scanning, automatic file watching, progressive background thumbnails, natural page ordering, `ComicInfo.xml` + filename metadata parsing, sorting, read-status filters, resume reading, missing-file recovery, and hash-based duplicate detection.
+- **Library:** Multi-folder recursive scanning, automatic file watching, progressive background thumbnails, natural page ordering, filename metadata parsing, sorting, read-status filters, resume reading, missing-file recovery, and hash-based duplicate detection.
 - **Reader:** Single page, double-page spread (with automatic wide-spread detection), webtoon vertical scroll, right-to-left manga mode, fit modes (width, height, original, custom zoom), zero-chrome HUD, filmstrip scrubber, bookmarks, save current page as PNG/JPEG, fullscreen, and multi-threaded page preloading.
 - **Touch, Mouse & Keyboard:** Unified Pointer Events—swipe with momentum, thumb edge taps, crisp pinch-to-zoom, double-tap zoom, drag-to-pan, one-handed corner thumb-arc menu, scroll wheel / `Ctrl+Wheel`, and full keyboard navigation with a shortcut overlay.
 - **Accessibility & Themes:** Print-Comic (`#111111`), High-Contrast (WCAG AA), and Light themes; scalable text size; reduced-motion support; full keyboard navigation and ARIA labels.
@@ -41,7 +41,7 @@
 ---
 
 ## Online Metadata Lookup (Optional — ComicVine)
-For comics without an embedded `ComicInfo.xml`, Panel can look up series, issue number, year, writer, penciller, and synopsis from **ComicVine** using your own free API key:
+Panel can look up series, issue number, year, writer, penciller, and synopsis from **ComicVine** using your own free API key:
 
 1. Get a free API key at [comicvine.gamespot.com/api](https://comicvine.gamespot.com/api/) (or click **Get free API key ↗** in Panel's Settings).
 2. Open **Panel → Settings → Online Metadata (ComicVine)** and paste your key directly into **ComicVine API Key** (stored locally in your app database — never committed to git).
