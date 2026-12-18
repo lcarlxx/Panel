@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 use zip::result::ZipError;
 use zip::ZipArchive;
 
@@ -49,10 +49,14 @@ fn cache_key(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// Drops every cached index (used by tests and after the watcher sees a change).
+/// Drops every cached index and open archive handle (used by tests and after
+/// the watcher sees a change).
 pub fn clear_index_cache() {
     if let Ok(mut cache) = index_cache().lock() {
         cache.clear();
+    }
+    if let Ok(mut open) = open_cache().lock() {
+        open.clear();
     }
 }
 
@@ -128,63 +132,163 @@ fn index_cbz(archive: &mut ZipArchive<File>) -> Result<CbzIndex, FormatError> {
     Ok(CbzIndex { image_indices })
 }
 
-/// Opens the archive and returns its index, reusing the cached index when the
-/// archive on disk is byte-identical (same size and mtime) to the cached one.
-fn open_indexed(path: &Path) -> Result<(ZipArchive<File>, Arc<CbzIndex>), FormatError> {
+/// One warm archive handle, kept open between page reads of the same comic.
+struct OpenCbz {
+    archive: ZipArchive<File>,
+    index: Arc<CbzIndex>,
+    /// Size + mtime this handle was opened at; compared against the file on
+    /// disk before every reuse so an edited/replaced file is never served stale.
+    stamp: ArchiveStamp,
+    last_access: Instant,
+}
+
+/// How many comics may keep an archive handle open at once.
+const MAX_OPEN_ARCHIVES: usize = 4;
+/// A handle untouched for this long is closed, releasing the file.
+const OPEN_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+type OpenCbzMap = HashMap<String, Arc<Mutex<OpenCbz>>>;
+
+fn open_cache() -> &'static Mutex<OpenCbzMap> {
+    static CACHE: OnceLock<Mutex<OpenCbzMap>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Current on-disk identity of `path`, or None if it cannot be stat'ed.
+fn current_stamp(path: &Path) -> Option<ArchiveStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
+/// Drops idle handles and, if the cache is still full, the least recently used one.
+fn prune_open_cache(map: &mut OpenCbzMap, keep: &str) {
+    map.retain(|key, entry| {
+        key == keep
+            || entry
+                .lock()
+                .map(|e| e.last_access.elapsed() < OPEN_IDLE_TIMEOUT)
+                .unwrap_or(false)
+    });
+    while map.len() >= MAX_OPEN_ARCHIVES {
+        let victim = map
+            .iter()
+            .filter(|(key, _)| key.as_str() != keep)
+            .filter_map(|(key, entry)| entry.lock().ok().map(|e| (key.clone(), e.last_access)))
+            .min_by_key(|(_, at)| *at)
+            .map(|(key, _)| key);
+        match victim {
+            Some(key) => {
+                map.remove(&key);
+            }
+            None => break,
+        }
+    }
+}
+
+/// Runs `f` against a warm archive handle for `path`, opening (and indexing) it
+/// only when there is no valid cached handle.
+fn with_open_indexed<T>(
+    path: &Path,
+    f: impl FnOnce(&mut ZipArchive<File>, &CbzIndex) -> Result<T, FormatError>,
+) -> Result<T, FormatError> {
+    let key = cache_key(path);
+    let stamp_now = current_stamp(path);
+
+    // Try to reuse an already-open handle.
+    if let Some(stamp_now) = stamp_now {
+        let existing = {
+            let mut map = open_cache()
+                .lock()
+                .map_err(|_| FormatError::Corrupt("archive cache poisoned".to_string()))?;
+            prune_open_cache(&mut map, &key);
+            map.get(&key).cloned()
+        };
+        if let Some(handle) = existing {
+            let mut entry = handle
+                .lock()
+                .map_err(|_| FormatError::Corrupt("archive handle poisoned".to_string()))?;
+            if entry.stamp == stamp_now {
+                entry.last_access = Instant::now();
+                let index = Arc::clone(&entry.index);
+                return f(&mut entry.archive, &index);
+            }
+            // The file changed on disk since this handle was opened.
+            drop(entry);
+            if let Ok(mut map) = open_cache().lock() {
+                map.remove(&key);
+            }
+        }
+    }
+
+    // Open fresh. If an index for the same on-disk stamp is still cached
+    // (e.g. this comic's handle was just pruned), reuse it and skip the scan.
     let file = File::open(path)?;
     let stamp = archive_stamp(&file);
     let mut archive = ZipArchive::new(file).map_err(map_zip_err)?;
+    let index = match stamp.as_ref().and_then(|s| cached_index(path, s)) {
+        Some(cached) => cached,
+        None => Arc::new(index_cbz(&mut archive)?),
+    };
 
     if let Some(stamp) = stamp {
-        if let Some(index) = cached_index(path, &stamp) {
-            return Ok((archive, index));
-        }
-        let index = Arc::new(index_cbz(&mut archive)?);
         store_index(path, stamp, Arc::clone(&index));
-        return Ok((archive, index));
+        let handle = Arc::new(Mutex::new(OpenCbz {
+            archive,
+            index: Arc::clone(&index),
+            stamp,
+            last_access: Instant::now(),
+        }));
+        if let Ok(mut map) = open_cache().lock() {
+            prune_open_cache(&mut map, &key);
+            map.insert(key, Arc::clone(&handle));
+        }
+        let mut entry = handle
+            .lock()
+            .map_err(|_| FormatError::Corrupt("archive handle poisoned".to_string()))?;
+        let index = Arc::clone(&entry.index);
+        return f(&mut entry.archive, &index);
     }
 
-    // No stamp available (unusual FS): fall back to scanning every time.
-    let index = Arc::new(index_cbz(&mut archive)?);
-    Ok((archive, index))
+    // No stamp available (unusual filesystem): do not keep the handle open.
+    let index_borrowed = index;
+    f(&mut archive, &index_borrowed)
 }
 
 pub fn inspect(path: &Path) -> Result<DocumentSummary, FormatError> {
-    let (_archive, index) = open_indexed(path)?;
-
-    if index.image_indices.is_empty() {
-        return Err(FormatError::EmptyDocument);
-    }
-
-    Ok(DocumentSummary {
-        format: ComicFormat::Cbz,
-        page_count: index.image_indices.len(),
-        is_text_document: false,
+    with_open_indexed(path, |_archive, index| {
+        if index.image_indices.is_empty() {
+            return Err(FormatError::EmptyDocument);
+        }
+        Ok(DocumentSummary {
+            format: ComicFormat::Cbz,
+            page_count: index.image_indices.len(),
+            is_text_document: false,
+        })
     })
 }
 
 pub fn read_page(path: &Path, page_index: usize) -> Result<PageContent, FormatError> {
-    let (mut archive, index) = open_indexed(path)?;
+    with_open_indexed(path, |archive, index| {
+        let &(_, zip_idx) = index
+            .image_indices
+            .get(page_index)
+            .ok_or(FormatError::PageOutOfRange)?;
 
-    let &(_, zip_idx) = index
-        .image_indices
-        .get(page_index)
-        .ok_or(FormatError::PageOutOfRange)?;
+        let entry = archive.by_index(zip_idx).map_err(map_zip_err)?;
+        if entry.size() > MAX_ENTRY_BYTES as u64 {
+            return Err(FormatError::SecurityLimit(
+                "page image exceeds maximum allowed entry size".to_string(),
+            ));
+        }
+        let bytes = read_bounded(entry, MAX_ENTRY_BYTES)?;
+        let (w, h, mime_type) = validate_and_probe_image(&bytes)?;
 
-    let entry = archive.by_index(zip_idx).map_err(map_zip_err)?;
-    if entry.size() > MAX_ENTRY_BYTES as u64 {
-        return Err(FormatError::SecurityLimit(
-            "page image exceeds maximum allowed entry size".to_string(),
-        ));
-    }
-    let bytes = read_bounded(entry, MAX_ENTRY_BYTES)?;
-    let (w, h, mime_type) = validate_and_probe_image(&bytes)?;
-
-    Ok(PageContent::Image {
-        bytes,
-        mime_type,
-        width: Some(w),
-        height: Some(h),
+        Ok(PageContent::Image {
+            bytes,
+            mime_type,
+            width: Some(w),
+            height: Some(h),
+        })
     })
 }
 
