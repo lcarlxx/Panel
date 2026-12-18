@@ -186,5 +186,12 @@ export const es: TranslationBundle = {
   grayscaleLabel: "Escala de grises",
   invertLabel: "Invertir colores",
   resetAdjustments: "Restablecer",
+onlineMetadataSectionHeader: "Online Metadata (ComicVine)",
+getFreeApiKey: "Get free API key ↗",
+comicVineApiKeyLabel: "ComicVine API Key",
+pasteApiKeyPlaceholder: "Paste your ComicVine API key",
+fetchOnlineMetadataBtn: "Fetch online metadata",
+searchingComicVine: "Searching ComicVine…",
+
   spotColorSamplingLabel: "Color de acento desde la portada",
 };

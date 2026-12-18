@@ -186,5 +186,12 @@ export const ja: TranslationBundle = {
   grayscaleLabel: "グレースケール",
   invertLabel: "色反転",
   resetAdjustments: "リセット",
+onlineMetadataSectionHeader: "Online Metadata (ComicVine)",
+getFreeApiKey: "Get free API key ↗",
+comicVineApiKeyLabel: "ComicVine API Key",
+pasteApiKeyPlaceholder: "Paste your ComicVine API key",
+fetchOnlineMetadataBtn: "Fetch online metadata",
+searchingComicVine: "Searching ComicVine…",
+
   spotColorSamplingLabel: "表紙からスポットカラー抽出",
 };
