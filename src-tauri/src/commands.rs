@@ -153,6 +153,41 @@ pub async fn scan_all_folders(
 }
 
 #[tauri::command]
+pub async fn fetch_online_metadata(
+    comic_id: i64,
+    state: State<'_, AppState>,
+) -> Result<ComicRecord, String> {
+    let comic = state
+        .db
+        .get_comic(comic_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Comic not found".to_string())?;
+    let settings = state.db.get_settings().map_err(|e| e.to_string())?;
+
+    let meta = crate::metadata::online::lookup_comicvine(
+        &settings.comicvine_api_key,
+        &comic.title,
+        comic.series.as_deref(),
+        comic.issue_number.as_deref(),
+    )
+    .await?;
+
+    state
+        .db
+        .update_comic_metadata(
+            comic_id,
+            meta.series.as_deref(),
+            meta.issue_number.as_deref(),
+            meta.year,
+            meta.writer.as_deref(),
+            meta.penciller.as_deref(),
+            meta.summary.as_deref(),
+        )
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Comic not found after update".to_string())
+}
+
+#[tauri::command]
 pub fn open_external_url(url: String) -> Result<(), String> {
     if !url.starts_with("https://") {
         return Err("Only https:// URLs are allowed".to_string());

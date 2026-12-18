@@ -4,6 +4,7 @@ import {
   addComicToCollection,
   addTagToComic,
   coverThumbUrl,
+  fetchOnlineMetadata,
   filmstripThumbUrl,
   getComicCollectionIds,
   getComicTags,
@@ -37,8 +38,32 @@ export function InstantPeekModal({
   const [tags, setTags] = useState<TagRecord[]>([]);
   const [newTag, setNewTag] = useState("");
   const [newColInput, setNewColInput] = useState("");
+  const [liveComic, setLiveComic] = useState<ComicRecord>(comic);
+  const [fetchingMeta, setFetchingMeta] = useState(false);
+  const [metaMessage, setMetaMessage] = useState<string | null>(null);
   const [memberCols, setMemberCols] = useState<Set<number>>(() => new Set());
   const [scrubIndex, setScrubIndex] = useState<number>(Math.max(0, comic.currentPage));
+
+  useEffect(() => {
+    setLiveComic(comic);
+    setMetaMessage(null);
+  }, [comic]);
+
+  const handleFetchOnlineMeta = async () => {
+    if (!isTauriRuntime() || fetchingMeta) return;
+    setFetchingMeta(true);
+    setMetaMessage(null);
+    try {
+      const updated = await fetchOnlineMetadata(liveComic.id);
+      setLiveComic(updated);
+      setMetaMessage("Metadata updated from ComicVine.");
+      onLibraryMutated();
+    } catch (err) {
+      setMetaMessage(String(err));
+    } finally {
+      setFetchingMeta(false);
+    }
+  };
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -183,8 +208,29 @@ export function InstantPeekModal({
               <div className="modal-section" style={{ paddingBottom: 0, borderBottom: "none" }}>
                 <h3>{translate(lang, "peekSynopsis")}</h3>
                 <p className="peek-synopsis">
-                  {comic.summary || translate(lang, "peekNoSynopsis")}
+                  {liveComic.summary || translate(lang, "peekNoSynopsis")}
                 </p>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginTop: "0.5rem", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={fetchingMeta}
+                    onClick={() => void handleFetchOnlineMeta()}
+                  >
+                    {fetchingMeta ? "Searching ComicVine…" : "Fetch online metadata"}
+                  </button>
+                  {liveComic.writer && (
+                    <span className="comic-submeta">Writer: {liveComic.writer}</span>
+                  )}
+                  {liveComic.penciller && (
+                    <span className="comic-submeta">Artist: {liveComic.penciller}</span>
+                  )}
+                </div>
+                {metaMessage && (
+                  <p style={{ margin: "0.35rem 0 0", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
+                    {metaMessage}
+                  </p>
+                )}
               </div>
             </div>
           </div>

@@ -181,6 +181,7 @@ export interface AppSettings {
   touchSensitivity: number;
   language: string;
   checkUpdatesPrompt: boolean;
+  comicvineApiKey?: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

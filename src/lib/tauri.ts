@@ -112,6 +112,10 @@ export async function scanAllFolders(): Promise<ScanReport> {
   return invoke("scan_all_folders");
 }
 
+export async function fetchOnlineMetadata(comicId: number): Promise<ComicRecord> {
+  return invoke("fetch_online_metadata", { comicId });
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   return invoke("open_external_url", { url });
 }

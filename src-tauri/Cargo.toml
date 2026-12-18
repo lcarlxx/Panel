@@ -39,6 +39,7 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg", "p
 walkdir = "=2.5.1"
 rayon = "=1.12.0"
 notify = "=9.0.0"
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "native-tls"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "=0.62.2", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams"] }

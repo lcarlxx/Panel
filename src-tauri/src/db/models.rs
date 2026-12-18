@@ -174,6 +174,8 @@ pub struct AppSettings {
     pub touch_sensitivity: f64,
     pub language: String,
     pub check_updates_prompt: bool,
+    #[serde(default)]
+    pub comicvine_api_key: String,
 }
 
 impl Default for AppSettings {
@@ -189,6 +191,7 @@ impl Default for AppSettings {
             touch_sensitivity: 1.0,
             language: "en".to_string(),
             check_updates_prompt: true,
+            comicvine_api_key: String::new(),
         }
     }
 }

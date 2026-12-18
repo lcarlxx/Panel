@@ -332,6 +332,47 @@ impl LibraryDb {
         Ok(row)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_comic_metadata(
+        &self,
+        comic_id: i64,
+        series: Option<&str>,
+        issue_number: Option<&str>,
+        year: Option<i64>,
+        writer: Option<&str>,
+        penciller: Option<&str>,
+        summary: Option<&str>,
+    ) -> Result<Option<ComicRecord>, DbError> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE comics
+             SET series = COALESCE(?2, series),
+                 issue_number = COALESCE(?3, issue_number),
+                 year = COALESCE(?4, year),
+                 writer = COALESCE(?5, writer),
+                 penciller = COALESCE(?6, penciller),
+                 summary = COALESCE(?7, summary)
+             WHERE id = ?1",
+            params![
+                comic_id,
+                series,
+                issue_number,
+                year,
+                writer,
+                penciller,
+                summary
+            ],
+        )?;
+        let row = conn
+            .query_row(
+                &format!("{SELECT_COMIC} WHERE id = ?1"),
+                params![comic_id],
+                map_comic,
+            )
+            .optional()?;
+        Ok(row)
+    }
+
     pub fn get_comic_by_path(&self, path: &str) -> Result<Option<ComicRecord>, DbError> {
         let conn = self.conn.lock();
         let row = conn

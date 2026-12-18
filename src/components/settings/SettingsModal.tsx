@@ -10,7 +10,7 @@ import type {
   ThemeName,
 } from "../../types/panel";
 import { AVAILABLE_LANGUAGES, translate } from "../../i18n";
-import { getRecentLogs, isTauriRuntime } from "../../lib/tauri";
+import { getRecentLogs, isTauriRuntime, openExternalUrl } from "../../lib/tauri";
 
 interface SettingsModalProps {
   settings: AppSettings;
@@ -276,6 +276,40 @@ export function SettingsModal({
                   patch({ touchSensitivity: Number(e.target.value) })
                 }
                 style={{ width: "180px", accentColor: "var(--accent)" }}
+              />
+            </div>
+          </section>
+
+          {/* Online Metadata (ComicVine) */}
+          <section className="modal-section">
+            <div className="field-row">
+              <h3>Online Metadata (ComicVine)</h3>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  const url = "https://comicvine.gamespot.com/api/";
+                  if (isTauriRuntime()) {
+                    void openExternalUrl(url);
+                  } else {
+                    window.open(url, "_blank", "noopener,noreferrer");
+                  }
+                }}
+              >
+                Get free API key ↗
+              </button>
+            </div>
+            <div className="field-row">
+              <label htmlFor="setting-comicvine-key">ComicVine API Key</label>
+              <input
+                id="setting-comicvine-key"
+                type="password"
+                className="search-input"
+                style={{ width: "240px" }}
+                value={settings.comicvineApiKey ?? ""}
+                onChange={(e) => patch({ comicvineApiKey: e.target.value })}
+                placeholder="Paste your ComicVine API key"
+                autoComplete="off"
               />
             </div>
           </section>
