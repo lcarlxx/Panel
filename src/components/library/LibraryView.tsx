@@ -8,7 +8,7 @@ import type {
   LibraryViewMode,
   TagRecord,
 } from "../../types/panel";
-import { isTauriRuntime, listComics } from "../../lib/tauri";
+import { isTauriRuntime, listComics, openExternalUrl } from "../../lib/tauri";
 import { translate, type TranslationKey } from "../../i18n";
 import { ComicCard } from "./ComicCard";
 
@@ -233,16 +233,21 @@ export function LibraryView({
           </button>
         )}
 
-        <a
-          href="https://getcomics.org"
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
           className="btn"
-          style={{ textDecoration: "none" }}
           title="Download comics from getcomics.org"
+          onClick={() => {
+            const url = "https://getcomics.org";
+            if (isTauriRuntime()) {
+              void openExternalUrl(url);
+            } else {
+              window.open(url, "_blank", "noopener,noreferrer");
+            }
+          }}
         >
           GetComics ↗
-        </a>
+        </button>
 
         <button type="button" className="btn" onClick={onOpenSettings}>
           {translate(lang, "settings")}

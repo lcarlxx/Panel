@@ -112,6 +112,10 @@ export async function scanAllFolders(): Promise<ScanReport> {
   return invoke("scan_all_folders");
 }
 
+export async function openExternalUrl(url: string): Promise<void> {
+  return invoke("open_external_url", { url });
+}
+
 export async function openExternalPath(path: string): Promise<ComicRecord | null> {
   return invoke("open_external_path", { path });
 }
