@@ -306,8 +306,23 @@ export function ReaderView({
 
     if (!isTextDoc) {
       preloadPages(comic.id, currentPage, targetRenderWidth).catch(() => {});
+
+      // Browser-side Image prefetch & decode so WebView2 has adjacent (and last) pages ready in GPU cache
+      const prefetchIndices = new Set<number>();
+      if (currentPage + 1 < totalPages) prefetchIndices.add(currentPage + 1);
+      if (currentPage + 2 < totalPages) prefetchIndices.add(currentPage + 2);
+      if (currentPage - 1 >= 0) prefetchIndices.add(currentPage - 1);
+      if (currentPage <= 2 && totalPages > 1) prefetchIndices.add(totalPages - 1);
+
+      const widthParam = comic.format === "pdf" ? targetRenderWidth : undefined;
+      for (const idx of prefetchIndices) {
+        const img = new Image();
+        img.decoding = "async";
+        img.src = pageImageUrl(comic.id, idx, widthParam);
+        img.decode?.().catch(() => {});
+      }
     }
-  }, [comic.id, comic.pageCount, currentPage, isTextDoc, onProgressUpdated, targetRenderWidth]);
+  }, [comic.format, comic.id, comic.pageCount, currentPage, isTextDoc, onProgressUpdated, targetRenderWidth, totalPages]);
 
   // Load EPUB/TXT chapter on page change
   useEffect(() => {

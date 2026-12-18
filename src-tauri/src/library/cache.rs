@@ -261,11 +261,15 @@ impl MediaCache {
                 width,
                 height,
             } => {
-                if let Some(ref p) = pdf_disk_path {
-                    let _ = write_atomic(p, &bytes);
+                let shared_bytes = Arc::new(bytes);
+                if let Some(p) = pdf_disk_path {
+                    let bytes_for_disk = Arc::clone(&shared_bytes);
+                    rayon::spawn(move || {
+                        let _ = write_atomic(&p, &bytes_for_disk);
+                    });
                 }
                 let cached = CachedImagePage {
-                    bytes: Arc::new(bytes),
+                    bytes: shared_bytes,
                     mime_type,
                     width,
                     height,
@@ -293,8 +297,24 @@ impl MediaCache {
             return;
         }
 
+        let mut targets: Vec<usize> = Vec::with_capacity(lookahead + 3);
         let end = (current_page + 1 + lookahead).min(max_page);
         for idx in (current_page + 1)..end {
+            targets.push(idx);
+        }
+        // Also warm 2 pages behind for instant backward flips
+        for idx in (current_page.saturating_sub(2)..current_page).rev() {
+            targets.push(idx);
+        }
+        // When near the start of a comic, warm the last page so jumping to the end is instant
+        if current_page <= 2 && max_page > 1 {
+            let last = max_page - 1;
+            if last != current_page && !targets.contains(&last) {
+                targets.push(last);
+            }
+        }
+
+        for idx in targets {
             let preload_key = format!("{}:{idx}:{target_width:?}", comic.id);
             {
                 let mut inflight = self.inflight_preloads.lock();

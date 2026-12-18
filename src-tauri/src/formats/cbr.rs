@@ -11,10 +11,52 @@ use crate::formats::security::{
 use crate::formats::{ComicFormat, DocumentSummary, FormatError, PageContent};
 use crate::metadata::comic_info::{parse_comic_info_xml, ComicInfo};
 use crate::metadata::natural_sort::{is_supported_image_entry, natural_cmp};
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 use unrar::error::{Code, UnrarError};
 use unrar::Archive;
+
+type ArchiveStamp = (u64, Option<SystemTime>);
+type CbrIndexMap = HashMap<String, (ArchiveStamp, Arc<Vec<String>>)>;
+const MAX_CACHED_CBR_INDEXES: usize = 64;
+
+fn cbr_index_cache() -> &'static Mutex<CbrIndexMap> {
+    static CACHE: OnceLock<Mutex<CbrIndexMap>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cbr_archive_stamp(path: &Path) -> Option<ArchiveStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
+fn cached_cbr_images(path: &Path) -> Result<Arc<Vec<String>>, FormatError> {
+    let key = path.to_string_lossy().into_owned();
+    let stamp = cbr_archive_stamp(path);
+    if let Some(ref s) = stamp {
+        if let Ok(cache) = cbr_index_cache().lock() {
+            if let Some((cached_stamp, images)) = cache.get(&key) {
+                if cached_stamp == s {
+                    return Ok(Arc::clone(images));
+                }
+            }
+        }
+    }
+    let (images, _) = list_cbr_entries(path)?;
+    let arc = Arc::new(images);
+    if let Some(s) = stamp {
+        if let Ok(mut cache) = cbr_index_cache().lock() {
+            if cache.len() >= MAX_CACHED_CBR_INDEXES && !cache.contains_key(&key) {
+                cache.clear();
+            }
+            cache.insert(key, (s, Arc::clone(&arc)));
+        }
+    }
+    Ok(arc)
+}
 
 fn map_unrar_err(err: UnrarError) -> FormatError {
     match err.code {
@@ -147,7 +189,7 @@ pub fn inspect(path: &Path) -> Result<DocumentSummary, FormatError> {
 
 pub fn read_page(path: &Path, page_index: usize) -> Result<PageContent, FormatError> {
     catch_unwind(AssertUnwindSafe(|| {
-        let (images, _) = list_cbr_entries(path)?;
+        let images = cached_cbr_images(path)?;
         let target = images.get(page_index).ok_or(FormatError::PageOutOfRange)?;
         let bytes = read_cbr_entry_bytes(path, target, MAX_ENTRY_BYTES)?;
         let (w, h, mime_type) = validate_and_probe_image(&bytes)?;
