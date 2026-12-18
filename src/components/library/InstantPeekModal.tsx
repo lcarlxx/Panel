@@ -162,7 +162,7 @@ export function InstantPeekModal({
           <div>
             <h2 id="instant-peek-title">{comic.title}</h2>
             <div className="comic-submeta">
-              {formatComicSubmeta(comic)} · {comic.format.toUpperCase()} · {sizeMb} MB
+              {formatComicSubmeta(liveComic)} · {liveComic.format.toUpperCase()} · {sizeMb} MB
             </div>
           </div>
           <div style={{ display: "flex", gap: "0.5rem" }}>
@@ -197,11 +197,11 @@ export function InstantPeekModal({
                 <h3>{translate(lang, "peekCredits")}</h3>
                 <div className="peek-credit-line">
                   <strong>{translate(lang, "peekWriter")}:</strong>{" "}
-                  <span>{comic.writer || "—"}</span>
+                  <span>{liveComic.writer || "—"}</span>
                 </div>
                 <div className="peek-credit-line">
                   <strong>{translate(lang, "peekPenciller")}:</strong>{" "}
-                  <span>{comic.penciller || "—"}</span>
+                  <span>{liveComic.penciller || "—"}</span>
                 </div>
               </div>
 
@@ -210,7 +210,7 @@ export function InstantPeekModal({
                 <p className="peek-synopsis">
                   {liveComic.summary || translate(lang, "peekNoSynopsis")}
                 </p>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginTop: "0.5rem", flexWrap: "wrap" }}>
+                <div style={{ marginTop: "0.5rem" }}>
                   <button
                     type="button"
                     className="btn"
@@ -219,12 +219,6 @@ export function InstantPeekModal({
                   >
                     {fetchingMeta ? "Searching ComicVine…" : "Fetch online metadata"}
                   </button>
-                  {liveComic.writer && (
-                    <span className="comic-submeta">Writer: {liveComic.writer}</span>
-                  )}
-                  {liveComic.penciller && (
-                    <span className="comic-submeta">Artist: {liveComic.penciller}</span>
-                  )}
                 </div>
                 {metaMessage && (
                   <p style={{ margin: "0.35rem 0 0", fontSize: "0.82rem", color: "var(--text-secondary)" }}>

@@ -617,13 +617,16 @@
 .peek-hero {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 1.15rem;
 }
 
 .peek-cover {
   width: 152px;
+  height: auto;
   aspect-ratio: 2 / 3;
   object-fit: cover;
+  align-self: flex-start;
   border: var(--border-width) solid var(--ink-border);
   box-shadow: var(--shadow-offset);
   flex-shrink: 0;
@@ -647,6 +650,9 @@
   font-size: 0.9rem;
   line-height: 1.5;
   color: var(--text-secondary);
+  max-height: 9.5rem;
+  overflow-y: auto;
+  padding-right: 0.25rem;
 }
 
 .peek-strip {
