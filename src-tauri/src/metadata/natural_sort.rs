@@ -72,15 +72,11 @@ pub fn is_junk_entry(entry_path: &str) -> bool {
         }
     }
     let file_name = normalized.rsplit('/').next().unwrap_or(&normalized);
-    if file_name.is_empty()
+    file_name.is_empty()
         || file_name.starts_with("._")
         || file_name.eq_ignore_ascii_case("thumbs.db")
         || file_name.eq_ignore_ascii_case(".ds_store")
         || file_name.eq_ignore_ascii_case("desktop.ini")
-    {
-        return true;
-    }
-    false
 }
 
 /// Returns true if the archive entry has a supported comic page image extension.

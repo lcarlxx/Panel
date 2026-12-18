@@ -2,8 +2,8 @@
 //!
 //! On Windows 10/11, uses the built-in `Windows.Media.Ocr` WinRT engine via the
 //! MIT/Apache-2.0 `windows` crate — 100% offline with zero external binaries or
-//! model downloads. Isolated under `platform/` so Linux/macOS backends (`ocrs`
-//! or Tesseract) can be added cleanly later.
+//! model downloads. Everywhere else it delegates to `platform::ocr_external`, which
+//! drives a Tesseract binary when one is installed.
 
 use image::DynamicImage;
 
@@ -56,9 +56,6 @@ pub fn recognize_image_text(img: &DynamicImage) -> Result<String, String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn recognize_image_text(_img: &DynamicImage) -> Result<String, String> {
-    Err(
-        "Offline OCR is currently implemented for Windows; Linux/macOS support planned."
-            .to_string(),
-    )
+pub fn recognize_image_text(img: &DynamicImage) -> Result<String, String> {
+    super::ocr_external::recognize_image_text(img)
 }

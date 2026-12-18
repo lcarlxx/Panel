@@ -4,6 +4,7 @@
 //! added cleanly in later releases.
 
 pub mod ocr;
+pub mod ocr_external;
 
 use tauri::AppHandle;
 
