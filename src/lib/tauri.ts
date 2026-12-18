@@ -112,6 +112,10 @@ export async function scanAllFolders(): Promise<ScanReport> {
   return invoke("scan_all_folders");
 }
 
+export async function renameComic(comicId: number, title: string): Promise<ComicRecord> {
+  return invoke("rename_comic", { comicId, title });
+}
+
 export async function fetchOnlineMetadata(comicId: number): Promise<ComicRecord> {
   return invoke("fetch_online_metadata", { comicId });
 }

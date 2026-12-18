@@ -12,6 +12,7 @@ import {
   removeComicEntry,
   removeComicFromCollection,
   removeTagFromComic,
+  renameComic,
 } from "../../lib/tauri";
 import { formatComicSubmeta } from "../../lib/formatMeta";
 import { translate } from "../../i18n";
@@ -40,6 +41,8 @@ export function InstantPeekModal({
   const [newTag, setNewTag] = useState("");
   const [newColInput, setNewColInput] = useState("");
   const [liveComic, setLiveComic] = useState<ComicRecord>(comic);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameInput, setRenameInput] = useState(comic.title);
   const [fetchingMeta, setFetchingMeta] = useState(false);
   const [metaMessage, setMetaMessage] = useState<string | null>(null);
   const [memberCols, setMemberCols] = useState<Set<number>>(() => new Set());
@@ -47,8 +50,33 @@ export function InstantPeekModal({
 
   useEffect(() => {
     setLiveComic(comic);
+    setRenameInput(comic.title);
+    setIsRenaming(false);
     setMetaMessage(null);
   }, [comic]);
+
+  const handleSaveRename = async () => {
+    const trimmed = renameInput.trim();
+    if (!trimmed || trimmed === liveComic.title) {
+      setIsRenaming(false);
+      setRenameInput(liveComic.title);
+      return;
+    }
+    if (!isTauriRuntime()) {
+      setLiveComic((prev) => ({ ...prev, title: trimmed }));
+      setIsRenaming(false);
+      onLibraryMutated();
+      return;
+    }
+    try {
+      const updated = await renameComic(liveComic.id, trimmed);
+      setLiveComic(updated);
+      setIsRenaming(false);
+      onLibraryMutated();
+    } catch (err) {
+      setMetaMessage(String(err));
+    }
+  };
 
   const handleFetchOnlineMeta = async () => {
     if (!isTauriRuntime() || fetchingMeta) return;
@@ -161,9 +189,63 @@ export function InstantPeekModal({
       <div className="modal-panel peek-modal">
         <div className="modal-header" style={{ gap: "0.75rem" }}>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <h2 id="instant-peek-title" style={{ overflowWrap: "anywhere" }}>
-              {comic.title}
-            </h2>
+            {isRenaming ? (
+              <div style={{ display: "flex", gap: "0.4rem", alignItems: "center", marginBottom: "0.25rem" }}>
+                <input
+                  type="text"
+                  className="search-input"
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={renameInput}
+                  onChange={(e) => setRenameInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleSaveRename();
+                    } else if (e.key === "Escape") {
+                      e.stopPropagation();
+                      setIsRenaming(false);
+                      setRenameInput(liveComic.title);
+                    }
+                  }}
+                  aria-label="Rename comic"
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  className="btn btn-accent"
+                  onClick={() => void handleSaveRename()}
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setIsRenaming(false);
+                    setRenameInput(liveComic.title);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                <h2 id="instant-peek-title" style={{ overflowWrap: "anywhere", margin: 0 }}>
+                  {liveComic.title}
+                </h2>
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => {
+                    setRenameInput(liveComic.title);
+                    setIsRenaming(true);
+                  }}
+                  title="Rename book"
+                >
+                  Rename
+                </button>
+              </div>
+            )}
             <div className="comic-submeta">
               {formatComicSubmeta(liveComic)} · {liveComic.format.toUpperCase()} · {sizeMb} MB
             </div>

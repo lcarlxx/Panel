@@ -246,6 +246,15 @@ export function ReaderView({
       .catch(() => {});
   }, [comic.id]);
 
+  // Always exit fullscreen when returning to the library
+  useEffect(() => {
+    return () => {
+      if (isTauriRuntime()) {
+        void setWindowFullscreen(false).catch(() => {});
+      }
+    };
+  }, []);
+
   // Load saved panel guide definitions for the current page when Guided View is active
   useEffect(() => {
     if (!guidedMode || isTextDoc) return;

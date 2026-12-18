@@ -287,6 +287,7 @@ pub fn run() {
             commands::add_folder,
             commands::remove_folder,
             commands::scan_all_folders,
+            commands::rename_comic,
             commands::fetch_online_metadata,
             commands::open_external_url,
             commands::open_external_path,

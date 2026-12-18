@@ -195,6 +195,12 @@ export const en = {
   invertLabel: "Invert Colors",
   resetAdjustments: "Reset",
   spotColorSamplingLabel: "Sample Cover Spot Color",
+  onlineMetadataSectionHeader: "Online Metadata (ComicVine)",
+  getFreeApiKey: "Get free API key ↗",
+  comicVineApiKeyLabel: "ComicVine API Key",
+  pasteApiKeyPlaceholder: "Paste your ComicVine API key",
+  fetchOnlineMetadataBtn: "Fetch online metadata",
+  searchingComicVine: "Searching ComicVine…",
 } as const;
 
 export type TranslationKey = keyof typeof en;

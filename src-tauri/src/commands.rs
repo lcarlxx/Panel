@@ -153,6 +153,23 @@ pub async fn scan_all_folders(
 }
 
 #[tauri::command]
+pub fn rename_comic(
+    comic_id: i64,
+    title: String,
+    state: State<'_, AppState>,
+) -> Result<ComicRecord, String> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return Err("Title cannot be empty".to_string());
+    }
+    state
+        .db
+        .rename_comic(comic_id, trimmed)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Comic not found".to_string())
+}
+
+#[tauri::command]
 pub async fn fetch_online_metadata(
     comic_id: i64,
     state: State<'_, AppState>,

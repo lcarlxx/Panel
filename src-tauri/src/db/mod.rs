@@ -373,6 +373,22 @@ impl LibraryDb {
         Ok(row)
     }
 
+    pub fn rename_comic(&self, comic_id: i64, title: &str) -> Result<Option<ComicRecord>, DbError> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE comics SET title = ?2 WHERE id = ?1",
+            params![comic_id, title],
+        )?;
+        let row = conn
+            .query_row(
+                &format!("{SELECT_COMIC} WHERE id = ?1"),
+                params![comic_id],
+                map_comic,
+            )
+            .optional()?;
+        Ok(row)
+    }
+
     pub fn get_comic_by_path(&self, path: &str) -> Result<Option<ComicRecord>, DbError> {
         let conn = self.conn.lock();
         let row = conn
