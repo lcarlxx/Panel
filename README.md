@@ -1,6 +1,6 @@
 # Panel
 
-**Panel** is a free, open-source (MIT) offline desktop comic and document reader built with Rust and Tauri 2. Designed for speed, clean print-comic typography, and first-class touchscreen and mouse support on Windows (with Linux and macOS planned later).
+**Panel** is a free, open-source (MIT) offline desktop comic and document reader built with Rust and Tauri 2. Designed for speed, clean print-comic typography, and first-class touchscreen and mouse support on Windows. Linux and macOS builds are experimental, compiled in CI, and not hand-tested..
 
 - **No accounts, no sign-in, no telemetry, no ads, no paywalls.**
 - **Offline-first.** Network calls are strictly optional and user-triggered (update checks and optional ComicVine metadata lookup).
@@ -50,6 +50,12 @@ Panel can look up series, issue number, year, writer, penciller, and synopsis fr
 ---
 
 ## Building from Source
+
+### OCR Backend
+- **Windows:** Uses `Windows.Media.Ocr` (offline, no external dependencies).
+- **Linux & macOS:** Requires [Tesseract](https://tesseract-ocr.github.io/) installed via system package manager (`apt-get install tesseract-ocr`, `brew install tesseract`, etc.). The cross-platform OCR backend (`platform/ocr_external`) drives a Tesseract-compatible binary as a subprocess. The engine resolves from `PANEL_OCR_ENGINE`, else `tesseract` on `PATH`. An error message guides the user how to install it.
+
+
 Prerequisites on Windows:
 - Rust stable toolchain (`x86_64-pc-windows-msvc`) + Visual Studio C++ Build Tools
 - Node.js 20+ and npm
