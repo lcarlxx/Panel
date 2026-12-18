@@ -138,7 +138,14 @@ pub fn recognize_image_text(img: &DynamicImage) -> Result<String, String> {
              {ENGINE_ENV} to a Tesseract-compatible binary."
         )
     })?;
+    recognize_with(img, &engine)
+}
 
+/// Runs `engine` over `img` via a temporary PNG.
+///
+/// Split from [`recognize_image_text`] so the staging and cleanup behaviour can be
+/// tested against a stub engine without depending on a real Tesseract install.
+pub fn recognize_with(img: &DynamicImage, engine: &Engine) -> Result<String, String> {
     let work;
     let img = if img.width() > MAX_DIM || img.height() > MAX_DIM {
         work = img.thumbnail(MAX_DIM, MAX_DIM);
@@ -157,7 +164,8 @@ pub fn recognize_image_text(img: &DynamicImage) -> Result<String, String> {
         .map_err(|e| format!("could not write OCR input image: {e}"))?;
 
     let lang = std::env::var("PANEL_OCR_LANG").ok();
-    let result = run_engine(&engine, &png, lang.as_deref());
+    let result = run_engine(engine, &png, lang.as_deref());
+    // The staged PNG is a temp copy of a page; never leave it behind, even on failure.
     let _ = std::fs::remove_file(&png);
     result
 }
@@ -258,6 +266,39 @@ mod tests {
         assert!(
             err.contains("failed") || err.contains("exit"),
             "error should identify the failure: {err}"
+        );
+    }
+
+    /// The staged PNG must be handed to the engine and then removed, even though it
+    /// lives in the shared temp directory.
+    #[test]
+    fn stages_a_png_and_cleans_it_up() {
+        #[cfg(windows)]
+        let engine = Engine {
+            program: OsString::from("cmd"),
+            leading_args: vec![OsString::from("/C"), OsString::from("echo")],
+        };
+        #[cfg(not(windows))]
+        let engine = Engine::new("echo");
+
+        let img =
+            DynamicImage::ImageRgb8(image::RgbImage::from_pixel(8, 8, image::Rgb([1u8, 2, 3])));
+        let text = recognize_with(&img, &engine).expect("stub engine must succeed");
+        assert!(
+            text.contains(".png"),
+            "engine should receive a png path: {text}"
+        );
+
+        let prefix = format!("panel-ocr-{}-", std::process::id());
+        let leftovers: Vec<String> = std::fs::read_dir(std::env::temp_dir())
+            .expect("temp dir")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(&prefix) && n.ends_with(".png"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp OCR images left behind: {leftovers:?}"
         );
     }
 }

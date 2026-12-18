@@ -128,6 +128,14 @@ jobs:
             $bundle["windows"] = $windows
           }
 
+          # A missing endpoint does not fail the build: it bakes `endpoints: [null]`
+          # into the binary, so "Check for Updates" silently does nothing in every
+          # shipped copy. Fail loudly instead.
+          if ([string]::IsNullOrWhiteSpace($env:PANEL_UPDATER_ENDPOINT)) {
+            Write-Error "PANEL_UPDATER_ENDPOINT is empty, so the shipped app would have no update endpoint."
+            exit 1
+          }
+
           $config = [ordered]@{
             bundle  = $bundle
             plugins = [ordered]@{
