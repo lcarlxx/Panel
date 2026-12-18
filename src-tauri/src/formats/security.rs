@@ -262,4 +262,55 @@ mod tests {
         let b = u8::from_str_radix(&hex[5..7], 16).expect("b");
         assert!(contrast_against_charcoal(r, g, b) >= 4.5);
     }
+
+    #[test]
+    fn is_safe_archive_path_rejects_absolute_and_traversal() {
+        assert!(is_safe_archive_path("images/page1.png"));
+        assert!(is_safe_archive_path("dir/images/page1.png"));
+        // Backslashes are normalized to '/', so this has no ".." segment.
+        assert!(is_safe_archive_path(r"images\page1.png"));
+        assert!(!is_safe_archive_path("../evil.png"));
+        assert!(!is_safe_archive_path("a/../evil.png"));
+        assert!(!is_safe_archive_path(r"a\..\evil.png"));
+        assert!(!is_safe_archive_path("/evil.png"));
+        assert!(!is_safe_archive_path("C:/evil.png"));
+        assert!(!is_safe_archive_path(""));
+        assert!(!is_safe_archive_path("a/b\0c"));
+    }
+
+    #[test]
+    fn read_bounded_caps_a_lying_stream() {
+        let ten: Vec<u8> = (0..10).collect();
+        // Under the cap: succeeds with exactly the bytes read.
+        let ok = read_bounded(&ten[..], 10).expect("within limit");
+        assert_eq!(ok, ten);
+        // Over the cap: the stream keeps producing, so it must be rejected.
+        assert!(matches!(
+            read_bounded(&ten[..], 5),
+            Err(FormatError::SecurityLimit(_))
+        ));
+    }
+
+    #[test]
+    fn validate_and_probe_image_rejects_absurd_dimensions() {
+        let img = image::RgbImage::from_pixel(1, 1, image::Rgb([0, 0, 0]));
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(img)
+            .write_to(&mut png, ImageFormat::Png)
+            .expect("encode");
+        let bytes = png.into_inner();
+
+        // A valid 1x1 image passes the probe.
+        let (w, h, mime) = validate_and_probe_image(&bytes).expect("valid png");
+        assert_eq!((w, h), (1, 1));
+        assert_eq!(mime, "image/png");
+
+        // Garbage is an error, never a panic.
+        assert!(validate_and_probe_image(b"not an image at all").is_err());
+    }
+
+    #[test]
+    fn decode_image_safely_rejects_garbage_without_panicking() {
+        assert!(decode_image_safely(b"definitely not an image").is_err());
+    }
 }

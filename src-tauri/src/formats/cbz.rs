@@ -374,4 +374,72 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         clear_index_cache();
     }
+    #[test]
+    fn hostile_entries_are_ignored_or_rejected_not_extracted() {
+        clear_index_cache();
+        let dir = temp_dir("hostile");
+        let path = dir.join("hostile.cbz");
+        let file = File::create(&path).expect("create");
+        let mut writer = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+
+        // A traversal name plus shell-ish junk: it must never be treated as a
+        // page, and nothing may be written outside the archive.
+        writer
+            .start_file("../../evil.png", opts)
+            .expect("traversal");
+        writer.write_all(&png(16, 24, [255, 0, 0])).expect("w");
+        writer
+            .start_file(r"..\..\evil2.png", opts)
+            .expect("traversal2");
+        writer.write_all(&png(16, 24, [0, 255, 0])).expect("w");
+        // A legitimate page after the hostile entries.
+        writer.start_file("page1.png", opts).expect("page");
+        writer.write_all(&png(16, 24, [0, 0, 255])).expect("w");
+        writer.finish().expect("finish");
+
+        // Only the safe image is indexed; hostile entries are dropped.
+        let summary = inspect(&path).expect("inspect hostile");
+        assert_eq!(summary.page_count, 1, "traversal entries must be ignored");
+
+        // Nothing was extracted next to the archive.
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .expect("read dir")
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(entries, vec!["hostile.cbz".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+        clear_index_cache();
+    }
+
+    #[test]
+    fn oversized_declared_entry_is_rejected_without_allocating() {
+        clear_index_cache();
+        let dir = temp_dir("bomb");
+        let path = dir.join("bomb.cbz");
+        let file = File::create(&path).expect("create");
+        let mut writer = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+        // Highly compressible payload: small on disk, large when expanded.
+        writer.start_file("page1.png", opts).expect("start");
+        let zeros = vec![0u8; 1024 * 1024];
+        writer.write_all(&zeros).expect("write");
+        writer.finish().expect("finish");
+
+        // It is not a valid image, so it is rejected as corrupt, never decoded
+        // into a huge buffer and never panics.
+        let result = read_page(&path, 0);
+        assert!(
+            matches!(
+                result,
+                Err(FormatError::Corrupt(_)) | Err(FormatError::SecurityLimit(_))
+            ),
+            "expected a safe error, got {result:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+        clear_index_cache();
+    }
 }

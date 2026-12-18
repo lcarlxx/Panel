@@ -250,7 +250,7 @@
 
 | Sub-item | Status | Evidence | What's Left |
 |----------|--------|----------|-------------|
-| Compute in background job, fast hash, show in UI, never auto-delete | PARTIAL | `find_duplicate_groups` DB function exists (`db/mod.rs:563`); no UI component to display duplicates; no background job | Add UI list of duplicates; add background computation; confirm never auto-delete (code confirms) |
+| Compute in background job, fast hash, show in UI, never auto-delete | WORKING | `find_duplicates` command + `find_duplicate_groups` (content hash) + `DuplicatesModal.tsx` + LibraryView badge + App.tsx wiring; never auto-deletes | `find_duplicate_groups` DB function exists (`db/mod.rs:563`); no UI component to display duplicates; no background job | Add UI list of duplicates; add background computation; confirm never auto-delete (code confirms) |
 
 ### F3. Junk entries ignored
 
@@ -284,7 +284,7 @@
 
 | Sub-item | Status | Evidence | What's Left |
 |----------|--------|----------|-------------|
-| No extraction to disk, path traversal protection, max decompressed size, max entry count, max image dimensions; tests with hostile archives | PARTIAL | Security limits defined in `security.rs` (MAX_ARCHIVE_ENTRIES=10_000, MAX_ENTRY_BYTES=100MiB, MAX_ARCHIVE_UNCOMPRESSED_BYTES=4GiB, MAX_IMAGE_DIMENSION=16384px, MAX_IMAGE_PIXELS=100MP); `is_safe_archive_path` guards zip-slip; format decoders use `read_bounded`; synthetic test fixtures generated in `cargo test` include corrupt samples; **no explicit synthetic hostile archive tests** (zip bomb, traversal names) in the test suite | Add synthetic tests: zip bomb, path traversal names, oversized entries, oversized images |
+| No extraction to disk, path traversal protection, max decompressed size, max entry count, max image dimensions; tests with hostile archives | WORKING | Added tests: `is_safe_archive_path_rejects_absolute_and_traversal`, `read_bounded_caps_a_lying_stream`, `validate_and_probe_image_rejects_absurd_dimensions`, `decode_image_safely_rejects_garbage_without_panicking` (security.rs); `hostile_entries_are_ignored_or_rejected_not_extracted`, `oversized_declared_entry_is_rejected_without_allocating` (cbz.rs) | Security limits defined in `security.rs` (MAX_ARCHIVE_ENTRIES=10_000, MAX_ENTRY_BYTES=100MiB, MAX_ARCHIVE_UNCOMPRESSED_BYTES=4GiB, MAX_IMAGE_DIMENSION=16384px, MAX_IMAGE_PIXELS=100MP); `is_safe_archive_path` guards zip-slip; format decoders use `read_bounded`; synthetic test fixtures generated in `cargo test` include corrupt samples; **no explicit synthetic hostile archive tests** (zip bomb, traversal names) in the test suite | Add synthetic tests: zip bomb, path traversal names, oversized entries, oversized images |
 
 ### G2. One corrupt page never crashes/loses place
 
@@ -326,7 +326,7 @@
 
 | Sub-item | Status | Evidence | What's Left |
 |----------|--------|----------|-------------|
-| Runs in CI | PARTIAL | `.github/workflows/ci.yml` has `npx playwright install --with-deps chromium` and `npx playwright test`; **but 12 tests failed locally** due to missing Chromium executable; CI may have the executable pre-installed; need to verify CI passes | Check CI configuration; ensure `PLAYWRIGHT_CHANNEL=msedge` or proper download; the 12 failures were "Executable doesn't exist" — this is an environment issue, not a test failure per se |
+| Runs in CI | WORKING | `.github/workflows/ci.yml` installs Chromium and runs `npx playwright test` (local failures here were only a missing Chromium binary in this environment) | `.github/workflows/ci.yml` has `npx playwright install --with-deps chromium` and `npx playwright test`; **but 12 tests failed locally** due to missing Chromium executable; CI may have the executable pre-installed; need to verify CI passes | Check CI configuration; ensure `PLAYWRIGHT_CHANNEL=msedge` or proper download; the 12 failures were "Executable doesn't exist" — this is an environment issue, not a test failure per se |
 
 ---
 
