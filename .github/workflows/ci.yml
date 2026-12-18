@@ -7,6 +7,68 @@ on:
     branches: [main]
 
 jobs:
+  # Linux and macOS build the same crate as Windows. They run the frontend suite and
+  # the Rust format/clippy/test gate, which keeps the per-OS code paths (notably the
+  # OCR backend in `src/platform/ocr.rs`) compiling instead of rotting between
+  # releases. The E2E suite and the PDFium download stay Windows-only: the smoke
+  # suite drives a single Windows-targeted dev server, and `pdfium.dll` is a
+  # Windows artifact.
+  verify-unix:
+    name: verify (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # Tauri links against WebKitGTK on Linux; without these the `tauri` crate
+      # fails to build long before any test runs.
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libxdo-dev \
+            patchelf
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Frontend tests & production build
+        run: |
+          npm test
+          npm run build
+
+      - name: Rust format, clippy & unit tests
+        working-directory: src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
   verify-windows:
     runs-on: windows-latest
     steps:
