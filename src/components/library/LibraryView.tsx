@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type DragEvent as ReactDragEvent, type ReactNode } from "react";
 import type {
   CollectionRecord,
   ComicRecord,
@@ -8,6 +8,7 @@ import type {
   LibraryViewMode,
   TagRecord,
 } from "../../types/panel";
+import { isTauriRuntime, listComics } from "../../lib/tauri";
 import { translate, type TranslationKey } from "../../i18n";
 import { ComicCard } from "./ComicCard";
 
@@ -40,6 +41,8 @@ interface LibraryViewProps {
   onSelectCollection: (collectionId: number | null) => void;
   onCreateCollection: (name: string) => void;
   onDeleteCollection: (collectionId: number) => void;
+  onAddComicToCollection?: (collectionId: number, comicId: number) => void;
+  onRemoveComicFromCollection?: (collectionId: number, comicId: number) => void;
   onAddFolder: () => void;
   onRescan: () => void;
   onOpenDuplicates: () => void;
@@ -86,6 +89,8 @@ export function LibraryView({
   onSelectCollection,
   onCreateCollection,
   onDeleteCollection,
+  onAddComicToCollection,
+  onRemoveComicFromCollection,
   onAddFolder,
   onRescan,
   onOpenDuplicates,
@@ -94,6 +99,70 @@ export function LibraryView({
   onPeekComic,
 }: LibraryViewProps) {
   const [newCollectionName, setNewCollectionName] = useState("");
+  const [dragOverColId, setDragOverColId] = useState<number | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerComics, setPickerComics] = useState<ComicRecord[]>([]);
+  const [pickerMemberIds, setPickerMemberIds] = useState<Set<number>>(() => new Set());
+  const [pickerSearch, setPickerSearch] = useState("");
+
+  const activeCollection =
+    selectedCollectionId !== null
+      ? collections.find((c) => c.id === selectedCollectionId) ?? null
+      : null;
+
+  const openCollectionPicker = async () => {
+    if (selectedCollectionId === null) return;
+    setPickerSearch("");
+    setPickerMemberIds(new Set(comics.map((c) => c.id)));
+    setPickerOpen(true);
+    if (!isTauriRuntime()) {
+      setPickerComics(comics);
+      return;
+    }
+    try {
+      const [all, members] = await Promise.all([
+        listComics({ filterStatus: "all", sortDir: "asc" }),
+        listComics({ collectionId: selectedCollectionId, filterStatus: "all" }),
+      ]);
+      setPickerComics(all);
+      setPickerMemberIds(new Set(members.map((m) => m.id)));
+    } catch {
+      setPickerComics(comics);
+    }
+  };
+
+  const togglePickerComic = (comicId: number) => {
+    if (selectedCollectionId === null) return;
+    const isMember = pickerMemberIds.has(comicId);
+    setPickerMemberIds((prev) => {
+      const next = new Set(prev);
+      if (isMember) next.delete(comicId);
+      else next.add(comicId);
+      return next;
+    });
+    if (isMember) {
+      onRemoveComicFromCollection?.(selectedCollectionId, comicId);
+    } else {
+      onAddComicToCollection?.(selectedCollectionId, comicId);
+    }
+  };
+
+  const handleCollectionDragOver = (e: ReactDragEvent, colId: number) => {
+    if (!e.dataTransfer.types.includes("text/panel-comic-id")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    if (dragOverColId !== colId) setDragOverColId(colId);
+  };
+
+  const handleCollectionDrop = (e: ReactDragEvent, colId: number) => {
+    e.preventDefault();
+    setDragOverColId(null);
+    const raw = e.dataTransfer.getData("text/panel-comic-id");
+    const comicId = Number.parseInt(raw, 10);
+    if (Number.isFinite(comicId)) {
+      onAddComicToCollection?.(colId, comicId);
+    }
+  };
 
   const submitCollection = () => {
     const trimmed = newCollectionName.trim();
@@ -164,6 +233,17 @@ export function LibraryView({
           </button>
         )}
 
+        <a
+          href="https://getcomics.org"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn"
+          style={{ textDecoration: "none" }}
+          title="Download comics from getcomics.org"
+        >
+          GetComics ↗
+        </a>
+
         <button type="button" className="btn" onClick={onOpenSettings}>
           {translate(lang, "settings")}
         </button>
@@ -217,8 +297,12 @@ export function LibraryView({
           {collections.map((col) => (
             <span
               key={col.id}
-              className={`chip${selectedCollectionId === col.id ? " active" : ""}`}
+              className={`chip${selectedCollectionId === col.id ? " active" : ""}${dragOverColId === col.id ? " drag-over" : ""}`}
               style={{ gap: "0.3rem" }}
+              onDragOver={(e) => handleCollectionDragOver(e, col.id)}
+              onDragLeave={() => setDragOverColId((cur) => (cur === col.id ? null : cur))}
+              onDrop={(e) => handleCollectionDrop(e, col.id)}
+              title="Click to filter, or drag a comic here to add it"
             >
               <button
                 type="button"
@@ -258,6 +342,15 @@ export function LibraryView({
           <button type="button" className="chip" onClick={submitCollection}>
             + {translate(lang, "createAction")}
           </button>
+          {activeCollection && onAddComicToCollection && (
+            <button
+              type="button"
+              className="chip active"
+              onClick={() => void openCollectionPicker()}
+            >
+              + Add comics
+            </button>
+          )}
         </div>
 
         {tags.length > 0 && (
@@ -330,7 +423,18 @@ export function LibraryView({
             </section>
           ) : (
             <section className="empty-state">
-              <p style={{ marginBottom: 0 }}>{translate(lang, "emptyFiltered")}</p>
+              <p style={{ marginBottom: activeCollection ? "0.9rem" : 0 }}>
+                {translate(lang, "emptyFiltered")}
+              </p>
+              {activeCollection && onAddComicToCollection && (
+                <button
+                  type="button"
+                  className="btn btn-accent"
+                  onClick={() => void openCollectionPicker()}
+                >
+                  + Add comics to {activeCollection.name}
+                </button>
+              )}
             </section>
           )
         ) : viewMode === "longbox" && longboxContent ? (
@@ -350,6 +454,71 @@ export function LibraryView({
           </div>
         )}
       </main>
+
+      {pickerOpen && activeCollection && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Add comics to ${activeCollection.name}`}
+          onClick={() => setPickerOpen(false)}
+        >
+          <div
+            className="modal-panel"
+            style={{ maxWidth: "560px" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h2>{activeCollection.name}</h2>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setPickerOpen(false)}
+              >
+                Done
+              </button>
+            </div>
+            <div className="modal-body">
+              <input
+                type="search"
+                className="search-input"
+                style={{ width: "100%", marginBottom: "0.75rem" }}
+                value={pickerSearch}
+                onChange={(e) => setPickerSearch(e.target.value)}
+                placeholder={translate(lang, "searchPlaceholder")}
+                autoFocus
+              />
+              <div className="collection-picker-list">
+                {pickerComics
+                  .filter((c) => {
+                    const q = pickerSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      c.title.toLowerCase().includes(q) ||
+                      (c.series?.toLowerCase().includes(q) ?? false)
+                    );
+                  })
+                  .map((c) => {
+                    const checked = pickerMemberIds.has(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className={`collection-picker-item${checked ? " is-selected" : ""}`}
+                        aria-pressed={checked}
+                        onClick={() => togglePickerComic(c.id)}
+                      >
+                        <span className="collection-picker-check">{checked ? "✓" : "+"}</span>
+                        <span className="collection-picker-title">{c.title}</span>
+                        <span className="format-tag">{c.format.toUpperCase()}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

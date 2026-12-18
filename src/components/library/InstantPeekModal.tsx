@@ -17,6 +17,7 @@ import { translate } from "../../i18n";
 interface InstantPeekModalProps {
   comic: ComicRecord;
   allCollections: CollectionRecord[];
+  onCreateCollection?: (name: string) => Promise<CollectionRecord | null>;
   lang: string;
   onOpenAtPage: (comic: ComicRecord, pageIndex?: number) => void;
   onLibraryMutated: () => void;
@@ -26,6 +27,7 @@ interface InstantPeekModalProps {
 export function InstantPeekModal({
   comic,
   allCollections,
+  onCreateCollection,
   lang,
   onOpenAtPage,
   onLibraryMutated,
@@ -34,6 +36,7 @@ export function InstantPeekModal({
   const isTextDoc = comic.format === "epub" || comic.format === "txt";
   const [tags, setTags] = useState<TagRecord[]>([]);
   const [newTag, setNewTag] = useState("");
+  const [newColInput, setNewColInput] = useState("");
   const [memberCols, setMemberCols] = useState<Set<number>>(() => new Set());
   const [scrubIndex, setScrubIndex] = useState<number>(Math.max(0, comic.currentPage));
 
@@ -86,6 +89,16 @@ export function InstantPeekModal({
     if (isTauriRuntime()) {
       await removeTagFromComic(comic.id, tagId).catch(() => {});
       onLibraryMutated();
+    }
+  };
+
+  const handleCreateAndAddCollection = async () => {
+    const trimmed = newColInput.trim();
+    if (!trimmed || !onCreateCollection) return;
+    setNewColInput("");
+    const created = await onCreateCollection(trimmed);
+    if (created) {
+      await handleToggleCollection(created.id);
     }
   };
 
@@ -263,11 +276,11 @@ export function InstantPeekModal({
             </div>
           </section>
 
-          {/* Collections quick-membership */}
-          {allCollections.length > 0 && (
-            <section className="modal-section">
-              <h3>{translate(lang, "collectionsLabel")}</h3>
-              <div className="chip-row">
+          {/* Collections quick-membership (always visible, with inline create & add) */}
+          <section className="modal-section">
+            <h3>{translate(lang, "collectionsLabel")}</h3>
+            {allCollections.length > 0 && (
+              <div className="chip-row" style={{ marginBottom: "0.45rem" }}>
                 {allCollections.map((col) => {
                   const active = memberCols.has(col.id);
                   return (
@@ -284,8 +297,32 @@ export function InstantPeekModal({
                   );
                 })}
               </div>
-            </section>
-          )}
+            )}
+            {onCreateCollection && (
+              <div className="peek-tag-input-row">
+                <input
+                  type="text"
+                  className="search-input"
+                  value={newColInput}
+                  onChange={(e) => setNewColInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleCreateAndAddCollection();
+                    }
+                  }}
+                  placeholder={translate(lang, "newCollectionPlaceholder")}
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void handleCreateAndAddCollection()}
+                >
+                  + {translate(lang, "createAction")}
+                </button>
+              </div>
+            )}
+          </section>
         </div>
       </div>
     </div>

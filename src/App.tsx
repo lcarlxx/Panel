@@ -13,6 +13,7 @@ import {
   type TagRecord,
 } from "./types/panel";
 import {
+  addComicToCollection,
   addFolder,
   createArc,
   createCollection,
@@ -33,6 +34,7 @@ import {
   openExternalPath,
   pickFolderDialog,
   queueThumbnails,
+  removeComicFromCollection,
   removeComicEntry,
   removeFolder,
   saveSettings,
@@ -363,16 +365,57 @@ export default function App() {
     }
   };
 
-  const handleCreateCollection = async (name: string) => {
+  const handleCreateCollection = async (name: string): Promise<CollectionRecord | null> => {
     if (!isTauriRuntime()) {
-      setCollections((prev) => [
-        ...prev,
-        { id: Date.now(), name, description: null, comicCount: 0, createdAt: Date.now() },
-      ]);
+      const created: CollectionRecord = {
+        id: Date.now(),
+        name,
+        description: null,
+        comicCount: 0,
+        createdAt: Date.now(),
+      };
+      setCollections((prev) => [...prev, created]);
+      return created;
+    }
+    try {
+      const created = await createCollection(name);
+      await refreshLibrary();
+      return created;
+    } catch (err) {
+      notify(String(err));
+      return null;
+    }
+  };
+
+  const handleAddComicToCollection = async (collectionId: number, comicId: number) => {
+    const col = collections.find((c) => c.id === collectionId);
+    if (!isTauriRuntime()) {
+      setCollections((prev) =>
+        prev.map((c) => (c.id === collectionId ? { ...c, comicCount: c.comicCount + 1 } : c)),
+      );
+      if (col) notify(`Added to "${col.name}"`);
       return;
     }
     try {
-      await createCollection(name);
+      await addComicToCollection(collectionId, comicId);
+      await refreshLibrary();
+      if (col) notify(`Added to "${col.name}"`);
+    } catch (err) {
+      notify(String(err));
+    }
+  };
+
+  const handleRemoveComicFromCollection = async (collectionId: number, comicId: number) => {
+    if (!isTauriRuntime()) {
+      setCollections((prev) =>
+        prev.map((c) =>
+          c.id === collectionId ? { ...c, comicCount: Math.max(0, c.comicCount - 1) } : c,
+        ),
+      );
+      return;
+    }
+    try {
+      await removeComicFromCollection(collectionId, comicId);
       await refreshLibrary();
     } catch (err) {
       notify(String(err));
@@ -526,6 +569,12 @@ export default function App() {
           onSelectCollection={setSelectedCollectionId}
           onCreateCollection={(name) => void handleCreateCollection(name)}
           onDeleteCollection={(id) => void handleDeleteCollection(id)}
+          onAddComicToCollection={(colId, comicId) =>
+            void handleAddComicToCollection(colId, comicId)
+          }
+          onRemoveComicFromCollection={(colId, comicId) =>
+            void handleRemoveComicFromCollection(colId, comicId)
+          }
           onAddFolder={() => void handleAddFolder()}
           onRescan={() => void handleRescan()}
           onOpenDuplicates={() => setShowDuplicates(true)}
@@ -539,6 +588,7 @@ export default function App() {
         <InstantPeekModal
           comic={peekComic}
           allCollections={collections}
+          onCreateCollection={handleCreateCollection}
           lang={lang}
           onOpenAtPage={(c, pageIdx) => handleOpenComic(c, pageIdx)}
           onLibraryMutated={() => void refreshLibrary()}

@@ -918,3 +918,100 @@
   display: flex;
   gap: 0.25rem;
 }
+
+/* Quick collection action on ComicCard, drag-over collection chip, and batch picker */
+.card-quick-action {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  z-index: 3;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(17, 17, 17, 0.82);
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  opacity: 0;
+  transition: opacity 140ms ease, transform 140ms ease, background 140ms ease;
+  cursor: pointer;
+}
+
+.comic-card:hover .card-quick-action,
+.comic-card:focus-within .card-quick-action,
+.card-quick-action:focus-visible {
+  opacity: 1;
+}
+
+.card-quick-action:hover {
+  background: var(--accent, #e53935);
+  transform: scale(1.08);
+}
+
+.chip.drag-over {
+  outline: 2px dashed var(--accent, #e53935);
+  outline-offset: 2px;
+  transform: scale(1.04);
+}
+
+.collection-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+.collection-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.collection-picker-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.collection-picker-item.is-selected {
+  border-color: var(--accent, #e53935);
+  background: rgba(229, 57, 53, 0.12);
+}
+
+.collection-picker-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.1);
+  flex-shrink: 0;
+}
+
+.collection-picker-item.is-selected .collection-picker-check {
+  background: var(--accent, #e53935);
+  color: #fff;
+}
+
+.collection-picker-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.92rem;
+}

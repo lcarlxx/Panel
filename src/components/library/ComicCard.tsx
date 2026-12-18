@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -84,12 +85,20 @@ export function ComicCard({
     ? ({ "--card-accent": comic.coverAccent } as CSSProperties)
     : undefined;
 
+  const handleDragStart = (e: ReactDragEvent<HTMLButtonElement>) => {
+    clearHold();
+    e.dataTransfer.setData("text/panel-comic-id", String(comic.id));
+    e.dataTransfer.effectAllowed = "copy";
+  };
+
   return (
     <button
       type="button"
+      draggable
       className={`comic-card${hasError ? " has-error" : ""}${comic.isMissing ? " is-missing" : ""}`}
       style={cardStyle}
       onClick={handleClick}
+      onDragStart={handleDragStart}
       onContextMenu={handleContextMenu}
       onPointerDown={handlePointerDown}
       onPointerUp={clearHold}
@@ -120,6 +129,31 @@ export function ComicCard({
               onError={() => setImgFailed(true)}
             />
           </>
+        )}
+
+        {onPeek && (
+          <span
+            role="button"
+            tabIndex={0}
+            className="card-quick-action"
+            title={translate(lang, "collectionsLabel")}
+            aria-label={`${translate(lang, "collectionsLabel")}: ${comic.title}`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              clearHold();
+              onPeek(comic);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                onPeek(comic);
+              }
+            }}
+          >
+            +
+          </span>
         )}
 
         <div className="cover-badge-row">
