@@ -45,6 +45,9 @@ export function ShortcutsModal({ lang, onClose }: ShortcutsModalProps) {
               <span className="kbd-tag">H</span>
               <span>{translate(lang, "shortcutHud")}</span>
 
+              <span className="kbd-tag">Ctrl+F / /</span>
+              <span>{translate(lang, "searchInComic")}</span>
+
               <span className="kbd-tag">?</span>
               <span>{translate(lang, "shortcutShortcuts")}</span>
 

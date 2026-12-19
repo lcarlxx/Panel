@@ -1338,6 +1338,7 @@ export function ReaderView({
               className="icon-btn"
               onClick={cycleLayout}
               title="Switch layout"
+              aria-label={translate(lang, "shortcutsSwitchLayout")}
             >
               {layout === "single"
                 ? translate(lang, "layoutSingle")
@@ -1371,6 +1372,7 @@ export function ReaderView({
               className="icon-btn"
               onClick={cycleFit}
               title="Switch fit mode"
+              aria-label={translate(lang, "shortcutsSwitchFit")}
             >
               {fitMode === "fit-screen"
                 ? translate(lang, "fitScreen")

@@ -287,4 +287,42 @@ describe("ReaderView", () => {
       vi.useRealTimers();
     }
   });
+  it("cycles layout (single -> double -> webtoon) and toggles reading direction", () => {
+    render(
+      <ReaderView
+        comic={sampleComic}
+        settings={DEFAULT_SETTINGS}
+        onExit={() => {}}
+        onProgressUpdated={() => {}}
+        onNotify={() => {}}
+      />,
+    );
+
+    // Layout button cycles through all three modes.
+    const layoutBtn = screen.getByRole("button", { name: "Switch layout" });
+    act(() => { fireEvent.click(layoutBtn); });
+    act(() => { fireEvent.click(layoutBtn); });
+    act(() => { fireEvent.click(layoutBtn); });
+
+    // Direction toggle flips ltr <-> rtl without crashing.
+    const dirBtn = screen.getByRole("button", { name: /LTR|RTL/ });
+    act(() => { fireEvent.click(dirBtn); });
+    act(() => { fireEvent.click(dirBtn); });
+  });
+
+  it("renders a webtoon scroller when layout is webtoon", () => {
+    const { container } = render(
+      <ReaderView
+        comic={sampleComic}
+        settings={DEFAULT_SETTINGS}
+        onExit={() => {}}
+        onProgressUpdated={() => {}}
+        onNotify={() => {}}
+      />,
+    );
+    const layoutBtn = screen.getByRole("button", { name: "Switch layout" });
+    act(() => { fireEvent.click(layoutBtn); });
+    act(() => { fireEvent.click(layoutBtn); });
+    expect(container.querySelector(".webtoon-scroller")).not.toBeNull();
+  });
 });
