@@ -201,6 +201,18 @@ pub async fn lookup_comicvine(
     series: Option<&str>,
     issue_number: Option<&str>,
 ) -> Result<OnlineMetadata, String> {
+    lookup_with_base(COMICVINE_BASE, api_key, title, series, issue_number).await
+}
+
+/// Same lookup against an arbitrary base URL so tests can point it at a local
+/// HTTP server instead of the real ComicVine API.
+async fn lookup_with_base(
+    base: &str,
+    api_key: &str,
+    title: &str,
+    series: Option<&str>,
+    issue_number: Option<&str>,
+) -> Result<OnlineMetadata, String> {
     let key = api_key.trim();
     if key.is_empty() {
         return Err(
@@ -221,7 +233,7 @@ pub async fn lookup_comicvine(
         .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
 
     let search_url = format!(
-        "{COMICVINE_BASE}/search/?api_key={}&format=json&resources=issue,volume&query={}&limit=5",
+        "{base}/search/?api_key={}&format=json&resources=issue,volume&query={}&limit=5",
         url_encode_param(key),
         url_encode_param(&query),
     );
@@ -231,11 +243,26 @@ pub async fn lookup_comicvine(
         .await
         .map_err(|e| format!("ComicVine request failed: {e}"))?;
 
-    if !search_resp.status().is_success() {
+    let status = search_resp.status();
+    if status.as_u16() == 429 {
+        // ComicVine throttles by API key; a retry now would just be throttled again.
+        let retry_after = search_resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| format!(" Retry after {v}."))
+            .unwrap_or_default();
         return Err(format!(
-            "ComicVine returned HTTP {}",
-            search_resp.status().as_u16()
+            "ComicVine rate limit reached (HTTP 429). Wait a minute and try again.{retry_after}"
         ));
+    }
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        return Err(
+            "ComicVine rejected the API key (HTTP 401/403). Check the key in Settings.".to_string(),
+        );
+    }
+    if !status.is_success() {
+        return Err(format!("ComicVine returned HTTP {}", status.as_u16()));
     }
 
     let parsed: CvSearchResponse = search_resp
@@ -364,5 +391,127 @@ mod tests {
             "Batman 1"
         );
         assert_eq!(build_search_query("Watchmen", None, None), "Watchmen");
+    }
+
+    // â”€â”€ Error-path tests against a tiny local HTTP server (std only) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+    /// Spawns a one-shot HTTP server that answers every request with the given
+    /// status, headers, and body. Returns the base URL.
+    fn serve_once(status: &'static str, extra_headers: &'static str, body: &'static str) -> String {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            if let Ok((mut conn, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = conn.read(&mut buf);
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = conn.write_all(response.as_bytes());
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    #[test]
+    fn rejects_a_missing_api_key() {
+        tauri::async_runtime::block_on(async {
+            let err = lookup_with_base("http://127.0.0.1:1", "  ", "Watchmen", None, None)
+                .await
+                .expect_err("must fail");
+            assert!(err.contains("API key is not set"), "got: {err}");
+        });
+    }
+
+    #[test]
+    fn reports_a_network_failure_clearly() {
+        tauri::async_runtime::block_on(async {
+            // Nothing listens on port 1, so the connection is refused.
+            let err = lookup_with_base("http://127.0.0.1:1", "key", "Watchmen", None, None)
+                .await
+                .expect_err("must fail");
+            assert!(err.contains("request failed"), "got: {err}");
+        });
+    }
+
+    #[test]
+    fn reports_rate_limiting_with_retry_hint() {
+        tauri::async_runtime::block_on(async {
+            let base = serve_once("429 Too Many Requests", "Retry-After: 60\r\n", "{}");
+            let err = lookup_with_base(&base, "key", "Watchmen", None, None)
+                .await
+                .expect_err("must fail");
+            assert!(err.contains("rate limit"), "got: {err}");
+            assert!(err.contains("60"), "should mention Retry-After: {err}");
+        });
+    }
+
+    #[test]
+    fn reports_a_rejected_api_key() {
+        tauri::async_runtime::block_on(async {
+            let base = serve_once("401 Unauthorized", "", "{}");
+            let err = lookup_with_base(&base, "key", "Watchmen", None, None)
+                .await
+                .expect_err("must fail");
+            assert!(err.contains("rejected the API key"), "got: {err}");
+        });
+    }
+
+    #[test]
+    fn reports_no_results() {
+        tauri::async_runtime::block_on(async {
+            let base = serve_once("200 OK", "", r#"{"status_code":1,"results":[]}"#);
+            let err = lookup_with_base(&base, "key", "Nothing", None, None)
+                .await
+                .expect_err("must fail");
+            assert!(err.contains("No ComicVine results"), "got: {err}");
+        });
+    }
+
+    #[test]
+    fn reports_a_malformed_response() {
+        tauri::async_runtime::block_on(async {
+            let base = serve_once("200 OK", "", "this is not json");
+            let err = lookup_with_base(&base, "key", "Watchmen", None, None)
+                .await
+                .expect_err("must fail");
+            assert!(err.contains("Invalid ComicVine JSON"), "got: {err}");
+        });
+    }
+
+    #[test]
+    fn reports_an_api_level_error() {
+        tauri::async_runtime::block_on(async {
+            let base = serve_once(
+                "200 OK",
+                "",
+                r#"{"status_code":100,"error":"Invalid API Key","results":[]}"#,
+            );
+            let err = lookup_with_base(&base, "key", "Watchmen", None, None)
+                .await
+                .expect_err("must fail");
+            assert!(err.contains("Invalid API Key"), "got: {err}");
+        });
+    }
+
+    #[test]
+    fn maps_a_successful_search_result() {
+        tauri::async_runtime::block_on(async {
+            let base = serve_once(
+                "200 OK",
+                "",
+                r#"{"status_code":1,"results":[{"resource_type":"volume","name":"Watchmen","start_year":"1986","volume":{"name":"Watchmen"},"description":"<p>Heroes &amp; villains</p>"}]}"#,
+            );
+            let meta = lookup_with_base(&base, "key", "Watchmen", None, None)
+                .await
+                .expect("should succeed");
+            assert_eq!(meta.series.as_deref(), Some("Watchmen"));
+            assert_eq!(meta.year, Some(1986));
+            assert_eq!(meta.summary.as_deref(), Some("Heroes & villains"));
+        });
     }
 }
