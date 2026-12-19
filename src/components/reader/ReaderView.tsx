@@ -110,6 +110,13 @@ export function ReaderView({
   const [isPinching, setIsPinching] = useState(false);
 
   const [hudVisible, setHudVisible] = useState(false);
+  const [showProgressRing, setShowProgressRing] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("cbreader.showProgressRing") !== "false";
+    } catch {
+      return true;
+    }
+  });
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showBookmarks, setShowBookmarks] = useState(false);
@@ -1473,6 +1480,31 @@ export function ReaderView({
         <button
           type="button"
           className="icon-btn"
+          aria-pressed={showProgressRing}
+          onClick={() => {
+            setShowProgressRing((prev) => {
+              const next = !prev;
+              try {
+                window.localStorage.setItem("cbreader.showProgressRing", String(next));
+              } catch {
+                // Ignore storage errors
+              }
+              return next;
+            });
+          }}
+          title={
+            showProgressRing
+              ? "Hide circular progress indicator"
+              : "Show circular progress indicator"
+          }
+          aria-label="Toggle circular progress indicator"
+        >
+          {showProgressRing ? "◔ Ring" : "○ Ring"}
+        </button>
+
+        <button
+          type="button"
+          className="icon-btn"
           aria-pressed={isFullscreen}
           onClick={() => void toggleFullscreen()}
         >
@@ -1810,6 +1842,36 @@ export function ReaderView({
           )}
         </div>
       )}
+
+      {/* Circular reading progress indicator (shown only when HUD is hidden) */}
+      {showProgressRing && !hudVisible && totalPages > 1 && (() => {
+        const progressPct = Math.min(100, Math.max(0, ((currentPage + 1) / totalPages) * 100));
+        const radius = 16;
+        const circumference = 2 * Math.PI * radius;
+        const dashOffset = circumference * (1 - progressPct / 100);
+        return (
+          <div
+            className="reader-progress-ring"
+            role="progressbar"
+            aria-label={`Reading progress: ${Math.round(progressPct)}%`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progressPct)}
+          >
+            <svg className="reader-progress-ring-svg" viewBox="0 0 40 40" aria-hidden="true">
+              <circle className="reader-progress-ring-track" cx="20" cy="20" r={radius} />
+              <circle
+                className="reader-progress-ring-arc"
+                cx="20"
+                cy="20"
+                r={radius}
+                strokeDasharray={circumference}
+                strokeDashoffset={dashOffset}
+              />
+            </svg>
+          </div>
+        );
+      })()}
 
       {/* Corner thumb-arc menu for one-handed touchscreen ergonomics */}
       {!isTextDoc && (

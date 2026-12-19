@@ -71,48 +71,9 @@ export function Filmstrip({
 
   if (totalPages <= 1) return null;
 
-  const progressPct = totalPages > 1 ? ((currentPage + 1) / totalPages) * 100 : 100;
-
   return (
     <div onPointerDown={(e) => e.stopPropagation()}>
-      <div className="reader-progress-bar" aria-hidden="true">
-        <div className="reader-progress-fill" style={{ width: `${progressPct}%` }} />
-        {Array.from(chapterMap.values()).map((tick) => {
-          const leftPct = totalPages > 1 ? (tick.pageIndex / (totalPages - 1)) * 100 : 0;
-          return (
-            <span
-              key={`ch-${tick.id}`}
-              className="reader-chapter-tick"
-              style={{ left: `${leftPct}%` }}
-              title={`Chapter: ${tick.title} (Page ${tick.pageIndex + 1})`}
-            />
-          );
-        })}
-        {Array.from(splashSet).map((pageIdx) => {
-          const leftPct = totalPages > 1 ? (pageIdx / (totalPages - 1)) * 100 : 0;
-          return (
-            <span
-              key={`sp-${pageIdx}`}
-              className="reader-splash-tick"
-              style={{ left: `${leftPct}%` }}
-              title={`Splash page (Page ${pageIdx + 1})`}
-            />
-          );
-        })}
-        {bookmarks.map((bm) => {
-          const leftPct = totalPages > 1 ? (bm.pageIndex / (totalPages - 1)) * 100 : 0;
-          return (
-            <span
-              key={`bm-${bm.id}`}
-              className="reader-bookmark-tick"
-              style={{ left: `${leftPct}%` }}
-              title={`Bookmark: Page ${bm.pageIndex + 1}`}
-            />
-          );
-        })}
-      </div>
-
-      <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", marginTop: "0.45rem" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
         <input
           type="range"
           min={0}

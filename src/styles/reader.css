@@ -257,27 +257,40 @@
   pointer-events: none;
 }
 
-.reader-progress-bar {
-  position: relative;
-  height: 4px;
-  width: 100%;
-  background: var(--ink-subtle);
+/* Circular reading progress indicator (shown when HUD is hidden) */
+.reader-progress-ring {
+  position: fixed;
+  left: 1rem;
+  bottom: 1rem;
+  z-index: 50;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  pointer-events: none;
+  user-select: none;
 }
 
-.reader-progress-fill {
-  height: 100%;
-  background: var(--spot-color, var(--accent));
-  transition: width 120ms var(--motion-step);
+.reader-progress-ring-svg {
+  width: 40px;
+  height: 40px;
+  transform: rotate(-90deg);
 }
 
-.reader-bookmark-tick {
-  position: absolute;
-  top: -4px;
-  width: 6px;
-  height: 12px;
-  transform: translateX(-50%);
-  background: var(--spot-color, var(--accent));
-  border: 1px solid #000000;
+.reader-progress-ring-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.2);
+  stroke-width: 3.5;
+}
+
+.reader-progress-ring-arc {
+  fill: none;
+  stroke: var(--spot-color, var(--accent));
+  stroke-width: 3.5;
+  stroke-linecap: butt;
+  transition: stroke-dashoffset 140ms var(--motion-step);
 }
 
 /* Filmstrip scrubber */
