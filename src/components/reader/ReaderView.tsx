@@ -1624,7 +1624,10 @@ export function ReaderView({
               className="webtoon-page-slot"
               style={
                 zoom > 1.01
-                  ? { width: `${Math.round(920 * zoom)}px`, maxWidth: "none" }
+                  ? {
+                      width: `${Math.round(Math.min(920, stageSize.width || 920) * zoom)}px`,
+                      maxWidth: "none",
+                    }
                   : undefined
               }
             >
@@ -1650,7 +1653,7 @@ export function ReaderView({
               </div>
             </div>
           ))}
-          <div style={{ display: "flex", gap: "0.75rem", marginTop: "1rem" }}>
+          <div style={{ display: "flex", gap: "0.75rem", marginTop: "1rem", marginInline: "auto" }}>
             <button
               type="button"
               className="btn"

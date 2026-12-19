@@ -62,9 +62,9 @@
 }
 
 /* Safe CSS fallback bounds before exact natural dimensions load */
-.reader-page-img.fit-mode-fit-screen,
-.reader-page-img.fit-mode-fit-height,
-.reader-page-img.fit-mode-custom {
+.reader-page-img:not(.has-exact-size).fit-mode-fit-screen,
+.reader-page-img:not(.has-exact-size).fit-mode-fit-height,
+.reader-page-img:not(.has-exact-size).fit-mode-custom {
   max-width: 100vw;
   max-height: 100vh;
   width: auto;
@@ -72,38 +72,39 @@
   object-fit: contain;
 }
 
-.reader-page-img.fit-mode-fit-screen.is-double,
-.reader-page-img.fit-mode-fit-height.is-double,
-.reader-page-img.fit-mode-custom.is-double {
+.reader-page-img:not(.has-exact-size).fit-mode-fit-screen.is-double,
+.reader-page-img:not(.has-exact-size).fit-mode-fit-height.is-double,
+.reader-page-img:not(.has-exact-size).fit-mode-custom.is-double {
   max-width: calc(50vw - 4px);
 }
 
-/* Once exact pixel dimensions are computed (including committed zoom),
-   allow the image to expand freely so Chromium rasterizes directly from
-   the true native source pixels rather than stretching a small bitmap. */
-.reader-page-img.has-exact-size {
-  max-width: none;
-  max-height: none;
-  object-fit: fill;
-}
-
-.reader-page-img.fit-mode-fit-width {
+.reader-page-img:not(.has-exact-size).fit-mode-fit-width {
   width: 100vw;
   height: auto;
   max-width: 100vw;
   max-height: none;
 }
 
-.reader-page-img.fit-mode-fit-width.is-double {
+.reader-page-img:not(.has-exact-size).fit-mode-fit-width.is-double {
   width: calc(50vw - 4px);
   max-width: calc(50vw - 4px);
 }
 
-.reader-page-img.fit-mode-original {
+.reader-page-img:not(.has-exact-size).fit-mode-original {
   width: auto;
   height: auto;
   max-width: none;
   max-height: none;
+}
+
+/* Once exact pixel dimensions are computed (including committed zoom),
+   allow the image to expand freely in all viewing & fit modes so Chromium
+   rasterizes directly from true native source pixels without clipping. */
+.reader-page-img.has-exact-size,
+.reader-page-img.is-double.has-exact-size {
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
 }
 
 /* Webtoon continuous vertical scroll */
@@ -112,20 +113,27 @@
   height: 100%;
   overflow-y: auto;
   overflow-x: auto;
+  overscroll-behavior: contain;
   touch-action: pan-x pan-y;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   padding: 1rem 0 6rem;
 }
 
 .webtoon-page-slot {
   width: min(920px, 100%);
-  min-height: 60vh;
-  display: flex;
-  justify-content: center;
-  align-items: center;
+  flex: 0 0 auto;
+  margin-inline: auto;
+  display: block;
   margin-bottom: 4px;
+  contain: layout style;
+}
+
+.webtoon-page-slot .reader-page-wrap {
+  display: block;
+  width: 100%;
+  overflow: hidden;
 }
 
 .webtoon-page-slot img {
