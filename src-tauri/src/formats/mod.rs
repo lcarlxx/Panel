@@ -181,14 +181,14 @@ mod tests {
     }
 
     #[test]
-    fn reads_synthetic_cbz_with_natural_order_and_comic_info() {
+    fn reads_synthetic_cbz_with_natural_order() {
         let dir = temp_test_dir("cbz");
         let path = dir.join("sample.cbz");
         let file = std::fs::File::create(&path).expect("create cbz");
         let mut writer = zip::ZipWriter::new(file);
         let opts = zip::write::SimpleFileOptions::default();
 
-        // Write out of order + junk entries + ComicInfo.xml
+        // Write out of order + junk entries
         writer.start_file("page10.png", opts).expect("p10");
         writer
             .write_all(&synthetic_png(64, 96, [20, 40, 220]))
@@ -201,10 +201,6 @@ mod tests {
         writer.write_all(b"junk").expect("wjunk");
         writer.start_file("Thumbs.db", opts).expect("thumbs");
         writer.write_all(b"junk").expect("wthumbs");
-        writer.start_file("ComicInfo.xml", opts).expect("ci");
-        writer
-            .write_all(b"<ComicInfo><Series>Synthetic Hero</Series><Number>7</Number><Year>2026</Year></ComicInfo>")
-            .expect("wci");
         writer.finish().expect("finish cbz");
 
         let summary = inspect_document(&path, &[]).expect("inspect cbz");

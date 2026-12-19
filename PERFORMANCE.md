@@ -18,7 +18,7 @@ Writes to `.perf-fixtures/` (gitignored):
 
 | Fixture | Size | Contents |
 | --- | --- | --- |
-| `perf_50mb.cbz` | **51.11 MB** | 57 pages at 1600×2400, high-entropy PNG (incompressible, so the file really weighs ~50 MB) + `ComicInfo.xml`, stored in a hand-built ZIP |
+| `perf_50mb.cbz` | **51.11 MB** | 57 pages at 1600×2400, high-entropy PNG (incompressible, so the file really weighs ~50 MB), stored in a hand-built ZIP |
 | `perf_300page.pdf` | **1.03 MB** | 300 US-Letter pages of vector art (panels, rules, speech bubbles) and text, with an `xref` table and trailer, written by hand |
 
 Everything is generated from Node built-ins only (CRC-32, PNG chunk writer, ZIP central
