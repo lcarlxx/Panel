@@ -50,7 +50,16 @@ release signing, performance profiling, and the Playwright UI smoke suite are no
 - Playwright's pinned Chromium download can fail behind a proxy; set `PLAYWRIGHT_CHROMIUM_PATH` (or `PLAYWRIGHT_CHANNEL=msedge`) to use a local browser.
 - Run `npm run tauri dev` on Windows to verify trackpad/mouse input interactively, and complete `TOUCH_TEST_CHECKLIST.md` on a real touchscreen — the E2E suite runs in a browser and cannot cover native input.
 
+## Done (post-v0.3 hardening)
+- **Cross-platform OCR:** Tesseract-backed backend (`platform/ocr_external`) for Linux/macOS; Windows keeps `Windows.Media.Ocr`. Linux/macOS CI is green (labeled experimental, not hand-tested).
+- **Per-comic archive handle caching:** CBZ page reads reuse an open handle + index (30 s idle timeout, LRU cap of 4, size+mtime invalidation).
+- **ComicVine online metadata (opt-in):** search by title/series/issue, credits, summary; API key in Settings; never runs in the background. Error paths covered by 11 unit tests against a local HTTP server (missing key, network failure, 429 rate limit, 401/403, no results, malformed JSON, API-level error, success mapping).
+- **Progressive PDF preview:** low-res render while the full 2400 px raster completes.
+- **Security:** hostile-archive tests (traversal names, oversized declared entries, absurd dimensions, 1 MiB "bomb" entry) plus a WCAG AA theme-contrast regression test.
+- **Performance profile (50 MB CBZ / 300-page PDF):** CBZ warm sequential ≈ 1.4 ms/page (pass 1) and ≈ 0.9 ms/page (pass 2, warm OS cache); PDF 1200 px ≈ 13.4 ms/page, 2400 px ≈ 38.6 ms/page; memory stays under the 800 MB target for the 300-page PDF.
+
 ## Next Tasks (Later Roadmap — Awaiting User Direction)
-1. Linux and macOS target builds + cross-platform OCR backend (`ocrs` or Tesseract) inside `src-tauri/src/platform/ocr.rs`.
-2. **Remaining release step:** `TAURI_SIGNING_PRIVATE_KEY` is configured; stay without an Authenticode certificate for now (releases are unsigned but update-verified). Cut the first signed-updater `v0.3.0` release per `docs/RELEASING.md`, then add `WINDOWS_CERTIFICATE` / `WINDOWS_CERTIFICATE_PASSWORD` once a certificate is purchased — no workflow change needed.
-3. Performance follow-ups from `PERFORMANCE.md`: avoid reopening/re-indexing the archive on every page read (0.7 ms of a 1.1 ms read), and add a progressive low-res → full-res PDF preview for the 2400 px path.
+1. **HUMAN-REQUIRED QA:** finish `TOUCH_TEST_CHECKLIST.md` on a real touchscreen/trackpad, and run the Linux/macOS smoke section on real machines.
+2. **Code signing:** no certificate yet. Installers are unsigned (SmartScreen warns) but updates are Minisign-verified. Add `WINDOWS_CERTIFICATE` / `WINDOWS_CERTIFICATE_PASSWORD` when a certificate is purchased — no workflow change needed.
+3. **Next release:** the CHANGELOG has a draft "Unreleased" entry; tag and publish on owner approval.
+4. Optional polish: axe-core style automated a11y checks (currently covered by a dependency-free Playwright guard), deeper webtoon/touch feel tuning.
