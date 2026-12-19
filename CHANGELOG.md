@@ -4,6 +4,20 @@ All notable changes to **Panel** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - Next release (draft)
+
+### Added
+- **ComicVine online metadata (opt-in):** Instant Peek can fetch series, issue number, year, writer, penciller, and synopsis from ComicVine using your own free API key. It only runs when you press "Fetch online metadata", never in the background or during scans.
+- **Cross-platform OCR backend:** text extraction on Linux and macOS now drives a Tesseract-compatible binary as a subprocess (engine from `PANEL_OCR_ENGINE`, else `tesseract` on `PATH`), so the build needs no native OCR dev packages.
+- **Per-comic archive handle caching:** page turns reuse an open archive handle and index instead of reopening and re-indexing the file on every read, with a 30 s idle timeout, LRU eviction, and size+mtime change detection.
+
+### Changed
+- Linux and macOS are now labeled *experimental*: they build and pass CI but are not hand-tested.
+- The light theme accent was darkened so accent text meets WCAG AA (4.5:1) on the canvas in every theme.
+
+### Security
+- New hostile-archive tests cover path-traversal entry names, oversized declared entries, and absurd image dimensions; none are ever extracted to disk.
+
 ## [0.3.0] - Unreleased (Phase 3 Complete)
 
 ### Added
@@ -20,6 +34,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **PDFium not found from a directory path:** library lookup passed a directory to `LoadLibraryExW`, which fails on Windows; the platform library name is now appended.
 - **Trackpad & mouse input:** Native Windows Precision Touchpad pinch/pan/swipe, mouse wheel and side buttons, WebView2 pinch-to-zoom, small-delta zoom deadlock, fit-to-screen full-page default, and native-resolution zoomed rendering.
 
+### Changed
+- **Filename-only metadata:** Removed `ComicInfo.xml` parsing. Comic details now come from the filename and the optional ComicVine lookup.
+
 ## [0.2.0] - Unreleased (Phase 2 Complete)
 
 ### Added
@@ -35,7 +52,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - **Desktop Shell & Windows Integration:** Tauri 2 + React + TypeScript + Vite shell with strict offline CSP, optional Windows file associations (`.cbz`, `.cbr`, `.cb7`, `.cbt`, `.cba`, `.pdf`, `.epub`), single-instance handling, window-state persistence, drag-and-drop, high-DPI readiness, bounded local file logging with Copy Logs, and WebView2 bootstrapper config.
-- **SQLite Library & Metadata:** Versioned SQLite migrations (`rusqlite` bundled, WAL mode), recursive multi-folder scanning, `notify` auto-watcher, `ComicInfo.xml` + filename metadata extraction, natural page sorting, move/rename re-linking by SHA-256 fingerprint preserving progress and bookmarks, and hash-based duplicate detection.
+- **SQLite Library & Metadata:** Versioned SQLite migrations (`rusqlite` bundled, WAL mode), recursive multi-folder scanning, `notify` auto-watcher, filename metadata extraction, natural page sorting, move/rename re-linking by SHA-256 fingerprint preserving progress and bookmarks, and hash-based duplicate detection.
 - **Hostile-Safe Decoders (All 8 Formats):** In-memory streaming decoders with zip-slip, zip-bomb, and max-dimension guards for CBZ (`zip`), CBR (`unrar` behind panic-isolated wrapper + verbatim RARLAB license in `NOTICE`/`README`), CB7 (`sevenz-rust2`), CBT (`tar`), CBA (`unarc-rs`), PDF (`pdfium-render` dynamic loader), EPUB (XSS-safe XHTML text extraction), and TXT.
 - **Caching & Preloading:** On-disk thumbnail/filmstrip/PDF cache keyed by `(path, size, mtime)`, bounded 192 MiB RAM LRU page cache, background worker-thread lookahead preloading (`rayon`), and async `panel://` URI scheme delivery.
 - **Library & Reader UI:** Print-Comic (`#111111`), High-Contrast (WCAG AA), and Light themes; scalable UI text size; externalized English i18n; progressive cover grid; single/double-page spread (with automatic wide-spread detection), webtoon vertical scroll, and RTL manga layouts; fit modes; stepped zero-chrome HUD; windowed filmstrip scrubber with bookmark ticks; bookmarks; save page as PNG/JPEG; fullscreen; EPUB/TXT chapter view; unified Pointer Events gestures (inertial swipe, thumb edge taps, pinch-to-zoom crisp re-render, double-tap zoom, drag-to-pan), one-handed corner thumb-arc menu, mouse wheel/`Ctrl+Wheel`, and keyboard shortcuts help modal.

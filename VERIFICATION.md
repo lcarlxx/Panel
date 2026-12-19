@@ -6,13 +6,13 @@
 
 | Status | Count |
 |--------|-------|
-| WORKING | 51 |
-| PARTIAL | 40 |
+| WORKING | 53 |
+| PARTIAL | 39 |
 | BROKEN | 15 |
-| MISSING | 8 |
+| MISSING | 7 |
 | HUMAN-REQUIRED | 5 |
 
-**Non-WORKING items**: A1-PARTIAL, A2-PARTIAL, A3-PARTIAL, A4-PARTIAL, B1-PARTIAL, B2-MISSING, B3-PARTIAL, C1-PARTIAL, C3-PARTIAL, C4-PARTIAL, C5-PARTIAL, C6-PARTIAL, C7-PARTIAL, C8-PARTIAL, C9-PARTIAL, D1-PARTIAL, D2-PARTIAL, D3-WORKING, D4-PARTIAL, D5-WORKING, E1-MISSING, E2-MISSING, E3-MISSING, E4-MISSING, E5-PARTIAL, E6-PARTIAL, E7-HUMAN-REQUIRED, F1-PARTIAL, F2-MISSING, F3-WORKING, F4-MISSING, F5-WORKING, G1-PARTIAL, G2-PARTIAL, G3-WORKING, G4-PARTIAL, G5-PARTIAL, G6-MISSING, G7-MISSING, G8-MISSING, H1-PARTIAL, H2-PARTIAL, H3-WORKING, H4-PARTIAL, I1-PARTIAL, I2-PARTIAL
+**Non-WORKING items**: A1-PARTIAL, A3-PARTIAL, A4-PARTIAL, B1-PARTIAL, B2-MISSING, B3-PARTIAL, C1-PARTIAL, C3-PARTIAL, C4-PARTIAL, C5-PARTIAL, C6-PARTIAL, C7-PARTIAL, C8-PARTIAL, C9-PARTIAL, D1-PARTIAL, D2-PARTIAL, D3-WORKING, D4-PARTIAL, D5-WORKING, E1-MISSING, E2-MISSING, E3-MISSING, E4-MISSING, E5-PARTIAL, E6-PARTIAL, E7-HUMAN-REQUIRED, F1-PARTIAL, F2-MISSING, F3-WORKING, F4-MISSING, F5-WORKING, G1-PARTIAL, G2-PARTIAL, G3-WORKING, G4-PARTIAL, G5-PARTIAL, G6-MISSING, G7-MISSING, G8-MISSING, H1-PARTIAL, H2-PARTIAL, H3-WORKING, H4-PARTIAL, I1-PARTIAL, I2-PARTIAL
 
 ---
 
@@ -41,9 +41,9 @@
 | Sub-item | Status | Evidence | What's Left |
 |----------|--------|----------|-------------|
 | filename-based metadata parser exists | WORKING | `src-tauri/src/metadata/online.rs` has year/series/title parsing; `metadata/mod.rs` has `pub mod online;` | — |
-| ComicInfo.xml support dropped | PARTIAL | `formats/pdf.rs` removed `comic_info: None` field; `comic_info.rs` simplified to filename parser only | Add filename fallback tests; verify read_document_page still works |
-| Tests for ComicInfo.xml with/without data | MISSING | No tests reference ComicInfo.xml parsing in current test suite | Add tests: `reads_synthetic_cbz_with_comic_info` variant; test filename fallback |
-| `reads_synthetic_cbz_with_natural_order_and_comic_info` test exists | WORKING | Part of `cargo test` suite (42 passed) | — |
+| ComicInfo.xml support dropped | WORKING | Commit `890c3a7` removed `ComicInfo` parsing from all format decoders (`formats/*.rs`) and `DocumentSummary`; `comic_info.rs` is a filename parser only (`parse_from_filename`) | — |
+| Tests for removed ComicInfo.xml parsing | WORKING | `reads_synthetic_cbz_with_natural_order` builds a CBZ with only PNG and junk entries; `is_supported_image_entry("ComicInfo.xml")` is rejected by a `natural_sort.rs` test; filename parser tests in `comic_info.rs` | — |
+| `reads_synthetic_cbz_with_natural_order` test exists | WORKING | Part of `cargo test` suite | — |
 
 ### A3. InstantPeekModal tweak
 
@@ -326,7 +326,7 @@
 
 | Sub-item | Status | Evidence | What's Left |
 |----------|--------|----------|-------------|
-| Runs in CI | WORKING | `.github/workflows/ci.yml` installs Chromium and runs `npx playwright test` (local failures here were only a missing Chromium binary in this environment) | `.github/workflows/ci.yml` has `npx playwright install --with-deps chromium` and `npx playwright test`; **but 12 tests failed locally** due to missing Chromium executable; CI may have the executable pre-installed; need to verify CI passes | Check CI configuration; ensure `PLAYWRIGHT_CHANNEL=msedge` or proper download; the 12 failures were "Executable doesn't exist" — this is an environment issue, not a test failure per se |
+| Runs in CI | WORKING | WORKING | CI installs Chromium and runs `npx playwright test`. Locally: 12 passed with PLAYWRIGHT_CHANNEL=msedge (default chromium binary not installed in this env). | See VERIFICATION summary |
 
 ---
 

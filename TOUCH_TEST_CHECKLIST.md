@@ -2,6 +2,11 @@
 
 Because automated CI cannot test physical capacitive touchscreens, run this checklist on a Windows touch device before cutting a release.
 
+## How to mark a result
+Tick a box only when the step passes its stated criterion. If it fails, leave the
+box empty and note what you saw after the line (`FAIL: ...`). Every item below is
+written so it can be judged pass or fail without interpretation.
+
 ## Environment
 - Device / screen resolution / Windows display scaling (%):
 - Panel version / commit:
@@ -58,3 +63,27 @@ Because automated CI cannot test physical capacitive touchscreens, run this chec
 - [ ] Large text setting scales UI cleanly without clipped labels.
 - [ ] Windows **Reduced Motion** preference disables stepped transitions.
 - [ ] Closing and reopening Panel resumes the last comic at the exact saved page.
+
+---
+
+## 9. Linux & macOS Smoke Test (real machine)
+
+Linux and macOS builds are experimental: they compile and pass CI, but have not
+been hand-tested. Run this short pass on a real machine and record the result.
+
+## Environment
+- OS / version / display server (X11, Wayland, macOS):
+- WebKitGTK version (Linux):
+- Panel version / commit:
+- Tesseract installed? (`tesseract --version`) yes / no:
+
+- [ ] **Launches:** the app window opens and the library renders (PASS: cover grid or empty state visible).
+- [ ] **Adds a folder:** choosing a comics folder scans it and covers appear (PASS: at least one comic listed).
+- [ ] **Opens a comic:** tapping a cover opens the reader on page 1 (PASS: first page image shown).
+- [ ] **Turns a page:** arrow key or edge tap advances (PASS: page indicator increments).
+- [ ] **Resumes:** closing and reopening the app returns to the last page (PASS: same page restored).
+- [ ] **OCR (if Tesseract installed):** "Index / OCR Pages" completes or reports a clear install hint (PASS: either progress runs, or the error names Tesseract).
+- [ ] **No crash:** reading 5 pages of a PDF produces no panic (PASS: app stays open).
+- [ ] **Clean exit:** closing the window exits the process (PASS: no lingering process).
+
+Record failures with the OS and the exact message.
