@@ -43,6 +43,19 @@ mod tests {
         assert_eq!(normalize_fs_path(p), p);
     }
 
+    #[test]
+    fn handles_very_long_paths() {
+        // Windows MAX_PATH is 260; a 300+ char path must not be truncated or
+        // mangled by normalization.
+        let deep = format!(
+            r"C:\Comics\{}\issue_01.cbz",
+            "very_long_folder_name".repeat(15)
+        );
+        assert!(deep.len() > 260, "fixture must exceed MAX_PATH");
+        let p = Path::new(&deep);
+        assert_eq!(normalize_fs_path(p), p);
+    }
+
     #[cfg(target_os = "windows")]
     #[test]
     fn strips_verbatim_prefix_on_windows() {

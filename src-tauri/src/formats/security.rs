@@ -310,6 +310,45 @@ mod tests {
     }
 
     #[test]
+    fn ui_theme_pairs_meet_wcag_aa() {
+        // Mirrors src/styles/tokens.css. Every text/background pair the UI uses
+        // must stay >= 4.5:1 (WCAG AA for normal text) in every shipped theme.
+        fn ratio(fg: (u8, u8, u8), bg: (u8, u8, u8)) -> f64 {
+            let l = |(r, g, b): (u8, u8, u8)| {
+                let ch = |c: u8| {
+                    let c = f64::from(c) / 255.0;
+                    if c <= 0.04045 {
+                        c / 12.92
+                    } else {
+                        ((c + 0.055) / 1.055).powf(2.4)
+                    }
+                };
+                0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+            };
+            let (a, b) = (l(fg), l(bg));
+            let (hi, lo) = if a >= b { (a, b) } else { (b, a) };
+            (hi + 0.05) / (lo + 0.05)
+        }
+        let canvas = [(0x11, 0x11, 0x11), (0x00, 0x00, 0x00), (0xf3, 0xef, 0xe6)];
+        let surface = [(0x1b, 0x1b, 0x1b), (0x00, 0x00, 0x00), (0xff, 0xff, 0xff)];
+        let primary = [(0xf5, 0xf2, 0xea), (0xff, 0xff, 0xff), (0x11, 0x11, 0x11)];
+        let secondary = [(0xb9, 0xb5, 0xaa), (0xe5, 0xe5, 0xe5), (0x4a, 0x47, 0x40)];
+        let accent = [(0xf0, 0xc4, 0x3b), (0xff, 0xee, 0x00), (0xb8, 0x34, 0x2a)];
+        for i in 0..3 {
+            for (fg, label) in [
+                (primary[i], "primary"),
+                (secondary[i], "secondary"),
+                (accent[i], "accent"),
+            ] {
+                for (bg, bg_label) in [(canvas[i], "canvas"), (surface[i], "surface")] {
+                    let r = ratio(fg, bg);
+                    assert!(r >= 4.5, "theme {i}: {label} on {bg_label} is {r:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn decode_image_safely_rejects_garbage_without_panicking() {
         assert!(decode_image_safely(b"definitely not an image").is_err());
     }
