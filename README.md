@@ -8,24 +8,20 @@
 
 ---
 
-## Features (Phase 1 / v0.1)
+## Features
 - **Formats:** CBZ, CBR (RAR4/RAR5), CB7, CBT, CBA (ACE), PDF, EPUB, and plain text (`.txt`).
 - **Library:** Multi-folder recursive scanning, automatic file watching, progressive background thumbnails, natural page ordering, filename metadata parsing, sorting, read-status filters, resume reading, missing-file recovery, and hash-based duplicate detection.
-- **Reader:** Single page, double-page spread (with automatic wide-spread detection), webtoon vertical scroll, right-to-left manga mode, fit modes (width, height, original, custom zoom), zero-chrome HUD, filmstrip scrubber, bookmarks, save current page as PNG/JPEG, fullscreen, and multi-threaded page preloading.
-- **Touch, Mouse & Keyboard:** Unified Pointer Events—swipe with momentum, thumb edge taps, crisp pinch-to-zoom, double-tap zoom, drag-to-pan, one-handed corner thumb-arc menu, scroll wheel / `Ctrl+Wheel`, and full keyboard navigation with a shortcut overlay.
-- **Accessibility & Themes:** Print-Comic (`#111111`), High-Contrast (WCAG AA), and Light themes; scalable text size; reduced-motion support; full keyboard navigation and ARIA labels.
-
-## Features (Phase 2 / v0.2)
 - **Tags & Collections:** Tag issues and group them into custom collections with instant toolbar filtering.
 - **Longbox View:** Flip through covers stacked in 3D perspective with hover-visible spines whose thickness scales for trades and omnibuses.
 - **Arc Strip:** Build horizontal reading-order timelines across folders with per-arc progress bars and 1-click Continue Arc.
 - **Instant Peek:** Right-click or hold any cover to view credits, synopsis, quick tag/collection editors, and a scrubbable interior page strip.
+- **Reader:** Single page, double-page spread (with automatic wide-spread detection), webtoon vertical scroll, right-to-left manga mode, fit modes (width, height, original, custom zoom), zero-chrome HUD, filmstrip scrubber, bookmarks, save current page as PNG/JPEG, fullscreen, and multi-threaded page preloading.
 - **Guided Panel View & Filmstrip Ticks:** Panel-by-panel camera framing (dimming surrounding artwork to 25% opacity), drag-to-draw panel editor with LTR/RTL grid presets, and chapter/splash-page ticks on the filmstrip.
 - **In-Page Text Search & Offline OCR:** Direct search on PDF text layers and EPUB/TXT files, plus a pausable background Windows OCR job (`Windows.Media.Ocr`) cached in SQLite with live progress (`Ctrl+F` or `/` inside the reader).
-
-## Features (Phase 3 / v0.3)
 - **Paper-Stock Toggle:** Switch between Raw Digital (default), warm matte Newsprint, and Glossy modern paper looks with lightweight composited rendering.
 - **Image Adjustments:** Live brightness, contrast, grayscale, and invert toggles inside the reader (`Look` menu) with instant reset.
+- **Touch, Mouse & Keyboard:** Unified Pointer Events—swipe with momentum, thumb edge taps, crisp pinch-to-zoom, double-tap zoom, drag-to-pan, one-handed corner thumb-arc menu, scroll wheel / `Ctrl+Wheel`, and full keyboard navigation with a shortcut overlay.
+- **Accessibility & Themes:** Print-Comic (`#111111`), High-Contrast (WCAG AA), and Light themes; scalable text size; reduced-motion support; full keyboard navigation and ARIA labels.
 - **WCAG-Safe Spot Color Controls:** Cover spot-color sampling guarantees >= 4.5:1 contrast on `#111111` charcoal, falls back cleanly on monochrome covers, can be toggled in Settings, and always defers to the High-Contrast theme.
 - **Multi-Language UI:** Complete English, Spanish (`Español`), French (`Français`), and Japanese (`日本語`) localization.
 
@@ -94,7 +90,7 @@ Measured performance and methodology live in [`PERFORMANCE.md`](./PERFORMANCE.md
 ## Format & Licensing Notes
 
 ### CBA (ACE) Licensing Investigation
-Before implementing `.cba` (ACE) support, we evaluated available decoding options for compatibility with an MIT-licensed project:
+Before implementing `.cba` (ACE) support, I evaluated available decoding options for compatibility with an MIT-licensed project:
 1. **`unarc-rs` (Selected — `MIT OR Apache-2.0`):** Actively maintained pure-Rust archive extraction library supporting ACE 1.0 and ACE 2.0 (Stored, LZ77, Blocked compression, solid archives, and Blowfish encryption detection). All transitive dependencies are permissively licensed (MIT / Apache-2.0 / BSD).
 2. **`acefile` (`BSD-2-Clause`):** Clean-room Python 3 ACE 1.0/2.0 decoder. License-compatible, but requires bundling a Python runtime; not suitable for a lightweight Rust desktop app.
 3. **`unace` / `unace.dll` (Rejected — Non-free / Proprietary):** Original WinACE extractors carry restrictive, non-OSI licenses and cannot be shipped in an MIT open-source project.
