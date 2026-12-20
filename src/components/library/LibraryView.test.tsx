@@ -99,4 +99,48 @@ describe("LibraryView", () => {
     fireEvent.contextMenu(card);
     expect(onPeekComic).toHaveBeenCalledWith(sampleComic);
   });
+
+  it("hides format badge on EPUB/TXT fallback posters when showFormatBadge is false", () => {
+    const epubComic: ComicRecord = {
+      ...sampleComic,
+      id: 43,
+      format: "epub",
+      fileName: "Book.epub",
+      title: "Sample Book",
+    };
+    const txtComic: ComicRecord = {
+      ...sampleComic,
+      id: 44,
+      format: "txt",
+      fileName: "Notes.txt",
+      title: "Sample Notes",
+    };
+    const { rerender } = render(
+      <LibraryView
+        {...baseProps}
+        comics={[epubComic, txtComic]}
+        folders={[{ id: 1, path: "C:\\Comics", addedAt: 1, lastScannedAt: 2 }]}
+        showFormatBadge={false}
+      />,
+    );
+    expect(screen.queryByText("EPUB")).toBeNull();
+    expect(screen.queryByText("TXT")).toBeNull();
+
+    // When image fails on EPUB (falls back to text poster), badge must stay hidden
+    const epubImg = document.querySelector(".cover-img") as HTMLImageElement | null;
+    if (epubImg) fireEvent.error(epubImg);
+    expect(screen.queryByText("EPUB")).toBeNull();
+
+    // When enabled, badge appears once per card (not duplicated on fallback poster)
+    rerender(
+      <LibraryView
+        {...baseProps}
+        comics={[epubComic, txtComic]}
+        folders={[{ id: 1, path: "C:\\Comics", addedAt: 1, lastScannedAt: 2 }]}
+        showFormatBadge={true}
+      />,
+    );
+    expect(screen.getAllByText("EPUB")).toHaveLength(1);
+    expect(screen.getAllByText("TXT")).toHaveLength(1);
+  });
 });

@@ -111,9 +111,6 @@ export function ComicCard({
       <div className="cover-frame">
         {comic.format === "txt" || hasError || comic.isMissing || imgFailed ? (
           <div className="cover-text-poster">
-            <span className="format-tag" style={{ alignSelf: "flex-start" }}>
-              {comic.format.toUpperCase()}
-            </span>
             <div className="cover-text-poster-title">{comic.title}</div>
             <div className="comic-submeta">{submeta}</div>
           </div>

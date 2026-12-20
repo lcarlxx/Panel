@@ -15,6 +15,7 @@ interface LongboxViewProps {
   comics: ComicRecord[];
   lang: string;
   thumbVersions: Record<number, number>;
+  showFormatBadge?: boolean;
   onOpenComic: (comic: ComicRecord) => void;
   onPeekComic: (comic: ComicRecord) => void;
 }
@@ -36,6 +37,7 @@ export function LongboxView({
   comics,
   lang,
   thumbVersions,
+  showFormatBadge = true,
   onOpenComic,
   onPeekComic,
 }: LongboxViewProps) {
@@ -152,7 +154,9 @@ export function LongboxView({
                 <div className="longbox-cover">
                   {comic.format === "epub" || comic.format === "txt" || comic.errorMessage ? (
                     <div className="cover-text-poster">
-                      <span className="format-tag">{comic.format.toUpperCase()}</span>
+                      {showFormatBadge && (
+                        <span className="format-tag">{comic.format.toUpperCase()}</span>
+                      )}
                       <div className="cover-text-poster-title">{comic.title}</div>
                     </div>
                   ) : (

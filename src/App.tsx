@@ -538,6 +538,7 @@ export default function App() {
               comics={comics}
               lang={lang}
               thumbVersions={thumbVersions}
+              showFormatBadge={settings.showFormatBadge ?? true}
               onOpenComic={(c) => handleOpenComic(c)}
               onPeekComic={(c) => setPeekComic(c)}
             />
