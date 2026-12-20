@@ -1,6 +1,6 @@
 # Panel
 
-**Panel** is a free, open-source (MIT) offline desktop comic and document reader built with Rust and Tauri 2. Designed for speed, clean print-comic typography, and first-class touchscreen and mouse support on Windows. Linux and macOS builds are experimental, compiled in CI, and not hand-tested..
+**Panel** is a free, open-source (MIT) offline desktop comic and document reader built with Rust and Tauri 2. Designed for speed, clean print-comic typography, and first-class touchscreen and mouse support on Windows, with CI-built Linux and macOS packages.
 
 - **No accounts, no sign-in, no telemetry, no ads, no paywalls.**
 - **Offline-first.** Network calls are strictly optional and user-triggered (update checks and optional ComicVine metadata lookup).
@@ -17,6 +17,7 @@
 - **Instant Peek:** Right-click or hold any cover to view credits, synopsis, quick tag/collection editors, and a scrubbable interior page strip.
 - **Reader:** Single page, double-page spread (with automatic wide-spread detection), webtoon vertical scroll, right-to-left manga mode, fit modes (width, height, original, custom zoom), zero-chrome HUD, filmstrip scrubber, bookmarks, save current page as PNG/JPEG, fullscreen, and multi-threaded page preloading.
 - **Guided Panel View & Filmstrip Ticks:** Panel-by-panel camera framing (dimming surrounding artwork to 25% opacity), drag-to-draw panel editor with LTR/RTL grid presets, and chapter/splash-page ticks on the filmstrip.
+- **EPUB & Ebook Reader:** Rich sanitized XHTML/CSS rendering with local images, SVG, MathML, and ruby/furigana; nested Table of Contents (`nav` / `toc.ncx`, shortcut `O`); scoped EPUB-only HUD **Dark / Light / Sepia** toggle (shortcut `T`); bundled **Atkinson Hyperlegible** (default) and **OpenDyslexic** fonts; typography drawer (font size, line height, margins, paragraph spacing, alignment/hyphenation, 1-col/2-col paginated or scroll, vertical CJK writing, presets, custom CSS); inline footnote popups, back/forward link history, image tap-to-zoom lightbox; intra-chapter position resume; multi-color highlights & notes with Markdown/TXT/JSON export; system TTS (`Speak`); per-book reading pace & light footer; and OPF metadata + cached cover extraction.
 - **In-Page Text Search & Offline OCR:** Direct search on PDF text layers and EPUB/TXT files, plus a pausable background Windows OCR job (`Windows.Media.Ocr`) cached in SQLite with live progress (`Ctrl+F` or `/` inside the reader).
 - **Paper-Stock Toggle:** Switch between Raw Digital (default), warm matte Newsprint, and Glossy modern paper looks with lightweight composited rendering.
 - **Image Adjustments:** Live brightness, contrast, grayscale, and invert toggles inside the reader (`Look` menu) with instant reset.
