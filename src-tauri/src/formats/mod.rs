@@ -149,6 +149,11 @@ pub fn generate_cover_thumbnail(
     max_height: u32,
     pdfium_dirs: &[PathBuf],
 ) -> Result<(Vec<u8>, Option<String>), FormatError> {
+    if ComicFormat::from_path(path) == Some(ComicFormat::Epub) {
+        let cover_bytes = epub::extract_cover(path)?;
+        let img = security::decode_image_safely(&cover_bytes)?;
+        return security::create_thumbnail_and_accent(&img, max_width, max_height);
+    }
     let page = read_document_page(path, 0, Some(max_width.max(360)), pdfium_dirs)?;
     match page {
         PageContent::Image { bytes, .. } => {
@@ -495,7 +500,10 @@ mod tests {
             let mut w = zip::ZipWriter::new(file);
             let opts = zip::write::SimpleFileOptions::default();
             w.start_file("META-INF/encryption.xml", opts).expect("enc");
-            w.write_all(b"<encryption/>").expect("wenc");
+            w.write_all(
+                br#"<encryption><EncryptedData><EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/></EncryptedData></encryption>"#,
+            )
+            .expect("wenc");
             w.finish().expect("f");
         }
         assert!(matches!(

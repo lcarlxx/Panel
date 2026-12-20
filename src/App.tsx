@@ -150,13 +150,7 @@ export default function App() {
       setArcs(arcList);
 
       const pendingThumbIds = comicList
-        .filter(
-          (c) =>
-            !c.isMissing &&
-            !c.errorMessage &&
-            c.format !== "epub" &&
-            c.format !== "txt",
-        )
+        .filter((c) => !c.isMissing && !c.errorMessage && c.format !== "txt")
         .slice(0, 80)
         .map((c) => c.id);
       if (pendingThumbIds.length > 0) {

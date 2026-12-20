@@ -29,7 +29,6 @@ export function ComicCard({
   onPeek,
   showFormatBadge = true,
 }: ComicCardProps) {
-  const isTextDoc = comic.format === "epub" || comic.format === "txt";
   const hasError = Boolean(comic.errorMessage);
   const [imgLoaded, setImgLoaded] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
@@ -110,7 +109,7 @@ export function ComicCard({
       aria-label={translate(lang, "openComicLabel", { title: comic.title })}
     >
       <div className="cover-frame">
-        {isTextDoc || hasError || comic.isMissing || imgFailed ? (
+        {comic.format === "txt" || hasError || comic.isMissing || imgFailed ? (
           <div className="cover-text-poster">
             <span className="format-tag" style={{ alignSelf: "flex-start" }}>
               {comic.format.toUpperCase()}

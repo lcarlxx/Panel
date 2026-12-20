@@ -77,7 +77,29 @@ pub fn scan_single_file(
         }
     };
 
-    let merged = parse_from_filename(&file_name);
+    let mut merged = parse_from_filename(&file_name);
+    if format == ComicFormat::Epub && error_message.is_none() {
+        if let Ok(epub_meta) = formats::epub::extract_metadata(&normalized) {
+            if let Some(title) = epub_meta.title {
+                merged.title = title;
+            }
+            if merged.series.is_none() {
+                merged.series = epub_meta.series;
+            }
+            if merged.year.is_none() {
+                merged.year = epub_meta.year;
+            }
+            if merged.writer.is_none() {
+                merged.writer = epub_meta.creator;
+            }
+            if merged.summary.is_none() {
+                merged.summary = epub_meta.description;
+            }
+            if let Some(dir) = epub_meta.reading_direction {
+                merged.reading_direction = dir;
+            }
+        }
+    }
 
     let input = ScannedComicInput {
         folder_id,
