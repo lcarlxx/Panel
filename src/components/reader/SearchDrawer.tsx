@@ -14,7 +14,7 @@ interface SearchDrawerProps {
   comicId: number;
   totalPages: number;
   lang: string;
-  onJumpToPage: (pageIndex: number) => void;
+  onJumpToPage: (pageIndex: number, query?: string) => void;
   onClose: () => void;
 }
 
@@ -182,7 +182,7 @@ export function SearchDrawer({
               key={`${hit.comicId}-${hit.pageIndex}`}
               type="button"
               className="search-hit-btn"
-              onClick={() => onJumpToPage(hit.pageIndex)}
+              onClick={() => onJumpToPage(hit.pageIndex, query.trim())}
             >
               <div style={{ display: "flex", justifyContent: "space-between", width: "100%" }}>
                 <strong style={{ fontFamily: "var(--font-mono)", fontSize: "0.8rem" }}>

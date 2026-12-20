@@ -12,6 +12,7 @@ import {
   type AppSettings,
   type BookmarkRecord,
   type ComicRecord,
+  type EpubBookInfo,
   type EpubTheme,
   type FitMode,
   type ImageAdjustments,
@@ -24,6 +25,7 @@ import {
 } from "../../types/panel";
 import {
   addBookmark,
+  getEpubBookInfo,
   getPagePanels,
   getTextChapter,
   getWindowFullscreen,
@@ -70,6 +72,20 @@ import { Filmstrip } from "./Filmstrip";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { TextReaderPane } from "./TextReaderPane";
 import { ThumbArcMenu } from "./ThumbArcMenu";
+import {
+  EpubAnnotationsDrawer,
+  EpubTocDrawer,
+  EpubTypographyDrawer,
+} from "./EpubDrawers";
+import {
+  loadEpubHighlights,
+  loadEpubTypography,
+  saveEpubHighlights,
+  saveEpubTypography,
+  type EpubHighlight,
+  type EpubHighlightColor,
+  type EpubTypography,
+} from "../../lib/epubStore";
 
 interface ReaderViewProps {
   comic: ComicRecord;
@@ -141,9 +157,57 @@ export function ReaderView({
   const [epubTheme, setEpubTheme] = useState<EpubTheme>(() =>
     readInitialEpubTheme(comic.id, settings.epubTheme),
   );
+  const [epubTypography, setEpubTypography] = useState<EpubTypography>(() =>
+    loadEpubTypography(comic.id),
+  );
+  const [epubBookInfo, setEpubBookInfo] = useState<EpubBookInfo | null>(null);
+  const [epubHighlights, setEpubHighlights] = useState<EpubHighlight[]>(() =>
+    loadEpubHighlights(comic.id),
+  );
+  const [showEpubToc, setShowEpubToc] = useState(false);
+  const [showEpubTypography, setShowEpubTypography] = useState(false);
+  const [showEpubNotes, setShowEpubNotes] = useState(false);
+  const [pendingFragment, setPendingFragment] = useState<string | null>(null);
+  const [activeSearchHighlight, setActiveSearchHighlight] = useState<string>("");
+  const [navHistory, setNavHistory] = useState<{
+    back: number[];
+    forward: number[];
+  }>({ back: [], forward: [] });
+
   useEffect(() => {
     setEpubTheme(readInitialEpubTheme(comic.id, settings.epubTheme));
+    setEpubTypography(loadEpubTypography(comic.id));
+    setEpubHighlights(loadEpubHighlights(comic.id));
+    setNavHistory({ back: [], forward: [] });
+    setPendingFragment(null);
+    setActiveSearchHighlight("");
   }, [comic.id, settings.epubTheme]);
+
+  useEffect(() => {
+    if (comic.format !== "epub" || !isTauriRuntime()) {
+      setEpubBookInfo(null);
+      return;
+    }
+    let active = true;
+    getEpubBookInfo(comic.id)
+      .then((info) => {
+        if (active) setEpubBookInfo(info);
+      })
+      .catch(() => {
+        if (active) setEpubBookInfo(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [comic.format, comic.id]);
+
+  const updateEpubTypography = useCallback(
+    (next: EpubTypography) => {
+      setEpubTypography(next);
+      saveEpubTypography(comic.id, next);
+    },
+    [comic.id],
+  );
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showBookmarks, setShowBookmarks] = useState(false);
@@ -688,6 +752,73 @@ export function ReaderView({
     }
   }, [comic.id, epubTheme, onChangeSettings, settings]);
 
+  const jumpEpubWithHistory = useCallback(
+    (targetChapter: number, fragment?: string | null) => {
+      setNavHistory((prev) => ({
+        back: [...prev.back.slice(-19), currentPage],
+        forward: [],
+      }));
+      setPendingFragment(fragment ?? null);
+      goToPage(targetChapter);
+    },
+    [currentPage, goToPage],
+  );
+
+  const handleEpubHistoryBack = useCallback(() => {
+    setNavHistory((prev) => {
+      if (prev.back.length === 0) return prev;
+      const target = prev.back[prev.back.length - 1];
+      goToPage(target);
+      return {
+        back: prev.back.slice(0, -1),
+        forward: [...prev.forward, currentPage],
+      };
+    });
+  }, [currentPage, goToPage]);
+
+  const handleEpubHistoryForward = useCallback(() => {
+    setNavHistory((prev) => {
+      if (prev.forward.length === 0) return prev;
+      const target = prev.forward[prev.forward.length - 1];
+      goToPage(target);
+      return {
+        back: [...prev.back, currentPage],
+        forward: prev.forward.slice(0, -1),
+      };
+    });
+  }, [currentPage, goToPage]);
+
+  const handleAddEpubHighlight = useCallback(
+    (text: string, color: EpubHighlightColor, note: string) => {
+      const next: EpubHighlight[] = [
+        ...epubHighlights,
+        {
+          id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          comicId: comic.id,
+          chapterIndex: currentPage,
+          chapterTitle: textChapter?.title ?? `Chapter ${currentPage + 1}`,
+          text,
+          color,
+          note,
+          createdAt: Date.now(),
+        },
+      ];
+      setEpubHighlights(next);
+      saveEpubHighlights(comic.id, next);
+      onNotify("Saved highlight");
+    },
+    [comic.id, currentPage, epubHighlights, onNotify, textChapter?.title],
+  );
+
+  const handleDeleteEpubHighlight = useCallback(
+    (id: string) => {
+      const next = epubHighlights.filter((h) => h.id !== id);
+      setEpubHighlights(next);
+      saveEpubHighlights(comic.id, next);
+    },
+    [comic.id, epubHighlights],
+  );
+
   // Full keyboard navigation (Section 7 & Section 10)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -757,6 +888,14 @@ export function ReaderView({
           if (isTextDoc) {
             e.preventDefault();
             cycleEpubTheme();
+          }
+          break;
+        case "o":
+        case "O":
+          if (isTextDoc) {
+            e.preventDefault();
+            setHudVisible(true);
+            setShowEpubToc((v) => !v);
           }
           break;
         case "+":
@@ -1417,16 +1556,54 @@ export function ReaderView({
         </div>
 
         {isTextDoc && (
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={cycleEpubTheme}
-            aria-label={epubThemeAria}
-            title={epubThemeAria}
-            data-testid="epub-theme-toggle"
-          >
-            {epubThemeIcon} {epubThemeLabel(epubTheme)}
-          </button>
+          <>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={cycleEpubTheme}
+              aria-label={epubThemeAria}
+              title={epubThemeAria}
+              data-testid="epub-theme-toggle"
+            >
+              {epubThemeIcon} {epubThemeLabel(epubTheme)}
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-expanded={showEpubToc}
+              onClick={() => {
+                setShowEpubToc((v) => !v);
+                setShowEpubTypography(false);
+                setShowEpubNotes(false);
+              }}
+            >
+              Contents
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-expanded={showEpubTypography}
+              onClick={() => {
+                setShowEpubTypography((v) => !v);
+                setShowEpubToc(false);
+                setShowEpubNotes(false);
+              }}
+            >
+              Aa
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-expanded={showEpubNotes}
+              onClick={() => {
+                setShowEpubNotes((v) => !v);
+                setShowEpubToc(false);
+                setShowEpubTypography(false);
+              }}
+            >
+              Notes ({epubHighlights.length})
+            </button>
+          </>
         )}
 
         {!isTextDoc && (
@@ -1725,14 +1902,33 @@ export function ReaderView({
       {/* Main viewport: EPUB/TXT vs Webtoon vs Single/Double Spread */}
       {isTextDoc ? (
         <TextReaderPane
+          comicId={comic.id}
           chapter={textChapter}
           loading={textLoading}
           error={pageError}
           lang={lang}
+          typography={epubTypography}
+          hudVisible={hudVisible}
+          bookLanguage={epubBookInfo?.metadata.language}
+          pendingFragment={pendingFragment}
+          searchQuery={activeSearchHighlight}
+          canGoBack={navHistory.back.length > 0}
+          canGoForward={navHistory.forward.length > 0}
           onPrev={() => stepPage(-1)}
           onNext={() => stepPage(1)}
+          onJumpToChapter={jumpEpubWithHistory}
+          onHistoryBack={handleEpubHistoryBack}
+          onHistoryForward={handleEpubHistoryForward}
+          onAddHighlight={handleAddEpubHighlight}
+          onAdjustFontSize={(delta) =>
+            updateEpubTypography({
+              ...epubTypography,
+              fontSizePx: Math.max(14, Math.min(32, epubTypography.fontSizePx + delta)),
+            })
+          }
           onRetry={() => setRetryCounter((n) => n + 1)}
           onToggleHud={() => setHudVisible((v) => !v)}
+          onNotify={onNotify}
         />
       ) : layout === "webtoon" ? (
         <div
@@ -2023,8 +2219,44 @@ export function ReaderView({
           comicId={comic.id}
           totalPages={totalPages}
           lang={lang}
-          onJumpToPage={(idx) => goToPage(idx)}
+          onJumpToPage={(idx, q) => {
+            if (q !== undefined) setActiveSearchHighlight(q);
+            goToPage(idx);
+          }}
           onClose={() => setShowSearch(false)}
+        />
+      )}
+
+      {isTextDoc && showEpubToc && (
+        <EpubTocDrawer
+          toc={epubBookInfo?.toc ?? []}
+          chapterTitles={
+            epubBookInfo?.chapterTitles ??
+            Array.from({ length: totalPages }, (_, i) => `Chapter ${i + 1}`)
+          }
+          currentChapter={currentPage}
+          onJump={jumpEpubWithHistory}
+          onClose={() => setShowEpubToc(false)}
+        />
+      )}
+
+      {isTextDoc && showEpubTypography && (
+        <EpubTypographyDrawer
+          typography={epubTypography}
+          onChange={updateEpubTypography}
+          onClose={() => setShowEpubTypography(false)}
+        />
+      )}
+
+      {isTextDoc && showEpubNotes && (
+        <EpubAnnotationsDrawer
+          bookTitle={comic.title}
+          comicId={comic.id}
+          highlights={epubHighlights}
+          onJump={(idx) => jumpEpubWithHistory(idx)}
+          onDelete={handleDeleteEpubHighlight}
+          onNotify={onNotify}
+          onClose={() => setShowEpubNotes(false)}
         />
       )}
 

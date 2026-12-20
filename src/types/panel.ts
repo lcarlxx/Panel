@@ -167,8 +167,35 @@ export interface PageMetadataDto {
 export interface TextChapterDto {
   title: string;
   paragraphs: string[];
+  html?: string | null;
   chapterIndex: number;
   totalChapters: number;
+}
+
+export interface TocEntry {
+  title: string;
+  href: string;
+  chapterIndex: number | null;
+  fragment: string | null;
+  children: TocEntry[];
+}
+
+export interface EpubBookInfo {
+  metadata: {
+    title: string | null;
+    creator: string | null;
+    language: string | null;
+    description: string | null;
+    series: string | null;
+    year: number | null;
+    readingDirection: string | null;
+    coverPath: string | null;
+  };
+  toc: TocEntry[];
+  chapterTitles: string[];
+  chapterLengths: number[];
+  isFixedLayout: boolean;
+  writingMode: string | null;
 }
 
 export interface AppSettings {

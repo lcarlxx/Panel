@@ -8,6 +8,7 @@ import type {
   CollectionRecord,
   ComicRecord,
   DuplicateGroup,
+  EpubBookInfo,
   FolderRecord,
   LibraryQuery,
   OcrJobStatus,
@@ -62,6 +63,18 @@ export function pageImageUrl(
 
 export function filmstripThumbUrl(comicId: number, pageIndex: number): string {
   return panelMediaUrl(`filmstrip/${comicId}/${pageIndex}`);
+}
+
+export function epubAssetUrl(comicId: number, resourcePath: string): string {
+  const encoded = resourcePath
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+  return panelMediaUrl(`epub/${comicId}/${encoded}`);
+}
+
+export async function getEpubBookInfo(comicId: number): Promise<EpubBookInfo> {
+  return invoke("get_epub_book_info", { comicId });
 }
 
 export async function getAppInfo(): Promise<{ name: string; version: string }> {

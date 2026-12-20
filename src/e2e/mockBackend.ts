@@ -276,8 +276,35 @@ export async function handleCommand(
           "The synthetic chapter opens on an empty street.",
           "Panel is rendering this text through the mocked IPC bridge.",
         ],
+        html: `<p>The synthetic chapter opens on an <em>empty</em> street.</p><p>Panel is rendering this text through the mocked IPC bridge.</p>`,
         chapterIndex: num("chapterIndex"),
         totalChapters: comic.pageCount,
+      };
+    }
+    case "get_epub_book_info": {
+      const comic = comicById(num("comicId"));
+      return {
+        metadata: {
+          title: comic.title,
+          creator: comic.writer,
+          language: "en",
+          description: comic.summary,
+          series: comic.series,
+          year: comic.year,
+          readingDirection: comic.readingDirection,
+          coverPath: null,
+        },
+        toc: Array.from({ length: comic.pageCount }, (_, i) => ({
+          title: `Chapter ${i + 1}`,
+          href: `ch${i + 1}.xhtml`,
+          chapterIndex: i,
+          fragment: null,
+          children: [],
+        })),
+        chapterTitles: Array.from({ length: comic.pageCount }, (_, i) => `Chapter ${i + 1}`),
+        chapterLengths: Array.from({ length: comic.pageCount }, () => 2400),
+        isFixedLayout: false,
+        writingMode: null,
       };
     }
     case "save_page_as_image":
