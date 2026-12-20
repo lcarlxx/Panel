@@ -55,6 +55,12 @@ PDF rendering uses **PDFium** (loaded dynamically via `pdfium.dll` from `bblanch
 
 ---
 
+## Bundled Reading Fonts (SIL Open Font License 1.1)
+- **Atkinson Hyperlegible** (Braille Institute of America) — SIL Open Font License 1.1 (`src/assets/fonts/atkinson-hyperlegible-*.woff2`, sourced via `@fontsource/atkinson-hyperlegible`).
+- **OpenDyslexic** (Abbie Gonzalez) — SIL Open Font License 1.1 (`src/assets/fonts/opendyslexic-*.woff2`, sourced via `@fontsource/opendyslexic`).
+
+---
+
 ## RARLAB UnRAR License (NOT OSI-Approved)
 CBR decoding uses the official unmodified **UnRAR** source code bundled by `unrar_sys` (0.5.8).
 This license is **not OSI-approved** and prohibits using the UnRAR source code to develop a RAR-compatible archiver or recreate the RAR compression algorithm.
