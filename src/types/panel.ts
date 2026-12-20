@@ -1,4 +1,5 @@
 export type ThemeName = "comic" | "high-contrast" | "light";
+export type EpubTheme = "dark" | "light" | "sepia";
 export type ReaderLayout = "single" | "double" | "webtoon";
 export type FitMode = "fit-screen" | "fit-width" | "fit-height" | "original" | "custom";
 export type ReadingDirection = "ltr" | "rtl";
@@ -183,6 +184,7 @@ export interface AppSettings {
   checkUpdatesPrompt: boolean;
   comicvineApiKey?: string;
   showFormatBadge?: boolean;
+  epubTheme?: EpubTheme;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -196,4 +198,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   touchSensitivity: 1.0,
   language: "en",
   checkUpdatesPrompt: true,
+  epubTheme: "dark",
 };

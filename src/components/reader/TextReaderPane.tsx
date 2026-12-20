@@ -50,11 +50,13 @@ export function TextReaderPane({
     <div
       className="text-reader-scroll"
       onClick={(e) => {
-        if ((e.target as HTMLElement).closest("button")) return;
+        if ((e.target as HTMLElement).closest("button, a")) return;
+        const selection = window.getSelection?.()?.toString().trim() ?? "";
+        if (selection.length > 0) return;
         onToggleHud();
       }}
     >
-      <article className="text-reader-sheet">
+      <article className="text-reader-sheet" role="document" aria-label={chapter.title}>
         <h1 className="text-reader-chapter">{chapter.title}</h1>
         {chapter.paragraphs.map((para, i) => (
           <p key={i} className="text-reader-para">

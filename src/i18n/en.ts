@@ -203,6 +203,11 @@ onlineMetadataSectionHeader: "Online Metadata (ComicVine)",
   pasteApiKeyPlaceholder: "Paste your ComicVine API key",
   fetchOnlineMetadataBtn: "Fetch online metadata",
   searchingComicVine: "Searching ComicVine…",
+  epubThemeDark: "Dark",
+  epubThemeLight: "Light",
+  epubThemeSepia: "Sepia",
+  epubThemeToggleAria: "EPUB theme: {current}. Switch to {next}",
+  shortcutEpubTheme: "Cycle EPUB reading theme (Dark / Light / Sepia)",
 } as const;
 
 export type TranslationKey = keyof typeof en;

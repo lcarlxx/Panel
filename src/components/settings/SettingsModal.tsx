@@ -2,6 +2,7 @@ import { useState } from "react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import type {
   AppSettings,
+  EpubTheme,
   FitMode,
   FolderRecord,
   PaperStockMode,
@@ -257,6 +258,22 @@ export function SettingsModal({
                 <option value="raw">{translate(lang, "paperRaw")}</option>
                 <option value="newsprint">{translate(lang, "paperNewsprint")}</option>
                 <option value="glossy">{translate(lang, "paperGlossy")}</option>
+              </select>
+            </div>
+
+            <div className="field-row">
+              <label htmlFor="setting-epub-theme">Default EPUB Theme</label>
+              <select
+                id="setting-epub-theme"
+                className="select-input"
+                value={settings.epubTheme ?? "dark"}
+                onChange={(e) =>
+                  patch({ epubTheme: e.target.value as EpubTheme })
+                }
+              >
+                <option value="dark">{translate(lang, "epubThemeDark")}</option>
+                <option value="light">{translate(lang, "epubThemeLight")}</option>
+                <option value="sepia">{translate(lang, "epubThemeSepia")}</option>
               </select>
             </div>
 

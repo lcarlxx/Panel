@@ -178,10 +178,16 @@ pub struct AppSettings {
     pub comicvine_api_key: String,
     #[serde(default = "default_true")]
     pub show_format_badge: bool,
+    #[serde(default = "default_epub_theme")]
+    pub epub_theme: String,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_epub_theme() -> String {
+    "dark".to_string()
 }
 
 impl Default for AppSettings {
@@ -199,6 +205,7 @@ impl Default for AppSettings {
             check_updates_prompt: true,
             comicvine_api_key: String::new(),
             show_format_badge: true,
+            epub_theme: "dark".to_string(),
         }
     }
 }

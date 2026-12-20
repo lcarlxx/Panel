@@ -517,6 +517,7 @@ export default function App() {
             void refreshLibrary();
           }}
           onProgressUpdated={handleProgressUpdated}
+          onChangeSettings={handleChangeSettings}
           onNotify={notify}
         />
       ) : (

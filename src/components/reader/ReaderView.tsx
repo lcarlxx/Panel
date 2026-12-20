@@ -12,6 +12,7 @@ import {
   type AppSettings,
   type BookmarkRecord,
   type ComicRecord,
+  type EpubTheme,
   type FitMode,
   type ImageAdjustments,
   type PageTickRecord,
@@ -75,6 +76,7 @@ interface ReaderViewProps {
   settings: AppSettings;
   onExit: () => void;
   onProgressUpdated: (updated: ComicRecord) => void;
+  onChangeSettings?: (next: AppSettings) => void;
   onNotify: (message: string) => void;
 }
 
@@ -83,11 +85,30 @@ interface ActivePointer {
   y: number;
 }
 
+const EPUB_THEME_ORDER: readonly EpubTheme[] = ["dark", "light", "sepia"];
+
+function isEpubTheme(val: unknown): val is EpubTheme {
+  return val === "dark" || val === "light" || val === "sepia";
+}
+
+function readInitialEpubTheme(comicId: number, fallback?: EpubTheme): EpubTheme {
+  try {
+    const perBook = window.localStorage.getItem(`cbreader.epubTheme.${comicId}`);
+    if (isEpubTheme(perBook)) return perBook;
+    const global = window.localStorage.getItem("cbreader.epubTheme");
+    if (isEpubTheme(global)) return global;
+  } catch {
+    // Ignore storage errors
+  }
+  return isEpubTheme(fallback) ? fallback : "dark";
+}
+
 export function ReaderView({
   comic,
   settings,
   onExit,
   onProgressUpdated,
+  onChangeSettings,
   onNotify,
 }: ReaderViewProps) {
   const isTextDoc = comic.format === "epub" || comic.format === "txt";
@@ -117,6 +138,12 @@ export function ReaderView({
       return true;
     }
   });
+  const [epubTheme, setEpubTheme] = useState<EpubTheme>(() =>
+    readInitialEpubTheme(comic.id, settings.epubTheme),
+  );
+  useEffect(() => {
+    setEpubTheme(readInitialEpubTheme(comic.id, settings.epubTheme));
+  }, [comic.id, settings.epubTheme]);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showBookmarks, setShowBookmarks] = useState(false);
@@ -643,6 +670,24 @@ export function ReaderView({
     setDirection((prev) => (prev === "ltr" ? "rtl" : "ltr"));
   }, []);
 
+  const nextEpubTheme: EpubTheme =
+    EPUB_THEME_ORDER[(EPUB_THEME_ORDER.indexOf(epubTheme) + 1) % EPUB_THEME_ORDER.length];
+
+  const cycleEpubTheme = useCallback(() => {
+    const idx = EPUB_THEME_ORDER.indexOf(epubTheme);
+    const next = EPUB_THEME_ORDER[(idx + 1) % EPUB_THEME_ORDER.length];
+    setEpubTheme(next);
+    try {
+      window.localStorage.setItem(`cbreader.epubTheme.${comic.id}`, next);
+      window.localStorage.setItem("cbreader.epubTheme", next);
+    } catch {
+      // Ignore storage errors
+    }
+    if (onChangeSettings) {
+      onChangeSettings({ ...settings, epubTheme: next });
+    }
+  }, [comic.id, epubTheme, onChangeSettings, settings]);
+
   // Full keyboard navigation (Section 7 & Section 10)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -690,13 +735,28 @@ export function ReaderView({
         case " ":
           if (layout !== "webtoon") {
             e.preventDefault();
-            stepPage(1);
+            stepPage(e.key === " " && e.shiftKey ? -1 : 1);
           }
           break;
         case "PageUp":
           if (layout !== "webtoon") {
             e.preventDefault();
             stepPage(-1);
+          }
+          break;
+        case "Home":
+          e.preventDefault();
+          goToPage(0);
+          break;
+        case "End":
+          e.preventDefault();
+          goToPage(Math.max(0, totalPages - 1));
+          break;
+        case "t":
+        case "T":
+          if (isTextDoc) {
+            e.preventDefault();
+            cycleEpubTheme();
           }
           break;
         case "+":
@@ -745,8 +805,11 @@ export function ReaderView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     adjustZoom,
+    cycleEpubTheme,
     direction,
+    goToPage,
     isFullscreen,
+    isTextDoc,
     layout,
     onExit,
     resetTransform,
@@ -757,6 +820,7 @@ export function ReaderView({
     stepPage,
     toggleBookmark,
     toggleFullscreen,
+    totalPages,
   ]);
 
   // Unified Pointer Events (touch + mouse share one non-conflicting gesture state machine)
@@ -1312,10 +1376,24 @@ export function ReaderView({
 
   const pageFitClass = `reader-page-img fit-mode-${fitMode}${!guidedMode && visiblePages.length === 2 ? " is-double" : ""}`;
 
+  const epubThemeLabel = (mode: EpubTheme) =>
+    mode === "light"
+      ? translate(lang, "epubThemeLight")
+      : mode === "sepia"
+        ? translate(lang, "epubThemeSepia")
+        : translate(lang, "epubThemeDark");
+  const epubThemeIcon =
+    epubTheme === "light" ? "☀" : epubTheme === "sepia" ? "◒" : "◐";
+  const epubThemeAria = translate(lang, "epubThemeToggleAria", {
+    current: epubThemeLabel(epubTheme),
+    next: epubThemeLabel(nextEpubTheme),
+  });
+
   return (
     <div
       ref={readerRootRef}
       className="reader-root"
+      data-epub-theme={isTextDoc ? epubTheme : undefined}
       style={spotStyle}
       onAuxClick={(e) => {
         if (e.button === 1 || e.button === 3 || e.button === 4) e.preventDefault();
@@ -1337,6 +1415,19 @@ export function ReaderView({
             {!isTextDoc && ` · ${Math.round(zoom * 100)}%`}
           </div>
         </div>
+
+        {isTextDoc && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={cycleEpubTheme}
+            aria-label={epubThemeAria}
+            title={epubThemeAria}
+            data-testid="epub-theme-toggle"
+          >
+            {epubThemeIcon} {epubThemeLabel(epubTheme)}
+          </button>
+        )}
 
         {!isTextDoc && (
           <>
@@ -1874,7 +1965,17 @@ export function ReaderView({
       })()}
 
       {/* Corner thumb-arc menu for one-handed touchscreen ergonomics */}
-      {!isTextDoc && (
+      {isTextDoc ? (
+        <button
+          type="button"
+          className={`epub-theme-fab${hudVisible ? " hud-visible" : ""}`}
+          onClick={cycleEpubTheme}
+          aria-label={epubThemeAria}
+          title={epubThemeAria}
+        >
+          {epubThemeIcon} {epubThemeLabel(epubTheme)}
+        </button>
+      ) : (
         <ThumbArcMenu
           lang={lang}
           hudVisible={hudVisible}
@@ -1928,7 +2029,11 @@ export function ReaderView({
       )}
 
       {showShortcuts && (
-        <ShortcutsModal lang={lang} onClose={() => setShowShortcuts(false)} />
+        <ShortcutsModal
+          lang={lang}
+          isTextDoc={isTextDoc}
+          onClose={() => setShowShortcuts(false)}
+        />
       )}
     </div>
   );

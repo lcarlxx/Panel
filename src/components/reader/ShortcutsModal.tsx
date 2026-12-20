@@ -2,10 +2,11 @@ import { translate } from "../../i18n";
 
 interface ShortcutsModalProps {
   lang: string;
+  isTextDoc?: boolean;
   onClose: () => void;
 }
 
-export function ShortcutsModal({ lang, onClose }: ShortcutsModalProps) {
+export function ShortcutsModal({ lang, isTextDoc = false, onClose }: ShortcutsModalProps) {
   return (
     <div
       className="modal-backdrop"
@@ -30,8 +31,18 @@ export function ShortcutsModal({ lang, onClose }: ShortcutsModalProps) {
               <span className="kbd-tag">→ / PageDown / Space</span>
               <span>{translate(lang, "shortcutNext")}</span>
 
-              <span className="kbd-tag">← / PageUp</span>
+              <span className="kbd-tag">← / PageUp / Shift+Space</span>
               <span>{translate(lang, "shortcutPrev")}</span>
+
+              <span className="kbd-tag">Home / End</span>
+              <span>{translate(lang, "prevPage")} / {translate(lang, "nextPage")}</span>
+
+              {isTextDoc && (
+                <>
+                  <span className="kbd-tag">T</span>
+                  <span>{translate(lang, "shortcutEpubTheme")}</span>
+                </>
+              )}
 
               <span className="kbd-tag">+ / - / 0</span>
               <span>{translate(lang, "shortcutZoom")}</span>

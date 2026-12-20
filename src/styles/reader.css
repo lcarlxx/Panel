@@ -185,6 +185,181 @@
   border-top: var(--border-width) solid var(--ink-subtle);
 }
 
+/* Scoped EPUB / text ebook themes — NEVER mutate html[data-theme], library, comics, or PDFs.
+   Override book hard-coded colors while preserving italics, bold, and scene breaks. */
+.reader-root[data-epub-theme] {
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.reader-root[data-epub-theme="dark"] {
+  --bg-canvas: #111111;
+  --bg-surface: #181818;
+  --bg-elevated: #222222;
+  --ink-border: #d8d4c8;
+  --ink-subtle: #383838;
+  --text-primary: #eae6dc;
+  --text-secondary: #b5b0a5;
+  --accent: #f0c43b;
+  --accent-ink: #111111;
+  --epub-link: #8cc4ff;
+  --epub-quote-bg: #202020;
+  --epub-code-bg: #1e1f22;
+  --epub-shadow: 4px 4px 0 #000000;
+}
+
+.reader-root[data-epub-theme="light"] {
+  --bg-canvas: #f4f2ec;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ebe7de;
+  --ink-border: #1a1a1a;
+  --ink-subtle: #cfcbc0;
+  --text-primary: #1a1a1a;
+  --text-secondary: #4a4740;
+  --accent: #1f4e9c;
+  --accent-ink: #ffffff;
+  --epub-link: #1450a3;
+  --epub-quote-bg: #f3f1eb;
+  --epub-code-bg: #efefef;
+  --epub-shadow: 4px 4px 0 #1a1a1a;
+}
+
+.reader-root[data-epub-theme="sepia"] {
+  --bg-canvas: #efe3cb;
+  --bg-surface: #f7eedb;
+  --bg-elevated: #ead9bc;
+  --ink-border: #3a2e1f;
+  --ink-subtle: #ccb999;
+  --text-primary: #2e2418;
+  --text-secondary: #5c4b36;
+  --accent: #8c4a1d;
+  --accent-ink: #ffffff;
+  --epub-link: #7d3e14;
+  --epub-quote-bg: #eee2c9;
+  --epub-code-bg: #e9dbc0;
+  --epub-shadow: 4px 4px 0 #3a2e1f;
+}
+
+/* Global High-Contrast accessibility always wins over EPUB theme */
+[data-theme="high-contrast"] .reader-root[data-epub-theme] {
+  --bg-canvas: #000000;
+  --bg-surface: #000000;
+  --bg-elevated: #141414;
+  --ink-border: #ffffff;
+  --ink-subtle: #ffffff;
+  --text-primary: #ffffff;
+  --text-secondary: #e5e5e5;
+  --accent: #ffee00;
+  --accent-ink: #000000;
+  --epub-link: #ffee00;
+  --epub-quote-bg: #111111;
+  --epub-code-bg: #141414;
+  --epub-shadow: 3px 3px 0 #ffffff;
+}
+
+.reader-root[data-epub-theme] .text-reader-sheet {
+  background: var(--bg-surface) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--ink-border);
+  box-shadow: var(--epub-shadow);
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+/* Force readable book colors across inline/publisher styles while keeping font-style/weight */
+.reader-root[data-epub-theme] .text-reader-sheet :is(p, div, span, li, td, th, dd, dt, h1, h2, h3, h4, h5, h6) {
+  color: var(--text-primary) !important;
+  background-color: transparent !important;
+}
+
+.reader-root[data-epub-theme] .text-reader-sheet a {
+  color: var(--epub-link) !important;
+  text-decoration: underline;
+}
+
+.reader-root[data-epub-theme] .text-reader-sheet blockquote {
+  background-color: var(--epub-quote-bg) !important;
+  border-left: 3px solid var(--ink-border);
+  padding: 0.6rem 1rem;
+  margin-inline: 0;
+}
+
+.reader-root[data-epub-theme] .text-reader-sheet :is(code, pre) {
+  background-color: var(--epub-code-bg) !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-mono);
+}
+
+.reader-root[data-epub-theme] .text-reader-sheet hr {
+  border: 0;
+  border-top: var(--border-width) solid var(--ink-subtle);
+}
+
+/* Dark-mode legibility for images & diagrams without inverting photographs */
+.reader-root[data-epub-theme="dark"] .text-reader-sheet img {
+  filter: brightness(0.88) contrast(1.04);
+}
+
+.reader-root[data-epub-theme="dark"] .text-reader-sheet .epub-invert-diagram {
+  filter: invert(0.92) hue-rotate(180deg);
+}
+
+.reader-root[data-epub-theme] .text-reader-sheet {
+  user-select: text;
+}
+
+.reader-root[data-epub-theme] .text-reader-para {
+  font-size: calc(1.05rem * var(--text-scale, 1));
+}
+
+.reader-root[data-epub-theme] .reader-hud-top,
+.reader-root[data-epub-theme] .reader-hud-bottom,
+.reader-root[data-epub-theme] .bookmarks-popover,
+.reader-root[data-epub-theme] .search-drawer {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--ink-border);
+}
+
+.reader-root[data-epub-theme] .reader-hud-top .btn,
+.reader-root[data-epub-theme] .reader-hud-top .icon-btn,
+.reader-root[data-epub-theme] .text-reader-nav .btn {
+  color: var(--text-primary);
+  border-color: var(--ink-border);
+  background: var(--bg-elevated);
+}
+
+.reader-root[data-epub-theme] .reader-progress-ring-track {
+  stroke: color-mix(in srgb, var(--text-primary) 22%, transparent);
+}
+
+/* One-thumb corner theme button for EPUB/text touch reading */
+.epub-theme-fab {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 55;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0.35rem 0.7rem;
+  border: var(--border-width) solid var(--ink-border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  box-shadow: 3px 3px 0 #000000;
+  cursor: pointer;
+}
+
+.reader-root[data-epub-theme="light"] .epub-theme-fab,
+.reader-root[data-epub-theme="sepia"] .epub-theme-fab {
+  box-shadow: var(--epub-shadow);
+}
+
+.epub-theme-fab.hud-visible {
+  bottom: 9.5rem;
+}
+
 /* Zero-chrome HUD bars with fast stepped motion (<250ms) */
 .reader-hud-top {
   position: fixed;

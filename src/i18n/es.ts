@@ -196,4 +196,9 @@ fetchOnlineMetadataBtn: "Fetch online metadata",
 searchingComicVine: "Searching ComicVine…",
 
   spotColorSamplingLabel: "Color de acento desde la portada",
+  epubThemeDark: "Oscuro",
+  epubThemeLight: "Claro",
+  epubThemeSepia: "Sepia",
+  epubThemeToggleAria: "Tema EPUB: {current}. Cambiar a {next}",
+  shortcutEpubTheme: "Cambiar tema de lectura EPUB (Oscuro / Claro / Sepia)",
 };

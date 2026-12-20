@@ -325,4 +325,88 @@ describe("ReaderView", () => {
     act(() => { fireEvent.click(layoutBtn); });
     expect(container.querySelector(".webtoon-scroller")).not.toBeNull();
   });
+
+  it("hides EPUB theme toggle for comics and PDFs", () => {
+    const { container } = render(
+      <ReaderView
+        comic={sampleComic}
+        settings={DEFAULT_SETTINGS}
+        onExit={() => {}}
+        onProgressUpdated={() => {}}
+        onNotify={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId("epub-theme-toggle")).toBeNull();
+    expect(container.querySelector(".reader-root")?.getAttribute("data-epub-theme")).toBeNull();
+
+    const pdfComic: ComicRecord = { ...sampleComic, id: 8, format: "pdf", fileName: "book.pdf" };
+    const { container: pdfContainer } = render(
+      <ReaderView
+        comic={pdfComic}
+        settings={DEFAULT_SETTINGS}
+        onExit={() => {}}
+        onProgressUpdated={() => {}}
+        onNotify={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId("epub-theme-toggle")).toBeNull();
+    expect(pdfContainer.querySelector(".reader-root")?.getAttribute("data-epub-theme")).toBeNull();
+  });
+
+  it("cycles scoped EPUB theme via HUD button and T shortcut, persists, and does not touch app theme", () => {
+    window.localStorage.clear();
+    document.documentElement.setAttribute("data-theme", "comic");
+    const onChangeSettings = vi.fn();
+    const epubComic: ComicRecord = {
+      ...sampleComic,
+      id: 42,
+      format: "epub",
+      fileName: "novel.epub",
+      title: "Test Novel",
+      currentPage: 1,
+      pageCount: 5,
+    };
+
+    const { container } = render(
+      <ReaderView
+        comic={epubComic}
+        settings={{ ...DEFAULT_SETTINGS, epubTheme: "dark" }}
+        onExit={() => {}}
+        onProgressUpdated={() => {}}
+        onChangeSettings={onChangeSettings}
+        onNotify={() => {}}
+      />,
+    );
+
+    const root = container.querySelector(".reader-root") as HTMLElement;
+    expect(root.getAttribute("data-epub-theme")).toBe("dark");
+    expect(document.documentElement.getAttribute("data-theme")).toBe("comic");
+
+    // HUD toggle button cycles Dark -> Light
+    const toggleBtn = screen.getByTestId("epub-theme-toggle");
+    expect(toggleBtn.getAttribute("aria-label")).toContain("Dark");
+    expect(toggleBtn.getAttribute("aria-label")).toContain("Light");
+    fireEvent.click(toggleBtn);
+    expect(root.getAttribute("data-epub-theme")).toBe("light");
+    expect(document.documentElement.getAttribute("data-theme")).toBe("comic");
+    expect(window.localStorage.getItem("cbreader.epubTheme.42")).toBe("light");
+    expect(window.localStorage.getItem("cbreader.epubTheme")).toBe("light");
+    expect(onChangeSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ epubTheme: "light" }),
+    );
+
+    // Keyboard 'T' cycles Light -> Sepia -> Dark
+    fireEvent.keyDown(window, { key: "t" });
+    expect(root.getAttribute("data-epub-theme")).toBe("sepia");
+    fireEvent.keyDown(window, { key: "T" });
+    expect(root.getAttribute("data-epub-theme")).toBe("dark");
+
+    // Shift+Space, Home, End navigation
+    fireEvent.keyDown(window, { key: " ", shiftKey: true });
+    expect(screen.getByText(/Chapter 1 \/ 5/)).toBeTruthy();
+    fireEvent.keyDown(window, { key: "End" });
+    expect(screen.getByText(/Chapter 5 \/ 5/)).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Home" });
+    expect(screen.getByText(/Chapter 1 \/ 5/)).toBeTruthy();
+  });
 });

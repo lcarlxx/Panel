@@ -196,4 +196,9 @@ fetchOnlineMetadataBtn: "Fetch online metadata",
 searchingComicVine: "Searching ComicVine…",
 
   spotColorSamplingLabel: "表紙からスポットカラー抽出",
+  epubThemeDark: "ダーク",
+  epubThemeLight: "ライト",
+  epubThemeSepia: "セピア",
+  epubThemeToggleAria: "EPUBテーマ: {current}。{next}に切替",
+  shortcutEpubTheme: "EPUBテーマ切替 (ダーク / ライト / セピア)",
 };
