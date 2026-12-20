@@ -4,6 +4,7 @@ pub mod cbr;
 pub mod cbt;
 pub mod cbz;
 pub mod epub;
+pub mod epub_rich;
 pub mod pdf;
 pub mod security;
 pub mod txt;
@@ -97,6 +98,7 @@ pub enum PageContent {
     TextChapter {
         title: String,
         paragraphs: Vec<String>,
+        html: Option<String>,
         chapter_index: usize,
         total_chapters: usize,
     },

@@ -221,6 +221,35 @@ pub fn run() {
                             )),
                         }
                     }
+                    ["epub", id_str, rest @ ..] if !rest.is_empty() => {
+                        let Ok(comic_id) = id_str.parse::<i64>() else {
+                            responder.respond(build_error_response(
+                                StatusCode::BAD_REQUEST,
+                                "Invalid EPUB comic id",
+                            ));
+                            return;
+                        };
+                        let Ok(Some(comic)) = state.db.get_comic(comic_id) else {
+                            responder.respond(build_error_response(
+                                StatusCode::NOT_FOUND,
+                                "Comic not found",
+                            ));
+                            return;
+                        };
+                        let resource_path = rest.join("/");
+                        match formats::epub::read_resource(
+                            std::path::Path::new(&comic.path),
+                            &resource_path,
+                        ) {
+                            Ok((bytes, mime)) => {
+                                responder.respond(build_binary_response(bytes, &mime, None, None))
+                            }
+                            Err(err) => responder.respond(build_error_response(
+                                StatusCode::NOT_FOUND,
+                                &err.to_string(),
+                            )),
+                        }
+                    }
                     _ => responder.respond(build_error_response(
                         StatusCode::NOT_FOUND,
                         "Unknown panel:// route",
@@ -298,6 +327,7 @@ pub fn run() {
             commands::queue_thumbnails,
             commands::get_page_metadata,
             commands::get_text_chapter,
+            commands::get_epub_book_info,
             commands::preload_pages,
             commands::update_reading_progress,
             commands::list_bookmarks,

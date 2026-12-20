@@ -455,10 +455,12 @@ impl LibraryDb {
                 let p1 = params_vec.len();
                 params_vec.push(Box::new(pattern.clone()));
                 let p2 = params_vec.len();
-                params_vec.push(Box::new(pattern));
+                params_vec.push(Box::new(pattern.clone()));
                 let p3 = params_vec.len();
+                params_vec.push(Box::new(pattern));
+                let p4 = params_vec.len();
                 conditions.push(format!(
-                    "(title LIKE ?{p1} OR COALESCE(series, '') LIKE ?{p2} OR file_name LIKE ?{p3})"
+                    "(title LIKE ?{p1} OR COALESCE(series, '') LIKE ?{p2} OR COALESCE(writer, '') LIKE ?{p3} OR file_name LIKE ?{p4})"
                 ));
             }
         }

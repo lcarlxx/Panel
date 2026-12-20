@@ -42,6 +42,7 @@ pub struct PageMetadataDto {
 pub struct TextChapterDto {
     pub title: String,
     pub paragraphs: Vec<String>,
+    pub html: Option<String>,
     pub chapter_index: usize,
     pub total_chapters: usize,
 }
@@ -436,16 +437,35 @@ pub async fn get_text_chapter(
         PageContent::TextChapter {
             title,
             paragraphs,
+            html,
             chapter_index,
             total_chapters,
         } => Ok(TextChapterDto {
             title,
             paragraphs,
+            html,
             chapter_index,
             total_chapters,
         }),
         PageContent::Image { .. } => Err("Requested document is not a text document.".to_string()),
     }
+}
+
+#[tauri::command]
+pub async fn get_epub_book_info(
+    comic_id: i64,
+    state: State<'_, AppState>,
+) -> Result<crate::formats::epub_rich::EpubBookInfo, String> {
+    let comic = state
+        .db
+        .get_comic(comic_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Document not found.".to_string())?;
+    let path = PathBuf::from(&comic.path);
+    tauri::async_runtime::spawn_blocking(move || formats::epub::read_book_info(&path))
+        .await
+        .map_err(|e| format!("epub info worker error: {e}"))?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

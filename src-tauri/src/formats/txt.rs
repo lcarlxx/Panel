@@ -83,6 +83,7 @@ pub fn read_page(path: &Path, page_index: usize) -> Result<PageContent, FormatEr
     Ok(PageContent::TextChapter {
         title: format!("Page {} of {total}", page_index + 1),
         paragraphs,
+        html: None,
         chapter_index: page_index,
         total_chapters: total,
     })

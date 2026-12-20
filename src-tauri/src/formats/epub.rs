@@ -3,6 +3,9 @@
 //! Extracts OPF metadata, cover image bytes, and chapter text safely without
 //! executing untrusted EPUB scripts/styles in the webview.
 
+use crate::formats::epub_rich::{
+    mime_for_epub_resource, parse_nav_toc, parse_ncx_toc, sanitize_xhtml_to_html, EpubBookInfo,
+};
 use crate::formats::security::{
     is_safe_archive_path, read_bounded, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_UNCOMPRESSED_BYTES,
     MAX_ENTRY_BYTES, MAX_TEXT_ENTRY_BYTES,
@@ -10,6 +13,7 @@ use crate::formats::security::{
 use crate::formats::{ComicFormat, DocumentSummary, FormatError, PageContent};
 use quick_xml::events::Event;
 use quick_xml::Reader;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
@@ -18,7 +22,8 @@ use zip::ZipArchive;
 const IDPF_FONT_OBFUSCATION: &str = "http://www.idpf.org/2008/embedding";
 const ADOBE_FONT_OBFUSCATION: &str = "http://ns.adobe.com/pdf/enc#RC";
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EpubMetadata {
     pub title: Option<String>,
     pub creator: Option<String>,
@@ -33,9 +38,12 @@ pub struct EpubMetadata {
 struct EpubSpine {
     chapters: Vec<String>,
     metadata: EpubMetadata,
+    nav_path: Option<String>,
+    ncx_path: Option<String>,
+    is_fixed_layout: bool,
 }
 
-fn percent_decode(input: &str) -> String {
+pub(crate) fn percent_decode(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -89,7 +97,7 @@ fn read_zip_entry_bytes(
     read_bounded(entry, max_bytes)
 }
 
-fn resolve_relative(base_dir: &str, href: &str) -> String {
+pub(crate) fn resolve_relative(base_dir: &str, href: &str) -> String {
     let href_no_frag = href.split('#').next().unwrap_or(href);
     let decoded = percent_decode(href_no_frag);
     let combined = if base_dir.is_empty() {
@@ -218,6 +226,10 @@ fn encryption_xml_has_drm(xml: &str) -> bool {
     false
 }
 
+pub(crate) fn resolve_general_ref_pub(ref_event: &quick_xml::events::BytesRef<'_>) -> String {
+    resolve_general_ref(ref_event)
+}
+
 fn resolve_general_ref(ref_event: &quick_xml::events::BytesRef<'_>) -> String {
     let raw = ref_event.xml10_content();
     match raw.as_ref() {
@@ -243,10 +255,11 @@ fn resolve_general_ref(ref_event: &quick_xml::events::BytesRef<'_>) -> String {
 fn parse_manifest_item(
     e: &quick_xml::events::BytesStart<'_>,
     base_dir: &str,
-) -> Option<(String, String, bool)> {
+) -> Option<(String, String, bool, bool)> {
     let mut id = None;
     let mut href = None;
     let mut is_cover_image = false;
+    let mut is_nav = false;
     for attr in e.attributes().flatten() {
         let key = attr.key.local_name();
         let k = key.as_ref();
@@ -262,14 +275,18 @@ fn parse_manifest_item(
                 .map(|v| v.into_owned());
         } else if k.eq_ignore_ascii_case("properties") {
             if let Ok(v) = attr.normalized_value(quick_xml::XmlVersion::default()) {
-                if v.split_whitespace().any(|tok| tok == "cover-image") {
-                    is_cover_image = true;
+                for tok in v.split_whitespace() {
+                    if tok == "cover-image" {
+                        is_cover_image = true;
+                    } else if tok == "nav" {
+                        is_nav = true;
+                    }
                 }
             }
         }
     }
     match (id, href) {
-        (Some(i), Some(h)) => Some((i, resolve_relative(base_dir, &h), is_cover_image)),
+        (Some(i), Some(h)) => Some((i, resolve_relative(base_dir, &h), is_cover_image, is_nav)),
         _ => None,
     }
 }
@@ -281,6 +298,9 @@ fn parse_opf(xml: &str, opf_path: &str) -> EpubSpine {
     let mut spine_ids: Vec<String> = Vec::new();
     let mut cover_id_meta: Option<String> = None;
     let mut cover_prop_path: Option<String> = None;
+    let mut nav_path: Option<String> = None;
+    let mut spine_toc_id: Option<String> = None;
+    let mut is_fixed_layout = false;
     let mut metadata = EpubMetadata::default();
     let mut current_meta_tag: Option<String> = None;
     let mut meta_buf = String::new();
@@ -293,12 +313,17 @@ fn parse_opf(xml: &str, opf_path: &str) -> EpubSpine {
                 let name = e.local_name().as_ref().to_ascii_lowercase();
                 match name.as_str() {
                     "item" => {
-                        if let Some((id, resolved, is_cover)) = parse_manifest_item(&e, base_dir) {
+                        if let Some((id, resolved, is_cover, is_nav)) =
+                            parse_manifest_item(&e, base_dir)
+                        {
                             if is_cover
                                 && cover_prop_path.is_none()
                                 && is_safe_archive_path(&resolved)
                             {
                                 cover_prop_path = Some(resolved.clone());
+                            }
+                            if is_nav && nav_path.is_none() && is_safe_archive_path(&resolved) {
+                                nav_path = Some(resolved.clone());
                             }
                             manifest.insert(id, resolved);
                         }
@@ -316,10 +341,8 @@ fn parse_opf(xml: &str, opf_path: &str) -> EpubSpine {
                     }
                     "spine" => {
                         for attr in e.attributes().flatten() {
-                            if attr
-                                .key
-                                .local_name()
-                                .as_ref()
+                            let k = attr.key.local_name();
+                            if k.as_ref()
                                 .eq_ignore_ascii_case("page-progression-direction")
                             {
                                 if let Ok(v) =
@@ -329,6 +352,12 @@ fn parse_opf(xml: &str, opf_path: &str) -> EpubSpine {
                                     if dir == "rtl" || dir == "ltr" {
                                         metadata.reading_direction = Some(dir);
                                     }
+                                }
+                            } else if k.as_ref().eq_ignore_ascii_case("toc") {
+                                if let Ok(v) =
+                                    attr.normalized_value(quick_xml::XmlVersion::default())
+                                {
+                                    spine_toc_id = Some(v.into_owned());
                                 }
                             }
                         }
@@ -366,6 +395,9 @@ fn parse_opf(xml: &str, opf_path: &str) -> EpubSpine {
                         } else if meta_prop.as_deref() == Some("belongs-to-collection") {
                             current_meta_tag = Some("series".to_string());
                             meta_buf.clear();
+                        } else if meta_prop.as_deref() == Some("rendition:layout") {
+                            current_meta_tag = Some("rendition_layout".to_string());
+                            meta_buf.clear();
                         }
                     }
                     "title" | "creator" | "date" | "language" | "description" => {
@@ -378,10 +410,15 @@ fn parse_opf(xml: &str, opf_path: &str) -> EpubSpine {
             Ok(Event::Empty(e)) => {
                 let name = e.local_name().as_ref().to_ascii_lowercase();
                 if name == "item" {
-                    if let Some((id, resolved, is_cover)) = parse_manifest_item(&e, base_dir) {
+                    if let Some((id, resolved, is_cover, is_nav)) =
+                        parse_manifest_item(&e, base_dir)
+                    {
                         if is_cover && cover_prop_path.is_none() && is_safe_archive_path(&resolved)
                         {
                             cover_prop_path = Some(resolved.clone());
+                        }
+                        if is_nav && nav_path.is_none() && is_safe_archive_path(&resolved) {
+                            nav_path = Some(resolved.clone());
                         }
                         manifest.insert(id, resolved);
                     }
@@ -446,6 +483,9 @@ fn parse_opf(xml: &str, opf_path: &str) -> EpubSpine {
                             "series" if metadata.series.is_none() => {
                                 metadata.series = Some(trimmed.to_string())
                             }
+                            "rendition_layout" if trimmed.eq_ignore_ascii_case("pre-paginated") => {
+                                is_fixed_layout = true;
+                            }
                             "date" if metadata.year.is_none() && trimmed.len() >= 4 => {
                                 if let Ok(y) = trimmed[..4].parse::<i32>() {
                                     if (1800..=2200).contains(&y) {
@@ -470,13 +510,23 @@ fn parse_opf(xml: &str, opf_path: &str) -> EpubSpine {
             .filter(|p| is_safe_archive_path(p))
     });
 
+    let ncx_path = spine_toc_id
+        .and_then(|id| manifest.get(&id).cloned())
+        .filter(|p| is_safe_archive_path(p));
+
     let chapters = spine_ids
         .into_iter()
         .filter_map(|id| manifest.get(&id).cloned())
         .filter(|p| is_safe_archive_path(p))
         .collect();
 
-    EpubSpine { chapters, metadata }
+    EpubSpine {
+        chapters,
+        metadata,
+        nav_path,
+        ncx_path,
+        is_fixed_layout,
+    }
 }
 
 fn load_spine(archive: &mut ZipArchive<File>) -> Result<EpubSpine, FormatError> {
@@ -680,6 +730,69 @@ pub fn inspect(path: &Path) -> Result<DocumentSummary, FormatError> {
     })
 }
 
+pub fn read_resource(path: &Path, resource_path: &str) -> Result<(Vec<u8>, String), FormatError> {
+    let decoded = percent_decode(resource_path);
+    if !is_safe_archive_path(&decoded) {
+        return Err(FormatError::SecurityLimit(
+            "unsafe EPUB resource path".to_string(),
+        ));
+    }
+    let file = File::open(path)?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|e| FormatError::Corrupt(format!("invalid EPUB archive: {e}")))?;
+    let bytes = read_zip_entry_bytes(&mut archive, &decoded, MAX_ENTRY_BYTES)?;
+    let mime = mime_for_epub_resource(&decoded).to_string();
+    Ok((bytes, mime))
+}
+
+pub fn read_book_info(path: &Path) -> Result<EpubBookInfo, FormatError> {
+    let file = File::open(path)?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|e| FormatError::Corrupt(format!("invalid EPUB archive: {e}")))?;
+    let spine = load_spine(&mut archive)?;
+
+    let chapter_index_map: HashMap<String, usize> = spine
+        .chapters
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.clone(), i))
+        .collect();
+
+    let mut toc = Vec::new();
+    if let Some(ref nav) = spine.nav_path {
+        if let Ok(nav_xml) = read_zip_entry_text(&mut archive, nav) {
+            toc = parse_nav_toc(&nav_xml, nav, &chapter_index_map);
+        }
+    }
+    if toc.is_empty() {
+        if let Some(ref ncx) = spine.ncx_path {
+            if let Ok(ncx_xml) = read_zip_entry_text(&mut archive, ncx) {
+                toc = parse_ncx_toc(&ncx_xml, ncx, &chapter_index_map);
+            }
+        }
+    }
+
+    let mut chapter_titles = Vec::with_capacity(spine.chapters.len());
+    let mut chapter_lengths = Vec::with_capacity(spine.chapters.len());
+    for (idx, ch_path) in spine.chapters.iter().enumerate() {
+        let size = archive
+            .by_name(ch_path)
+            .map(|e| usize::try_from(e.size()).unwrap_or(1024))
+            .unwrap_or(1024);
+        chapter_lengths.push(size.max(1));
+        chapter_titles.push(format!("Chapter {}", idx + 1));
+    }
+
+    Ok(EpubBookInfo {
+        metadata: spine.metadata,
+        toc,
+        chapter_titles,
+        chapter_lengths,
+        is_fixed_layout: spine.is_fixed_layout,
+        writing_mode: None,
+    })
+}
+
 pub fn read_chapter(path: &Path, chapter_index: usize) -> Result<PageContent, FormatError> {
     let file = File::open(path)?;
     let mut archive = ZipArchive::new(file)
@@ -698,17 +811,30 @@ pub fn read_chapter(path: &Path, chapter_index: usize) -> Result<PageContent, Fo
             return Ok(PageContent::TextChapter {
                 title: format!("Chapter {}", chapter_index + 1),
                 paragraphs: vec!["(Unable to read this chapter entry.)".to_string()],
+                html: None,
                 chapter_index,
                 total_chapters: spine.chapters.len(),
             });
         }
     };
+    let chapter_index_map: HashMap<String, usize> = spine
+        .chapters
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.clone(), i))
+        .collect();
     let fallback = format!("Chapter {}", chapter_index + 1);
     let (title, paragraphs) = extract_xhtml_chapter(&xhtml, &fallback);
+    let sanitized_html = sanitize_xhtml_to_html(&xhtml, chapter_path, &chapter_index_map);
 
     Ok(PageContent::TextChapter {
         title,
         paragraphs,
+        html: if sanitized_html.is_empty() {
+            None
+        } else {
+            Some(sanitized_html)
+        },
         chapter_index,
         total_chapters: spine.chapters.len(),
     })
