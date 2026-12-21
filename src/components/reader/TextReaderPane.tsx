@@ -1,18 +1,24 @@
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
+  type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import type { TextChapterDto } from "../../types/panel";
+import type { ReadingDirection, TextChapterDto } from "../../types/panel";
 import { epubAssetUrl, isTauriRuntime, openExternalUrl } from "../../lib/tauri";
 import { translate } from "../../i18n";
 import {
+  computeEpubPaginationMetrics,
+  computeEpubSpreadCount,
   estimateMinutesLeft,
   fontFamilyCss,
+  formatEpubSpreadLabel,
   getBookWpm,
   loadEpubAnchor,
   recordBookReadingSample,
@@ -20,6 +26,15 @@ import {
   type EpubHighlightColor,
   type EpubTypography,
 } from "../../lib/epubStore";
+
+export interface TextReaderNavHandle {
+  /** Steps 1 page/spread forward or backward inside the current chapter. Returns false if at chapter boundary. */
+  stepPage: (delta: 1 | -1) => boolean;
+  /** Jumps to first page/spread of current chapter. Returns false if already there or not paginated. */
+  goFirst: () => boolean;
+  /** Jumps to last page/spread of current chapter. Returns false if already there or not paginated. */
+  goLast: () => boolean;
+}
 
 interface TextReaderPaneProps {
   comicId: number;
@@ -34,7 +49,12 @@ interface TextReaderPaneProps {
   searchQuery?: string;
   canGoBack?: boolean;
   canGoForward?: boolean;
+  startAtEnd?: boolean;
+  readingDirection?: ReadingDirection;
+  navRef?: MutableRefObject<TextReaderNavHandle | null>;
+  onStartAtEndConsumed?: () => void;
   onPrev: () => void;
+  onPrevToEnd?: () => void;
   onNext: () => void;
   onJumpToChapter?: (chapterIndex: number, fragment?: string | null) => void;
   onHistoryBack?: () => void;
@@ -80,7 +100,12 @@ export function TextReaderPane({
   searchQuery,
   canGoBack = false,
   canGoForward = false,
+  startAtEnd = false,
+  readingDirection = "ltr",
+  navRef,
+  onStartAtEndConsumed,
   onPrev,
+  onPrevToEnd,
   onNext,
   onJumpToChapter,
   onHistoryBack,
@@ -93,7 +118,16 @@ export function TextReaderPane({
 }: TextReaderPaneProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const columnsRef = useRef<HTMLDivElement>(null);
   const [scrollRatio, setScrollRatio] = useState(0);
+  const [spreadIndex, setSpreadIndex] = useState(0);
+  const [totalSpreads, setTotalSpreads] = useState(1);
+  const [totalColumns, setTotalColumns] = useState(1);
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => ({
+    width: typeof window !== "undefined" ? Math.max(320, window.innerWidth - 200) : 960,
+    height: typeof window !== "undefined" ? Math.max(240, window.innerHeight - 150) : 600,
+  }));
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [footnoteText, setFootnoteText] = useState<string | null>(null);
   const [externalUrlPrompt, setExternalUrlPrompt] = useState<string | null>(null);
@@ -102,10 +136,41 @@ export function TextReaderPane({
   const [showNoteInput, setShowNoteInput] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
+  const isPaginated = typography.layout !== "scroll" && typography.writingMode !== "vertical";
+
   const chapterStartTimeRef = useRef<number>(Date.now());
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStartDistRef = useRef<number | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const spreadIndexRef = useRef(0);
+  const totalSpreadsRef = useRef(1);
+  const scrollRatioRef = useRef(0);
+  const lastChapterKeyRef = useRef<string | null>(null);
+  const pendingRestoreRef = useRef<{
+    type: "ratio" | "end" | "start" | "fragment" | "search";
+    ratio?: number;
+    fragment?: string;
+  } | null>(null);
+  const wheelAccumRef = useRef(0);
+  const wheelCooldownRef = useRef(0);
+  const lastWheelTimeRef = useRef(0);
+  const programmaticScrollUntilRef = useRef(0);
+
+  spreadIndexRef.current = spreadIndex;
+  totalSpreadsRef.current = totalSpreads;
+  scrollRatioRef.current = scrollRatio;
+
+  const metrics = useMemo(
+    () =>
+      computeEpubPaginationMetrics(
+        viewportSize.width,
+        viewportSize.height,
+        typography.layout,
+      ),
+    [viewportSize.width, viewportSize.height, typography.layout],
+  );
+  const metricsRef = useRef(metrics);
+  metricsRef.current = metrics;
 
   const wordCount = useMemo(() => {
     if (!chapter) return 0;
@@ -117,11 +182,159 @@ export function TextReaderPane({
     return injectAssetUrlsAndSearch(chapter.html, comicId, searchQuery);
   }, [chapter?.html, comicId, searchQuery]);
 
-  // Restore saved intra-chapter anchor or target fragment on chapter load
+  const applyHorizontalScroll = useCallback(
+    (targetSpread: number, behavior: ScrollBehavior, persist = true) => {
+      const vp = viewportRef.current;
+      const total = Math.max(1, totalSpreadsRef.current);
+      const clamped = Math.max(0, Math.min(total - 1, targetSpread));
+      const targetLeft = clamped * metricsRef.current.pageStride;
+
+      spreadIndexRef.current = clamped;
+      setSpreadIndex(clamped);
+
+      const ratio = total > 1 ? clamped / (total - 1) : 0;
+      scrollRatioRef.current = ratio;
+      setScrollRatio(ratio);
+
+      if (persist && chapter) {
+        saveEpubAnchor(comicId, {
+          chapterIndex: chapter.chapterIndex,
+          scrollRatio: ratio,
+          updatedAt: Date.now(),
+        });
+      }
+
+      if (vp) {
+        if (behavior === "smooth") {
+          programmaticScrollUntilRef.current = performance.now() + 450;
+        }
+        if (typeof vp.scrollTo === "function") {
+          vp.scrollTo({ left: targetLeft, behavior });
+        } else {
+          vp.scrollLeft = targetLeft;
+        }
+      }
+    },
+    [chapter, comicId],
+  );
+
+  const measurePagination = useCallback(() => {
+    if (!isPaginated) return { spreads: 1, cols: 1 };
+    const colsEl = columnsRef.current;
+    if (!colsEl) return { spreads: 1, cols: 1 };
+
+    const m = metricsRef.current;
+    const rawScrollW = colsEl.scrollWidth;
+    const spreads = computeEpubSpreadCount(rawScrollW, m.pageStride);
+
+    let cols = spreads * m.columnsPerSpread;
+    if (m.columnsPerSpread === 2 && typeof document.createRange === "function") {
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(colsEl);
+        const originLeft = colsEl.getBoundingClientRect().left;
+        const rects = range.getClientRects();
+        if (rects && rects.length > 0 && Number.isFinite(originLeft)) {
+          let maxRight = originLeft;
+          for (let i = 0; i < rects.length; i++) {
+            const r = rects[i];
+            if (r.width > 0 || r.height > 0) {
+              if (r.right > maxRight) maxRight = r.right;
+            }
+          }
+          const relRight = maxRight - originLeft - m.padX;
+          if (relRight > 0) {
+            cols = Math.max(1, Math.min(spreads * 2, Math.ceil((relRight - 2) / m.columnStride)));
+          }
+        }
+      } catch {
+        // Fallback to spreads * 2 when Range measurement is unavailable (e.g., jsdom)
+      }
+    }
+
+    totalSpreadsRef.current = spreads;
+    setTotalSpreads(spreads);
+    setTotalColumns(cols);
+    return { spreads, cols };
+  }, [isPaginated]);
+
+  const scrollElementIntoSpread = useCallback(
+    (target: HTMLElement | null, behavior: ScrollBehavior): boolean => {
+      if (!target || !columnsRef.current) return false;
+      const originLeft = columnsRef.current.getBoundingClientRect().left;
+      const targetLeft = target.getBoundingClientRect().left;
+      const relLeft = Math.max(0, targetLeft - originLeft);
+      const spread = Math.floor(relLeft / Math.max(1, metricsRef.current.pageStride));
+      applyHorizontalScroll(spread, behavior);
+      return true;
+    },
+    [applyHorizontalScroll],
+  );
+
+  // Measure viewport size dynamically via ResizeObserver in paginated modes
+  useLayoutEffect(() => {
+    if (!isPaginated) return;
+    const vp = viewportRef.current;
+    if (!vp) return;
+
+    const syncSize = () => {
+      const cs = typeof window.getComputedStyle === "function" ? window.getComputedStyle(vp) : null;
+      const padV = cs
+        ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
+        : 0;
+      const w = Math.floor(vp.clientWidth);
+      const h = Math.floor(vp.clientHeight - padV);
+      if (w >= 200 && h >= 120) {
+        setViewportSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      }
+    };
+
+    syncSize();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(syncSize);
+      ro.observe(vp);
+    }
+    window.addEventListener("resize", syncSize);
+    return () => {
+      window.removeEventListener("resize", syncSize);
+      ro?.disconnect();
+    };
+  }, [isPaginated, chapter?.chapterIndex, loading]);
+
+  // Restore saved intra-chapter anchor or target fragment on chapter/mode load
   useEffect(() => {
+    if (!chapter) return;
+    const chapterKey = `${comicId}:${chapter.chapterIndex}`;
+    const isNewChapter = lastChapterKeyRef.current !== chapterKey;
+    lastChapterKeyRef.current = chapterKey;
+    if (isNewChapter) {
+      chapterStartTimeRef.current = Date.now();
+    }
+
+    if (isPaginated) {
+      if (pendingFragment) {
+        pendingRestoreRef.current = { type: "fragment", fragment: pendingFragment };
+      } else if (searchQuery?.trim()) {
+        pendingRestoreRef.current = { type: "search" };
+      } else if (startAtEnd) {
+        pendingRestoreRef.current = { type: "end" };
+      } else if (isNewChapter) {
+        const anchor = loadEpubAnchor(comicId);
+        if (anchor && anchor.chapterIndex === chapter.chapterIndex) {
+          pendingRestoreRef.current = { type: "ratio", ratio: anchor.scrollRatio };
+        } else {
+          pendingRestoreRef.current = { type: "start" };
+        }
+      } else {
+        // Same chapter, layout/typography changed: preserve reading progress ratio
+        pendingRestoreRef.current = { type: "ratio", ratio: scrollRatioRef.current };
+      }
+      return;
+    }
+
     const el = scrollRef.current;
-    if (!el || !chapter) return;
-    chapterStartTimeRef.current = Date.now();
+    if (!el) return;
 
     if (pendingFragment) {
       const target = sheetRef.current?.querySelector<HTMLElement>(
@@ -133,12 +346,19 @@ export function TextReaderPane({
       }
     }
 
+    if (startAtEnd) {
+      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+      setScrollRatio(1);
+      onStartAtEndConsumed?.();
+      return;
+    }
+
     const anchor = loadEpubAnchor(comicId);
     if (anchor && anchor.chapterIndex === chapter.chapterIndex) {
       const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
       el.scrollTop = Math.round(anchor.scrollRatio * maxScroll);
       setScrollRatio(anchor.scrollRatio);
-    } else {
+    } else if (isNewChapter) {
       el.scrollTop = 0;
       setScrollRatio(0);
     }
@@ -150,7 +370,171 @@ export function TextReaderPane({
         hit.scrollIntoView({ behavior: "auto", block: "center" });
       }
     }
-  }, [comicId, chapter, pendingFragment, searchQuery]);
+  }, [comicId, chapter, isPaginated, pendingFragment, searchQuery, startAtEnd, onStartAtEndConsumed]);
+
+  // Re-measure columns and apply any pending anchor/fragment/end restore in paginated mode
+  useEffect(() => {
+    if (!isPaginated || !chapter) return;
+
+    const runMeasureAndRestore = () => {
+      const { spreads } = measurePagination();
+      const pending = pendingRestoreRef.current;
+      if (pending) {
+        pendingRestoreRef.current = null;
+        if (pending.type === "end") {
+          applyHorizontalScroll(Math.max(0, spreads - 1), "auto");
+          onStartAtEndConsumed?.();
+        } else if (pending.type === "fragment" && pending.fragment) {
+          const dest = sheetRef.current?.querySelector<HTMLElement>(
+            `#${CSS.escape ? CSS.escape(pending.fragment) : pending.fragment}`,
+          );
+          if (!scrollElementIntoSpread(dest ?? null, "auto")) {
+            applyHorizontalScroll(0, "auto");
+          }
+        } else if (pending.type === "search") {
+          const hit = sheetRef.current?.querySelector<HTMLElement>(".epub-search-hit");
+          if (!scrollElementIntoSpread(hit ?? null, "auto")) {
+            applyHorizontalScroll(0, "auto");
+          }
+        } else if (pending.type === "ratio") {
+          const targetIdx = Math.round((pending.ratio ?? 0) * Math.max(0, spreads - 1));
+          applyHorizontalScroll(targetIdx, "auto", false);
+        } else {
+          applyHorizontalScroll(0, "auto", false);
+        }
+      } else {
+        const clamped = Math.max(0, Math.min(spreads - 1, spreadIndexRef.current));
+        if (clamped !== spreadIndexRef.current) {
+          applyHorizontalScroll(clamped, "auto", false);
+        }
+      }
+    };
+
+    runMeasureAndRestore();
+    const rafId =
+      typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(runMeasureAndRestore)
+        : null;
+
+    // Re-measure once embedded images finish loading since they shift column count
+    const colsEl = columnsRef.current;
+    const imgs = colsEl ? Array.from(colsEl.querySelectorAll("img")) : [];
+    const onImgLoad = () => measurePagination();
+    imgs.forEach((img) => {
+      if (!img.complete) img.addEventListener("load", onImgLoad, { once: true });
+    });
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      imgs.forEach((img) => img.removeEventListener("load", onImgLoad));
+    };
+  }, [
+    isPaginated,
+    chapter,
+    renderedHtml,
+    metrics,
+    typography.fontFamily,
+    typography.fontSizePx,
+    typography.lineHeight,
+    typography.paragraphSpacingEm,
+    typography.align,
+    typography.customCss,
+    measurePagination,
+    applyHorizontalScroll,
+    scrollElementIntoSpread,
+    onStartAtEndConsumed,
+  ]);
+
+  const stepIntraPage = useCallback(
+    (delta: 1 | -1): boolean => {
+      if (!isPaginated) return false;
+      const total = Math.max(1, totalSpreadsRef.current);
+      const next = spreadIndexRef.current + delta;
+      if (next >= 0 && next < total) {
+        applyHorizontalScroll(next, "smooth");
+        return true;
+      }
+      return false;
+    },
+    [applyHorizontalScroll, isPaginated],
+  );
+
+  const stepOrChangeChapter = useCallback(
+    (delta: 1 | -1) => {
+      if (stepIntraPage(delta)) return;
+      if (!chapter) return;
+      if (delta === 1 && chapter.chapterIndex < chapter.totalChapters - 1) {
+        onNext();
+      } else if (delta === -1 && chapter.chapterIndex > 0) {
+        if (onPrevToEnd) onPrevToEnd();
+        else onPrev();
+      }
+    },
+    [chapter, onNext, onPrev, onPrevToEnd, stepIntraPage],
+  );
+
+  // Expose imperative page-turn handle so ReaderView keyboard navigation turns pages first
+  useEffect(() => {
+    if (!navRef) return;
+    navRef.current = {
+      stepPage: stepIntraPage,
+      goFirst: () => {
+        if (!isPaginated || spreadIndexRef.current <= 0) return false;
+        applyHorizontalScroll(0, "smooth");
+        return true;
+      },
+      goLast: () => {
+        if (!isPaginated) return false;
+        const last = Math.max(0, totalSpreadsRef.current - 1);
+        if (spreadIndexRef.current >= last) return false;
+        applyHorizontalScroll(last, "smooth");
+        return true;
+      },
+    };
+    return () => {
+      navRef.current = null;
+    };
+  }, [applyHorizontalScroll, isPaginated, navRef, stepIntraPage]);
+
+  // Convert vertical mouse wheel into smooth horizontal page turns in paginated modes
+  useEffect(() => {
+    if (!isPaginated) return;
+    const vp = viewportRef.current;
+    if (!vp) return;
+
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return;
+      const scaleMult = e.deltaMode === 1 ? 28 : e.deltaMode === 2 ? 400 : 1;
+      const dx = e.deltaX * scaleMult;
+      const dy = e.deltaY * scaleMult;
+
+      // Let trackpad horizontal gestures scroll & snap natively
+      if (Math.abs(dx) >= Math.abs(dy)) return;
+      if (Math.abs(dy) < 4) return;
+
+      e.preventDefault();
+      const now = performance.now();
+      if (now - lastWheelTimeRef.current > 180) {
+        wheelAccumRef.current = 0;
+      }
+      lastWheelTimeRef.current = now;
+      if (now - wheelCooldownRef.current < 220) {
+        wheelAccumRef.current = 0;
+        return;
+      }
+
+      wheelAccumRef.current += dy;
+      if (Math.abs(wheelAccumRef.current) >= 36) {
+        const dir: 1 | -1 = wheelAccumRef.current > 0 ? 1 : -1;
+        wheelAccumRef.current = 0;
+        wheelCooldownRef.current = now;
+        stepOrChangeChapter(dir);
+      }
+    };
+
+    vp.addEventListener("wheel", onWheel, { passive: false });
+    return () => vp.removeEventListener("wheel", onWheel);
+  }, [isPaginated, chapter?.chapterIndex, loading, stepOrChangeChapter]);
 
   // Record reading pace when leaving a chapter
   useEffect(() => {
@@ -164,12 +548,37 @@ export function TextReaderPane({
     };
   }, [comicId, wordCount]);
 
-  // Save anchor on scroll
+  // Save anchor on vertical scroll (scroll mode)
   const handleScroll = () => {
+    if (isPaginated) return;
     const el = scrollRef.current;
     if (!el || !chapter) return;
     const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
     const ratio = Math.max(0, Math.min(1, el.scrollTop / maxScroll));
+    scrollRatioRef.current = ratio;
+    setScrollRatio(ratio);
+    saveEpubAnchor(comicId, {
+      chapterIndex: chapter.chapterIndex,
+      scrollRatio: ratio,
+      updatedAt: Date.now(),
+    });
+  };
+
+  // Sync spread index & save anchor on horizontal scroll / touch drag (paginated modes)
+  const handlePaginatedScroll = () => {
+    if (!isPaginated || !chapter) return;
+    if (performance.now() < programmaticScrollUntilRef.current) return;
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const stride = Math.max(1, metricsRef.current.pageStride);
+    const total = Math.max(1, totalSpreadsRef.current);
+    const idx = Math.max(0, Math.min(total - 1, Math.round(vp.scrollLeft / stride)));
+    if (idx !== spreadIndexRef.current) {
+      spreadIndexRef.current = idx;
+      setSpreadIndex(idx);
+    }
+    const ratio = total > 1 ? idx / (total - 1) : 0;
+    scrollRatioRef.current = ratio;
     setScrollRatio(ratio);
     saveEpubAnchor(comicId, {
       chapterIndex: chapter.chapterIndex,
@@ -215,7 +624,7 @@ export function TextReaderPane({
 
   const handleContentClick = (e: ReactMouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
-    if (target.closest("button, input, textarea, .epub-selection-bar, .epub-footnote-popup")) {
+    if (target.closest("button, input, textarea, .epub-selection-bar, .epub-footnote-popup, .epub-page-footer, .epub-edge-nav")) {
       return;
     }
 
@@ -251,6 +660,10 @@ export function TextReaderPane({
             setFootnoteText(dest.textContent?.trim() || "(Empty note)");
             return;
           }
+          if (isPaginated) {
+            scrollElementIntoSpread(dest, "smooth");
+            return;
+          }
           if (typeof dest.scrollIntoView === "function") {
             dest.scrollIntoView({ behavior: "smooth", block: "start" });
             return;
@@ -271,26 +684,18 @@ export function TextReaderPane({
     const sel = window.getSelection?.()?.toString().trim() ?? "";
     if (sel.length > 0) return;
 
-    // Edge taps (left 22% = prev, right 22% = next, center = toggle HUD)
-    const rect = scrollRef.current?.getBoundingClientRect();
+    // Edge taps (left/right = turn page horizontally in paginated mode, center = toggle HUD)
+    const rect = (isPaginated ? viewportRef.current : scrollRef.current)?.getBoundingClientRect();
     if (rect && rect.width > 0) {
       const relX = (e.clientX - rect.left) / rect.width;
-      if (typography.layout !== "scroll") {
-        if (relX < 0.22) {
-          if (scrollRef.current && scrollRef.current.scrollLeft > 10) {
-            scrollRef.current.scrollBy({ left: -scrollRef.current.clientWidth, behavior: "smooth" });
-          } else {
-            onPrev();
-          }
+      if (isPaginated) {
+        const rtl = readingDirection === "rtl";
+        if (relX < 0.18) {
+          stepOrChangeChapter(rtl ? 1 : -1);
           return;
         }
-        if (relX > 0.78) {
-          const el = scrollRef.current;
-          if (el && el.scrollLeft + el.clientWidth < el.scrollWidth - 10) {
-            el.scrollBy({ left: el.clientWidth, behavior: "smooth" });
-          } else {
-            onNext();
-          }
+        if (relX > 0.82) {
+          stepOrChangeChapter(rtl ? -1 : 1);
           return;
         }
       }
@@ -338,7 +743,8 @@ export function TextReaderPane({
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
     const elapsed = performance.now() - start.time;
-    if (elapsed < 600 && Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+    // In paginated mode, native touch horizontal scrolling + scroll-snap drives page turns.
+    if (!isPaginated && elapsed < 600 && Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.4) {
       if (dx < 0) onNext();
       else onPrev();
     }
@@ -395,10 +801,86 @@ export function TextReaderPane({
   const overrideClass = typography.overridePublisherStyles ? "" : " epub-keep-publisher-colors";
   const dimClass = typography.dimDarkImages ? "" : " epub-no-dim-images";
 
+  const isFirstSpread = spreadIndex <= 0;
+  const isLastSpread = spreadIndex >= totalSpreads - 1;
+  const spreadLabel = formatEpubSpreadLabel(
+    spreadIndex,
+    totalSpreads,
+    metrics.columnsPerSpread,
+    totalColumns,
+  );
+  const canStepPrev = !isFirstSpread || chapter.chapterIndex > 0;
+  const canStepNext = !isLastSpread || chapter.chapterIndex < chapter.totalChapters - 1;
+
+  const columnsStyle: CSSProperties = {
+    width: `${Math.max(120, metrics.viewportW - metrics.padX * 2)}px`,
+    height: `${metrics.viewportH}px`,
+    paddingLeft: `${metrics.padX}px`,
+    paddingRight: `${metrics.padX}px`,
+    columnWidth: `${metrics.columnWidth}px`,
+    columnGap: `${metrics.columnGap}px`,
+    columnFill: "auto",
+    boxSizing: "content-box",
+    ["--epub-page-height" as string]: `${metrics.viewportH}px`,
+  };
+
+  const chapterBody = (
+    <>
+      {/* In paginated modes the title lives in the fixed footer, not in the column flow */}
+      {!isPaginated && <h1 className="text-reader-chapter">{chapter.title}</h1>}
+      {renderedHtml ? (
+        <div
+          className="epub-rich-body"
+          dangerouslySetInnerHTML={{ __html: renderedHtml }}
+        />
+      ) : (
+        chapter.paragraphs.map((para, i) => (
+          <p key={i} className="text-reader-para">
+            {para}
+          </p>
+        ))
+      )}
+
+      {!isPaginated && (
+      <nav className="text-reader-nav" aria-label="Chapter navigation">
+        <button
+          type="button"
+          className="btn"
+          disabled={chapter.chapterIndex <= 0}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (onPrevToEnd) onPrevToEnd();
+            else onPrev();
+          }}
+        >
+          ← {translate(lang, "prevPage")}
+        </button>
+        <span style={{ fontFamily: "var(--font-mono)", alignSelf: "center" }}>
+          {translate(lang, "chapterIndicator", {
+            current: chapter.chapterIndex + 1,
+            total: chapter.totalChapters,
+          })}
+        </span>
+        <button
+          type="button"
+          className={`btn${isPaginated ? " btn-accent" : ""}`}
+          disabled={chapter.chapterIndex >= chapter.totalChapters - 1}
+          onClick={(e) => {
+            e.stopPropagation();
+            onNext();
+          }}
+        >
+          {translate(lang, "nextPage")} →
+        </button>
+      </nav>
+      )}
+    </>
+  );
+
   return (
     <div
       ref={scrollRef}
-      className={`text-reader-scroll${layoutClass}${writingClass}${overrideClass}${dimClass}`}
+      className={`text-reader-scroll${layoutClass}${writingClass}${overrideClass}${dimClass}${isPaginated ? " epub-paginated" : ""}`}
       onScroll={handleScroll}
       onClick={handleContentClick}
       onPointerDown={handlePointerDown}
@@ -436,56 +918,150 @@ export function TextReaderPane({
         </div>
       )}
 
-      <article
-        ref={sheetRef}
-        className="text-reader-sheet"
-        style={sheetStyle}
-        lang={bookLanguage || undefined}
-        role="document"
-        aria-label={chapter.title}
-      >
-        <h1 className="text-reader-chapter">{chapter.title}</h1>
-        {renderedHtml ? (
-          <div
-            className="epub-rich-body"
-            dangerouslySetInnerHTML={{ __html: renderedHtml }}
-          />
-        ) : (
-          chapter.paragraphs.map((para, i) => (
-            <p key={i} className="text-reader-para">
-              {para}
-            </p>
-          ))
-        )}
+      {isPaginated ? (
+        <article
+          ref={sheetRef}
+          className="text-reader-sheet epub-paginated-sheet"
+          style={sheetStyle}
+          lang={bookLanguage || undefined}
+          role="document"
+          aria-label={chapter.title}
+        >
+          <div className="epub-book-stage">
+            <button
+              type="button"
+              className="epub-edge-nav epub-edge-nav-prev"
+              aria-label={
+                isFirstSpread && chapter.chapterIndex > 0
+                  ? "Previous chapter"
+                  : "Previous page"
+              }
+              title={
+                isFirstSpread && chapter.chapterIndex > 0
+                  ? "Previous chapter"
+                  : "Previous page"
+              }
+              disabled={!canStepPrev}
+              onClick={(e) => {
+                e.stopPropagation();
+                stepOrChangeChapter(-1);
+              }}
+            >
+              ‹
+            </button>
 
-        <nav className="text-reader-nav" aria-label="Chapter navigation">
-          <button
-            type="button"
-            className="btn"
-            disabled={chapter.chapterIndex <= 0}
-            onClick={onPrev}
-          >
-            ← {translate(lang, "prevPage")}
-          </button>
-          <span style={{ fontFamily: "var(--font-mono)", alignSelf: "center" }}>
-            {translate(lang, "chapterIndicator", {
-              current: chapter.chapterIndex + 1,
-              total: chapter.totalChapters,
-            })}
-          </span>
-          <button
-            type="button"
-            className="btn"
-            disabled={chapter.chapterIndex >= chapter.totalChapters - 1}
-            onClick={onNext}
-          >
-            {translate(lang, "nextPage")} →
-          </button>
-        </nav>
-      </article>
+            <div className="epub-viewport-shell">
+              <div
+                ref={viewportRef}
+                className="epub-page-viewport"
+                onScroll={handlePaginatedScroll}
+                role="region"
+                aria-label={`${chapter.title} pages`}
+              >
+                <div
+                  className="epub-columns-track"
+                  style={{ minWidth: `${totalSpreads * metrics.pageStride}px` }}
+                >
+                  {Array.from({ length: totalSpreads }, (_, k) => (
+                    <span
+                      key={k}
+                      className="epub-snap-point"
+                      aria-hidden="true"
+                      style={{ left: `${k * metrics.pageStride}px` }}
+                    />
+                  ))}
+                  <div
+                    ref={columnsRef}
+                    className={`epub-columns${metrics.columnsPerSpread === 2 ? " is-spread" : ""}`}
+                    style={columnsStyle}
+                  >
+                    {chapterBody}
+                  </div>
+                </div>
+              </div>
+              {metrics.columnsPerSpread === 2 && (
+                <div className="epub-spine-rule" aria-hidden="true" />
+              )}
+            </div>
 
-      {/* Optional serene light footer when HUD is hidden */}
-      {!hudVisible && typography.showLightFooter && (
+            <button
+              type="button"
+              className="epub-edge-nav epub-edge-nav-next"
+              aria-label={
+                isLastSpread && chapter.chapterIndex < chapter.totalChapters - 1
+                  ? "Next chapter"
+                  : "Next page"
+              }
+              title={
+                isLastSpread && chapter.chapterIndex < chapter.totalChapters - 1
+                  ? "Next chapter"
+                  : "Next page"
+              }
+              disabled={!canStepNext}
+              onClick={(e) => {
+                e.stopPropagation();
+                stepOrChangeChapter(1);
+              }}
+            >
+              ›
+            </button>
+          </div>
+
+          <footer
+            className="epub-page-footer"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="epub-footer-title">{chapter.title}</span>
+            <div className="epub-page-footer-controls">
+              <button
+                type="button"
+                className="chip"
+                data-testid="epub-prev-page"
+                disabled={!canStepPrev}
+                onClick={() => stepOrChangeChapter(-1)}
+              >
+                ← {isFirstSpread && chapter.chapterIndex > 0 ? "Prev ch." : "Prev"}
+              </button>
+              <span className="epub-page-indicator" data-testid="epub-page-indicator">
+                {spreadLabel}
+                {typography.showLightFooter && ` · ${bookPct}% · ~${minsLeft}m`}
+              </span>
+              <button
+                type="button"
+                className="chip epub-next-btn"
+                data-testid="epub-next-page"
+                disabled={!canStepNext}
+                onClick={() => stepOrChangeChapter(1)}
+              >
+                {isLastSpread && chapter.chapterIndex < chapter.totalChapters - 1
+                  ? "Next ch."
+                  : "Next"}{" "}
+                →
+              </button>
+            </div>
+            <span className="epub-page-chapter-meta">
+              {translate(lang, "chapterIndicator", {
+                current: chapter.chapterIndex + 1,
+                total: chapter.totalChapters,
+              })}
+            </span>
+          </footer>
+        </article>
+      ) : (
+        <article
+          ref={sheetRef}
+          className="text-reader-sheet"
+          style={sheetStyle}
+          lang={bookLanguage || undefined}
+          role="document"
+          aria-label={chapter.title}
+        >
+          {chapterBody}
+        </article>
+      )}
+
+      {/* Optional serene light footer when HUD is hidden (scroll / vertical mode only) */}
+      {!isPaginated && !hudVisible && typography.showLightFooter && (
         <div className="epub-light-footer" aria-hidden="true">
           <span className="epub-footer-title">{chapter.title}</span>
           <span>

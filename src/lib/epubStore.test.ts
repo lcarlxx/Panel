@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_EPUB_TYPOGRAPHY,
+  computeEpubPaginationMetrics,
+  computeEpubSpreadCount,
   estimateMinutesLeft,
   exportHighlights,
   fontFamilyCss,
+  formatEpubSpreadLabel,
   loadEpubAnchor,
   loadEpubTypography,
   saveEpubAnchor,
@@ -65,5 +68,34 @@ describe("epubStore", () => {
   it("estimates remaining reading minutes from WPM pace", () => {
     expect(estimateMinutesLeft(1000, 0.5, 250)).toBe(2);
     expect(estimateMinutesLeft(100, 0.99, 250)).toBe(1);
+  });
+
+  it("computes exact drift-free pagination metrics for single-page and 2-page spread modes", () => {
+    const single = computeEpubPaginationMetrics(800, 600, "paginated-1");
+    expect(single.columnsPerSpread).toBe(1);
+    expect(single.columnStride).toBe(single.viewportW);
+    expect(single.pageStride).toBe(single.viewportW);
+    expect(single.columnWidth + single.columnGap).toBe(single.viewportW);
+
+    const spread = computeEpubPaginationMetrics(1201, 700, "paginated-2");
+    expect(spread.columnsPerSpread).toBe(2);
+    expect(spread.viewportW % 2).toBe(0);
+    expect(spread.columnStride * 2).toBe(spread.pageStride);
+    expect(spread.columnWidth * 2 + spread.columnGap + spread.padX * 2).toBe(spread.viewportW);
+
+    // Narrow viewports fall back gracefully to 1 column
+    const narrow = computeEpubPaginationMetrics(520, 700, "paginated-2");
+    expect(narrow.columnsPerSpread).toBe(1);
+  });
+
+  it("computes spread counts with subpixel rounding guard and formats spread labels", () => {
+    expect(computeEpubSpreadCount(1001, 1000)).toBe(1);
+    expect(computeEpubSpreadCount(2000, 1000)).toBe(2);
+    expect(computeEpubSpreadCount(2400, 1000)).toBe(3);
+
+    expect(formatEpubSpreadLabel(0, 4, 1)).toBe("Page 1 / 4");
+    expect(formatEpubSpreadLabel(0, 3, 2, 5)).toBe("Pages 1–2 / 5");
+    expect(formatEpubSpreadLabel(2, 3, 2, 5)).toBe("Page 5 / 5");
+    expect(formatEpubSpreadLabel(1, 2, 2, 4)).toBe("Pages 3–4 / 4");
   });
 });

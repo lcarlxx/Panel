@@ -70,7 +70,7 @@ import { useProgressiveRender } from "../../lib/progressiveRender";
 import { translate } from "../../i18n";
 import { Filmstrip } from "./Filmstrip";
 import { ShortcutsModal } from "./ShortcutsModal";
-import { TextReaderPane } from "./TextReaderPane";
+import { TextReaderPane, type TextReaderNavHandle } from "./TextReaderPane";
 import { ThumbArcMenu } from "./ThumbArcMenu";
 import {
   EpubAnnotationsDrawer,
@@ -84,6 +84,7 @@ import {
   saveEpubTypography,
   type EpubHighlight,
   type EpubHighlightColor,
+  type EpubLayoutMode,
   type EpubTypography,
 } from "../../lib/epubStore";
 
@@ -102,6 +103,7 @@ interface ActivePointer {
 }
 
 const EPUB_THEME_ORDER: readonly EpubTheme[] = ["dark", "light", "sepia"];
+const EPUB_LAYOUT_ORDER: readonly EpubLayoutMode[] = ["scroll", "paginated-1", "paginated-2"];
 
 function isEpubTheme(val: unknown): val is EpubTheme {
   return val === "dark" || val === "light" || val === "sepia";
@@ -168,7 +170,9 @@ export function ReaderView({
   const [showEpubTypography, setShowEpubTypography] = useState(false);
   const [showEpubNotes, setShowEpubNotes] = useState(false);
   const [pendingFragment, setPendingFragment] = useState<string | null>(null);
+  const [epubStartAtEnd, setEpubStartAtEnd] = useState(false);
   const [activeSearchHighlight, setActiveSearchHighlight] = useState<string>("");
+  const textNavRef = useRef<TextReaderNavHandle | null>(null);
   const [navHistory, setNavHistory] = useState<{
     back: number[];
     forward: number[];
@@ -180,6 +184,7 @@ export function ReaderView({
     setEpubHighlights(loadEpubHighlights(comic.id));
     setNavHistory({ back: [], forward: [] });
     setPendingFragment(null);
+    setEpubStartAtEnd(false);
     setActiveSearchHighlight("");
   }, [comic.id, settings.epubTheme]);
 
@@ -737,6 +742,48 @@ export function ReaderView({
   const nextEpubTheme: EpubTheme =
     EPUB_THEME_ORDER[(EPUB_THEME_ORDER.indexOf(epubTheme) + 1) % EPUB_THEME_ORDER.length];
 
+  const nextEpubLayout: EpubLayoutMode =
+    EPUB_LAYOUT_ORDER[
+      (EPUB_LAYOUT_ORDER.indexOf(epubTypography.layout) + 1) % EPUB_LAYOUT_ORDER.length
+    ];
+
+  const cycleEpubLayout = useCallback(() => {
+    const idx = EPUB_LAYOUT_ORDER.indexOf(epubTypography.layout);
+    const next = EPUB_LAYOUT_ORDER[(idx + 1) % EPUB_LAYOUT_ORDER.length];
+    updateEpubTypography({ ...epubTypography, layout: next });
+  }, [epubTypography, updateEpubTypography]);
+
+  const handleEpubStep = useCallback(
+    (delta: 1 | -1) => {
+      if (
+        isTextDoc &&
+        epubTypography.layout !== "scroll" &&
+        epubTypography.writingMode !== "vertical" &&
+        textNavRef.current?.stepPage(delta)
+      ) {
+        return;
+      }
+      if (isTextDoc && delta === -1 && currentPage > 0) {
+        setEpubStartAtEnd(true);
+      } else {
+        setEpubStartAtEnd(false);
+      }
+      stepPage(delta);
+    },
+    [currentPage, epubTypography.layout, epubTypography.writingMode, isTextDoc, stepPage],
+  );
+
+  const handleEpubPrevToEnd = useCallback(() => {
+    if (currentPage > 0) {
+      setEpubStartAtEnd(true);
+      stepPage(-1);
+    }
+  }, [currentPage, stepPage]);
+
+  const handleStartAtEndConsumed = useCallback(() => {
+    setEpubStartAtEnd(false);
+  }, []);
+
   const cycleEpubTheme = useCallback(() => {
     const idx = EPUB_THEME_ORDER.indexOf(epubTheme);
     const next = EPUB_THEME_ORDER[(idx + 1) % EPUB_THEME_ORDER.length];
@@ -856,31 +903,60 @@ export function ReaderView({
       switch (e.key) {
         case "ArrowRight":
           e.preventDefault();
-          stepPage(horizontalActionToStep("right", direction));
+          if (isTextDoc) {
+            handleEpubStep(horizontalActionToStep("right", direction));
+          } else {
+            stepPage(horizontalActionToStep("right", direction));
+          }
           break;
         case "ArrowLeft":
           e.preventDefault();
-          stepPage(horizontalActionToStep("left", direction));
+          if (isTextDoc) {
+            handleEpubStep(horizontalActionToStep("left", direction));
+          } else {
+            stepPage(horizontalActionToStep("left", direction));
+          }
           break;
         case "PageDown":
         case " ":
           if (layout !== "webtoon") {
             e.preventDefault();
-            stepPage(e.key === " " && e.shiftKey ? -1 : 1);
+            const d: 1 | -1 = e.key === " " && e.shiftKey ? -1 : 1;
+            if (isTextDoc) handleEpubStep(d);
+            else stepPage(d);
           }
           break;
         case "PageUp":
           if (layout !== "webtoon") {
             e.preventDefault();
-            stepPage(-1);
+            if (isTextDoc) handleEpubStep(-1);
+            else stepPage(-1);
           }
           break;
         case "Home":
           e.preventDefault();
+          if (
+            isTextDoc &&
+            epubTypography.layout !== "scroll" &&
+            epubTypography.writingMode !== "vertical" &&
+            textNavRef.current?.goFirst()
+          ) {
+            break;
+          }
+          setEpubStartAtEnd(false);
           goToPage(0);
           break;
         case "End":
           e.preventDefault();
+          if (
+            isTextDoc &&
+            epubTypography.layout !== "scroll" &&
+            epubTypography.writingMode !== "vertical" &&
+            textNavRef.current?.goLast()
+          ) {
+            break;
+          }
+          setEpubStartAtEnd(false);
           goToPage(Math.max(0, totalPages - 1));
           break;
         case "t":
@@ -888,6 +964,13 @@ export function ReaderView({
           if (isTextDoc) {
             e.preventDefault();
             cycleEpubTheme();
+          }
+          break;
+        case "l":
+        case "L":
+          if (isTextDoc) {
+            e.preventDefault();
+            cycleEpubLayout();
           }
           break;
         case "o":
@@ -944,9 +1027,13 @@ export function ReaderView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     adjustZoom,
+    cycleEpubLayout,
     cycleEpubTheme,
     direction,
+    epubTypography.layout,
+    epubTypography.writingMode,
     goToPage,
+    handleEpubStep,
     isFullscreen,
     isTextDoc,
     layout,
@@ -1527,6 +1614,22 @@ export function ReaderView({
     current: epubThemeLabel(epubTheme),
     next: epubThemeLabel(nextEpubTheme),
   });
+  const epubLayoutLabel = (mode: EpubLayoutMode) =>
+    mode === "paginated-2"
+      ? translate(lang, "epubLayoutSpread")
+      : mode === "paginated-1"
+        ? translate(lang, "epubLayoutSingle")
+        : translate(lang, "epubLayoutScroll");
+  const epubLayoutIcon =
+    epubTypography.layout === "paginated-2"
+      ? "◫"
+      : epubTypography.layout === "paginated-1"
+        ? "▯"
+        : "▤";
+  const epubLayoutAria = translate(lang, "epubLayoutToggleAria", {
+    current: epubLayoutLabel(epubTypography.layout),
+    next: epubLayoutLabel(nextEpubLayout),
+  });
 
   return (
     <div
@@ -1557,6 +1660,16 @@ export function ReaderView({
 
         {isTextDoc && (
           <>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={cycleEpubLayout}
+              aria-label={epubLayoutAria}
+              title={epubLayoutAria}
+              data-testid="epub-layout-toggle"
+            >
+              {epubLayoutIcon} {epubLayoutLabel(epubTypography.layout)}
+            </button>
             <button
               type="button"
               className="icon-btn"
@@ -1914,8 +2027,19 @@ export function ReaderView({
           searchQuery={activeSearchHighlight}
           canGoBack={navHistory.back.length > 0}
           canGoForward={navHistory.forward.length > 0}
-          onPrev={() => stepPage(-1)}
-          onNext={() => stepPage(1)}
+          startAtEnd={epubStartAtEnd}
+          readingDirection={direction}
+          navRef={textNavRef}
+          onStartAtEndConsumed={handleStartAtEndConsumed}
+          onPrev={() => {
+            setEpubStartAtEnd(false);
+            stepPage(-1);
+          }}
+          onPrevToEnd={handleEpubPrevToEnd}
+          onNext={() => {
+            setEpubStartAtEnd(false);
+            stepPage(1);
+          }}
           onJumpToChapter={jumpEpubWithHistory}
           onHistoryBack={handleEpubHistoryBack}
           onHistoryForward={handleEpubHistoryForward}

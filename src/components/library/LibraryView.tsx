@@ -177,6 +177,7 @@ export function LibraryView({
     <div className="app-root">
       <header className="library-header">
         <div className="brand-lockup">
+          <img className="brand-logo" src="/logo.png" alt="" aria-hidden="true" />
           <h1 className="brand-title">{translate(lang, "appName")}</h1>
           <span className="brand-count">
             {translate(lang, "comicCount", { count: comics.length })}

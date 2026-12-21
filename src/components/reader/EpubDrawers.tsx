@@ -223,8 +223,8 @@ export function EpubTypographyDrawer({
             {(
               [
                 { value: "scroll", label: "Scroll" },
-                { value: "paginated-1", label: "1-Col" },
-                { value: "paginated-2", label: "2-Col" },
+                { value: "paginated-1", label: "Single Page" },
+                { value: "paginated-2", label: "2-Page Spread" },
               ] as { value: EpubLayoutMode; label: string }[]
             ).map((opt) => (
               <button

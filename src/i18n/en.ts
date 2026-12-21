@@ -208,6 +208,11 @@ onlineMetadataSectionHeader: "Online Metadata (ComicVine)",
   epubThemeSepia: "Sepia",
   epubThemeToggleAria: "EPUB theme: {current}. Switch to {next}",
   shortcutEpubTheme: "Cycle EPUB reading theme (Dark / Light / Sepia)",
+  epubLayoutScroll: "Scroll",
+  epubLayoutSingle: "Single Page",
+  epubLayoutSpread: "2-Page Spread",
+  epubLayoutToggleAria: "EPUB layout: {current}. Switch to {next}",
+  shortcutEpubLayout: "Cycle EPUB layout (Scroll / Single Page / 2-Page Spread)",
 } as const;
 
 export type TranslationKey = keyof typeof en;

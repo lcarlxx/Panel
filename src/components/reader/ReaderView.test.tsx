@@ -408,5 +408,21 @@ describe("ReaderView", () => {
     expect(screen.getByText(/Chapter 5 \/ 5/)).toBeTruthy();
     fireEvent.keyDown(window, { key: "Home" });
     expect(screen.getByText(/Chapter 1 \/ 5/)).toBeTruthy();
+
+    // EPUB layout toggle button & L shortcut cycle Scroll -> Single Page -> 2-Page Spread -> Scroll
+    const layoutBtn = screen.getByTestId("epub-layout-toggle");
+    expect(layoutBtn.textContent).toContain("Scroll");
+    fireEvent.click(layoutBtn);
+    expect(layoutBtn.textContent).toContain("Single Page");
+    expect(JSON.parse(window.localStorage.getItem("panel.epub.typography.book.42") || "{}").layout).toBe(
+      "paginated-1",
+    );
+    fireEvent.keyDown(window, { key: "l" });
+    expect(layoutBtn.textContent).toContain("2-Page Spread");
+    expect(JSON.parse(window.localStorage.getItem("panel.epub.typography.book.42") || "{}").layout).toBe(
+      "paginated-2",
+    );
+    fireEvent.keyDown(window, { key: "L" });
+    expect(layoutBtn.textContent).toContain("Scroll");
   });
 });

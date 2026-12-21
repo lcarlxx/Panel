@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="Panel logo" width="160" /></p>
+
 # Panel
 
 **Panel** is a free, open-source (MIT) offline desktop comic and document reader built with Rust and Tauri 2. Designed for speed, clean print-comic typography, and first-class touchscreen and mouse support on Windows, with CI-built Linux and macOS packages.

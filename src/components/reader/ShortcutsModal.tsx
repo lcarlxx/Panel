@@ -41,6 +41,8 @@ export function ShortcutsModal({ lang, isTextDoc = false, onClose }: ShortcutsMo
                 <>
                   <span className="kbd-tag">T</span>
                   <span>{translate(lang, "shortcutEpubTheme")}</span>
+                  <span className="kbd-tag">L</span>
+                  <span>{translate(lang, "shortcutEpubLayout")}</span>
                 </>
               )}
 

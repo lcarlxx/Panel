@@ -134,9 +134,17 @@
 
 .brand-lockup {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.6rem;
   margin-right: auto;
+}
+
+.brand-logo {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border: var(--border-width) solid var(--ink-border);
+  flex-shrink: 0;
 }
 
 .brand-title {

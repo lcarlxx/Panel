@@ -326,3 +326,103 @@ export function estimateMinutesLeft(wordCount: number, progressRatio: number, wp
   const remainingWords = Math.max(0, wordCount * (1 - Math.max(0, Math.min(1, progressRatio))));
   return Math.max(1, Math.ceil(remainingWords / Math.max(80, wpm)));
 }
+
+export interface EpubPaginationMetrics {
+  viewportW: number;
+  viewportH: number;
+  columnsPerSpread: 1 | 2;
+  padX: number;
+  columnGap: number;
+  columnWidth: number;
+  columnStride: number;
+  pageStride: number;
+}
+
+/**
+ * Computes exact multi-column pagination geometry so every single page (1-up)
+ * or open-book spread (2-up) aligns to an exact integer multiple of `viewportW`
+ * with zero cumulative drift when scrolling or snapping horizontally.
+ *
+ * Algebra (with `columnGap = 2 * padX`):
+ * - 1-up: `colW = V - 2P`, `colStride = colW + 2P = V` -> page k = [kV, (k+1)V]
+ * - 2-up: `colW = (V - 4P) / 2`, `colStride = colW + 2P = V/2` -> spread k = [kV, (k+1)V]
+ */
+export function computeEpubPaginationMetrics(
+  viewportWidth: number,
+  viewportHeight: number,
+  layout: EpubLayoutMode,
+): EpubPaginationMetrics {
+  const safeW = Math.max(240, Math.floor(viewportWidth));
+  // Ensure even integer width in 2-up mode so `V / 2` stays exact
+  const columnsPerSpread: 1 | 2 = layout === "paginated-2" && safeW >= 640 ? 2 : 1;
+  const viewportW = columnsPerSpread === 2 && safeW % 2 !== 0 ? safeW - 1 : safeW;
+  const viewportH = Math.max(160, Math.floor(viewportHeight));
+
+  const padX = Math.max(18, Math.min(36, Math.round(viewportW * 0.028)));
+  const columnGap = padX * 2;
+
+  if (columnsPerSpread === 2) {
+    const columnWidth = Math.max(120, viewportW / 2 - 2 * padX);
+    const columnStride = columnWidth + columnGap; // === viewportW / 2
+    return {
+      viewportW,
+      viewportH,
+      columnsPerSpread: 2,
+      padX,
+      columnGap,
+      columnWidth,
+      columnStride,
+      pageStride: viewportW,
+    };
+  }
+
+  const columnWidth = Math.max(160, viewportW - 2 * padX);
+  const columnStride = columnWidth + columnGap; // === viewportW
+  return {
+    viewportW,
+    viewportH,
+    columnsPerSpread: 1,
+    padX,
+    columnGap,
+    columnWidth,
+    columnStride,
+    pageStride: viewportW,
+  };
+}
+
+/**
+ * Counts how many horizontal pages / 2-page spreads a multi-column chapter occupies.
+ */
+export function computeEpubSpreadCount(scrollWidth: number, pageStride: number): number {
+  const safeStride = Math.max(1, pageStride);
+  // 2px subpixel rounding guard avoids phantom trailing blank spreads
+  return Math.max(1, Math.ceil((scrollWidth - 2) / safeStride));
+}
+
+/**
+ * Formats a concise human-readable page indicator for single-page or 2-page spread mode.
+ */
+export function formatEpubSpreadLabel(
+  spreadIndex: number,
+  totalSpreads: number,
+  columnsPerSpread: 1 | 2,
+  totalColumns?: number,
+): string {
+  const safeTotalSpreads = Math.max(1, totalSpreads);
+  const idx = Math.max(0, Math.min(safeTotalSpreads - 1, spreadIndex));
+
+  if (columnsPerSpread === 1) {
+    return `Page ${idx + 1} / ${safeTotalSpreads}`;
+  }
+
+  const effectiveCols = Math.max(
+    1,
+    totalColumns && totalColumns > 0 ? totalColumns : safeTotalSpreads * 2,
+  );
+  const firstPage = idx * 2 + 1;
+  const secondPage = Math.min(effectiveCols, firstPage + 1);
+  if (firstPage >= secondPage) {
+    return `Page ${firstPage} / ${effectiveCols}`;
+  }
+  return `Pages ${firstPage}–${secondPage} / ${effectiveCols}`;
+}

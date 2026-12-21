@@ -4,6 +4,15 @@ All notable changes to **Panel** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-22
+
+### Added
+- **EPUB horizontal pagination:** new *Single Page* and *2-Page Spread* layouts that turn pages horizontally instead of scrolling down. Navigate with arrow keys, PageUp/PageDown, Space, Home/End, edge buttons, a bottom Prev/Next bar, mouse wheel, or horizontal swipe. Press `L` or use the HUD button to cycle Scroll / Single Page / 2-Page Spread.
+- **New Panel logo:** applied to the app icon (exe, taskbar, installers), favicon, library header, and README.
+
+### Changed
+- In paginated EPUB modes the chapter title lives in the fixed bottom bar and cover images are sized to fit one page, so title, cover, and navigation stay together.
+
 ## [Unreleased] - Next release (draft)
 
 ### Added
