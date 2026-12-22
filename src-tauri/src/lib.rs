@@ -305,6 +305,38 @@ pub fn run() {
                 inflight_thumbs: Arc::new(Mutex::new(HashSet::new())),
             });
 
+            #[cfg(target_os = "windows")]
+            if let Some(window) = app.get_webview_window("main") {
+                if let Ok(hwnd) = window.hwnd() {
+                    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+                    use windows::Win32::UI::WindowsAndMessaging::{
+                        GetWindowLongW, SendMessageW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE,
+                        ICON_SMALL, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+                        WM_SETICON, WS_EX_DLGMODALFRAME,
+                    };
+                    let raw = HWND(hwnd.0);
+                    unsafe {
+                        let ex_style = GetWindowLongW(raw, GWL_EXSTYLE);
+                        SetWindowLongW(raw, GWL_EXSTYLE, ex_style | WS_EX_DLGMODALFRAME.0 as i32);
+                        let _ = SendMessageW(
+                            raw,
+                            WM_SETICON,
+                            Some(WPARAM(ICON_SMALL as usize)),
+                            Some(LPARAM(0)),
+                        );
+                        let _ = SetWindowPos(
+                            raw,
+                            None,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+                        );
+                    }
+                }
+            }
+
             log::info!("Panel {} started", env!("CARGO_PKG_VERSION"));
             Ok(())
         })
