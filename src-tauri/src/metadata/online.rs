@@ -8,7 +8,7 @@ use serde::Deserialize;
 use std::time::Duration;
 
 const COMICVINE_BASE: &str = "https://comicvine.gamespot.com/api";
-const USER_AGENT: &str = "PanelComicReader/0.3 (+https://github.com/lcarlxx/Panel)";
+const USER_AGENT: &str = "PanelComicReader/0.6 (+https://github.com/lcarlxx/Panel)";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OnlineMetadata {
@@ -288,8 +288,21 @@ async fn lookup_with_base(
         .ok_or_else(|| format!("No ComicVine results found for \"{query}\"."))?;
 
     // If it's an issue with a detail URL, fetch person_credits (writer / penciller)
+    // Only append api_key if the URL points to the official ComicVine HTTPS API host.
     if best.resource_type == "issue" {
         if let Some(detail_url) = best.api_detail_url.as_deref() {
+            let is_trusted_cv = reqwest::Url::parse(detail_url)
+                .map(|u| {
+                    u.scheme() == "https"
+                        && u.host_str()
+                            .map(|h| h.eq_ignore_ascii_case("comicvine.gamespot.com"))
+                            .unwrap_or(false)
+                        && u.path().starts_with("/api/")
+                })
+                .unwrap_or(false);
+            if !is_trusted_cv {
+                return Err("ComicVine returned an unexpected detail URL host.".to_string());
+            }
             let sep = if detail_url.contains('?') { '&' } else { '?' };
             let full_detail_url = format!(
                 "{detail_url}{sep}api_key={}&format=json&field_list=name,issue_number,cover_date,description,deck,volume,person_credits",
