@@ -1,4 +1,4 @@
-import { useState, type DragEvent as ReactDragEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from "react";
 import type {
   CollectionRecord,
   ComicRecord,
@@ -106,6 +106,33 @@ export function LibraryView({
   const [pickerComics, setPickerComics] = useState<ComicRecord[]>([]);
   const [pickerMemberIds, setPickerMemberIds] = useState<Set<number>>(() => new Set());
   const [pickerSearch, setPickerSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && pickerOpen) {
+        e.preventDefault();
+        setPickerOpen(false);
+        return;
+      }
+      if (pickerOpen || document.querySelector(".modal-backdrop")) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      } else if (
+        e.key === "/" &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLTextAreaElement) &&
+        !(e.target instanceof HTMLSelectElement)
+      ) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pickerOpen]);
 
   const activeCollection =
     selectedCollectionId !== null
@@ -176,15 +203,8 @@ export function LibraryView({
   return (
     <div className="app-root">
       <header className="library-header">
-        <div className="brand-lockup">
-          <img className="brand-logo" src="/logo.png" alt="" aria-hidden="true" />
-          <h1 className="brand-title">{translate(lang, "appName")}</h1>
-          <span className="brand-count">
-            {translate(lang, "comicCount", { count: comics.length })}
-          </span>
-        </div>
-
         <input
+          ref={searchInputRef}
           type="search"
           className="search-input"
           value={search}
@@ -243,7 +263,9 @@ export function LibraryView({
           onClick={() => {
             const url = "https://getcomics.org";
             if (isTauriRuntime()) {
-              void openExternalUrl(url);
+              void openExternalUrl(url).catch((err) => {
+                console.error("Failed to open external URL:", err);
+              });
             } else {
               window.open(url, "_blank", "noopener,noreferrer");
             }
@@ -327,7 +349,11 @@ export function LibraryView({
                 type="button"
                 className="chip-x"
                 aria-label={`Delete collection ${col.name}`}
-                onClick={() => onDeleteCollection(col.id)}
+                onClick={() => {
+                  if (window.confirm(`Delete collection "${col.name}"? Your comics remain on disk.`)) {
+                    onDeleteCollection(col.id);
+                  }
+                }}
               >
                 ×
               </button>
@@ -413,8 +439,10 @@ export function LibraryView({
         </div>
       )}
 
-      <main className="library-main">
-        {arcStripContent}
+      <main
+        className={`library-main${viewMode === "longbox" && comics.length > 0 && longboxContent ? " is-coverflow" : ""}`}
+      >
+        {viewMode !== "longbox" && arcStripContent}
 
         {comics.length === 0 ? (
           folders.length === 0 &&

@@ -44,6 +44,7 @@ import {
 } from "./lib/tauri";
 import { translate } from "./i18n";
 import { LibraryView } from "./components/library/LibraryView";
+import { TitleBar } from "./components/TitleBar";
 import { LongboxView } from "./components/library/LongboxView";
 import { ArcStrip } from "./components/library/ArcStrip";
 import { DuplicatesModal } from "./components/library/DuplicatesModal";
@@ -200,8 +201,6 @@ export default function App() {
       .then(setSettings)
       .catch(() => {});
 
-    void refreshLibrary();
-
     takeLaunchFiles()
       .then((paths) => {
         if (paths.length > 0) {
@@ -211,10 +210,13 @@ export default function App() {
       .catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Re-query library whenever sort/filter/search/folder changes
+  // Re-query library whenever sort/filter/search/folder changes (debounced for snappy typing)
   useEffect(() => {
-    void refreshLibrary();
-  }, [refreshLibrary]);
+    const timer = window.setTimeout(() => {
+      void refreshLibrary();
+    }, search ? 100 : 0);
+    return () => window.clearTimeout(timer);
+  }, [refreshLibrary, search]);
 
   // Live backend events (watcher updates, progressive thumbnails, single-instance open, drag-drop)
   useEffect(() => {
@@ -501,8 +503,10 @@ export default function App() {
   }, []);
 
   return (
-    <>
-      {activeComic ? (
+    <div className="app-shell">
+      <TitleBar lang={lang} />
+      <div className="app-shell-body">
+        {activeComic ? (
         <ReaderView
           comic={activeComic}
           settings={settings}
@@ -579,7 +583,8 @@ export default function App() {
           onOpenComic={(c) => handleOpenComic(c)}
           onPeekComic={(c) => setPeekComic(c)}
         />
-      )}
+        )}
+      </div>
 
       {peekComic && (
         <InstantPeekModal
@@ -628,6 +633,6 @@ export default function App() {
           {toast}
         </div>
       )}
-    </>
+    </div>
   );
 }

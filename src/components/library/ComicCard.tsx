@@ -93,96 +93,100 @@ export function ComicCard({
   };
 
   return (
-    <button
-      type="button"
+    <div
       draggable
       className={`comic-card${hasError ? " has-error" : ""}${comic.isMissing ? " is-missing" : ""}`}
       style={cardStyle}
-      onClick={handleClick}
-      onDragStart={handleDragStart}
-      onContextMenu={handleContextMenu}
-      onPointerDown={handlePointerDown}
-      onPointerUp={clearHold}
-      onPointerCancel={clearHold}
-      onPointerLeave={clearHold}
-      title={translate(lang, "peekHint")}
-      aria-label={translate(lang, "openComicLabel", { title: comic.title })}
+      onDragStart={handleDragStart as unknown as (e: ReactDragEvent<HTMLDivElement>) => void}
     >
-      <div className="cover-frame">
-        {comic.format === "txt" || hasError || comic.isMissing || imgFailed ? (
-          <div className="cover-text-poster">
-            <div className="cover-text-poster-title">{comic.title}</div>
-            <div className="comic-submeta">{submeta}</div>
+      <button
+        type="button"
+        className="comic-card-main-btn"
+        onClick={handleClick}
+        onContextMenu={handleContextMenu}
+        onPointerDown={handlePointerDown}
+        onPointerUp={clearHold}
+        onPointerCancel={clearHold}
+        onPointerLeave={clearHold}
+        title={translate(lang, "peekHint")}
+        aria-label={translate(lang, "openComicLabel", { title: comic.title })}
+        style={{
+          all: "unset",
+          display: "flex",
+          flexDirection: "column",
+          width: "100%",
+          height: "100%",
+          cursor: "pointer",
+        }}
+      >
+        <div className="cover-frame">
+          {comic.format === "txt" || hasError || comic.isMissing || imgFailed ? (
+            <div className="cover-text-poster">
+              <div className="cover-text-poster-title">{comic.title}</div>
+              <div className="comic-submeta">{submeta}</div>
+            </div>
+          ) : (
+            <>
+              {!imgLoaded && <div className="cover-shimmer" aria-hidden="true" />}
+              <img
+                className={`cover-img${imgLoaded ? " loaded" : ""}`}
+                src={coverThumbUrl(comic.id, thumbVersion)}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                onLoad={() => setImgLoaded(true)}
+                onError={() => setImgFailed(true)}
+              />
+            </>
+          )}
+
+          <div className="cover-badge-row">
+            {showFormatBadge && <span className="format-tag">{comic.format.toUpperCase()}</span>}
+            {comic.isMissing && (
+              <span className="status-tag error">{translate(lang, "missingBadge")}</span>
+            )}
+            {!comic.isMissing && hasError && (
+              <span className="status-tag error">{translate(lang, "errorBadge")}</span>
+            )}
+            {!comic.isMissing && !hasError && comic.readStatus === "completed" && (
+              <span className="status-tag done">{translate(lang, "completedBadge")}</span>
+            )}
           </div>
-        ) : (
-          <>
-            {!imgLoaded && <div className="cover-shimmer" aria-hidden="true" />}
-            <img
-              className={`cover-img${imgLoaded ? " loaded" : ""}`}
-              src={coverThumbUrl(comic.id, thumbVersion)}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              onLoad={() => setImgLoaded(true)}
-              onError={() => setImgFailed(true)}
-            />
-          </>
-        )}
 
-        {onPeek && (
-          <span
-            role="button"
-            tabIndex={0}
-            className="card-quick-action"
-            title={translate(lang, "collectionsLabel")}
-            aria-label={`${translate(lang, "collectionsLabel")}: ${comic.title}`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              clearHold();
-              onPeek(comic);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                e.stopPropagation();
-                onPeek(comic);
-              }
-            }}
-          >
-            +
-          </span>
-        )}
-
-        <div className="cover-badge-row">
-          {showFormatBadge && <span className="format-tag">{comic.format.toUpperCase()}</span>}
-          {comic.isMissing && (
-            <span className="status-tag error">{translate(lang, "missingBadge")}</span>
-          )}
-          {!comic.isMissing && hasError && (
-            <span className="status-tag error">{translate(lang, "errorBadge")}</span>
-          )}
-          {!comic.isMissing && !hasError && comic.readStatus === "completed" && (
-            <span className="status-tag done">{translate(lang, "completedBadge")}</span>
+          {progress > 0 && !hasError && (
+            <div className="progress-strip" aria-hidden="true">
+              <div className="progress-strip-fill" style={{ width: `${progress}%` }} />
+            </div>
           )}
         </div>
 
-        {progress > 0 && !hasError && (
-          <div className="progress-strip" aria-hidden="true">
-            <div className="progress-strip-fill" style={{ width: `${progress}%` }} />
-          </div>
-        )}
-      </div>
+        <div className="comic-meta">
+          <h3 className="comic-title">{comic.title}</h3>
+          <p className="comic-submeta">{submeta}</p>
+          {comic.errorMessage && (
+            <p className="comic-error-text" role="alert">
+              {comic.errorMessage}
+            </p>
+          )}
+        </div>
+      </button>
 
-      <div className="comic-meta">
-        <h3 className="comic-title">{comic.title}</h3>
-        <p className="comic-submeta">{submeta}</p>
-        {comic.errorMessage && (
-          <p className="comic-error-text" role="alert">
-            {comic.errorMessage}
-          </p>
-        )}
-      </div>
-    </button>
+      {onPeek && (
+        <button
+          type="button"
+          className="card-quick-action"
+          title={translate(lang, "collectionsLabel")}
+          aria-label={`${translate(lang, "collectionsLabel")}: ${comic.title}`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            clearHold();
+            onPeek(comic);
+          }}
+        >
+          +
+        </button>
+      )}
+    </div>
   );
 }

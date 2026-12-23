@@ -1,5 +1,6 @@
 :root,
 [data-theme="comic"] {
+  color-scheme: dark;
   --bg-canvas: #111111;
   --bg-surface: #1b1b1b;
   --bg-elevated: #242424;
@@ -16,11 +17,12 @@
   --font-body: "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
   --text-scale: 1;
-  --motion-fast: 140ms;
-  --motion-step: steps(4, end);
+  --motion-fast: 150ms;
+  --motion-step: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 [data-theme="high-contrast"] {
+  color-scheme: dark;
   --bg-canvas: #000000;
   --bg-surface: #000000;
   --bg-elevated: #141414;
@@ -35,6 +37,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --bg-canvas: #f3efe6;
   --bg-surface: #ffffff;
   --bg-elevated: #eae4d6;

@@ -4,6 +4,7 @@ import {
   addComicToCollection,
   addTagToComic,
   coverThumbUrl,
+  deleteTag,
   fetchOnlineMetadata,
   filmstripThumbUrl,
   getComicCollectionIds,
@@ -47,13 +48,26 @@ export function InstantPeekModal({
   const [metaMessage, setMetaMessage] = useState<string | null>(null);
   const [memberCols, setMemberCols] = useState<Set<number>>(() => new Set());
   const [scrubIndex, setScrubIndex] = useState<number>(Math.max(0, comic.currentPage));
+  const [coverFailed, setCoverFailed] = useState(false);
 
   useEffect(() => {
     setLiveComic(comic);
     setRenameInput(comic.title);
     setIsRenaming(false);
     setMetaMessage(null);
+    setCoverFailed(false);
   }, [comic]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isRenaming) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isRenaming, onClose]);
 
   const handleSaveRename = async () => {
     const trimmed = renameInput.trim();
@@ -133,8 +147,17 @@ export function InstantPeekModal({
         prev.some((t) => t.id === created.id) ? prev : [...prev, created],
       );
       onLibraryMutated();
-    } catch {
-      // ignore duplicate / empty
+    } catch (err) {
+      setMetaMessage(String(err));
+    }
+  };
+
+  const handleDeleteTagGlobally = async (tag: TagRecord) => {
+    if (!window.confirm(`Delete tag "#${tag.name}" from all comics in the library?`)) return;
+    setTags((prev) => prev.filter((t) => t.id !== tag.id));
+    if (isTauriRuntime()) {
+      await deleteTag(tag.id).catch((err) => setMetaMessage(String(err)));
+      onLibraryMutated();
     }
   };
 
@@ -251,32 +274,37 @@ export function InstantPeekModal({
             </div>
           </div>
           <div style={{ display: "flex", gap: "0.5rem", flexShrink: 0 }}>
-            {comic.isMissing && (
-              <button
-                type="button"
-                className="btn btn-danger"
-                onClick={() => {
-                  if (isTauriRuntime()) {
-                    void removeComicEntry(comic.id).then(() => {
-                      onLibraryMutated();
-                      onClose();
-                    });
-                  } else {
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() => {
+                if (
+                  !window.confirm(
+                    `Remove "${liveComic.title}" from the library? The file on disk will not be deleted.`,
+                  )
+                ) {
+                  return;
+                }
+                if (isTauriRuntime()) {
+                  void removeComicEntry(comic.id).then(() => {
                     onLibraryMutated();
                     onClose();
-                  }
-                }}
-              >
-                Remove from library
-              </button>
-            )}
+                  });
+                } else {
+                  onLibraryMutated();
+                  onClose();
+                }
+              }}
+            >
+              Remove from library
+            </button>
             <button
               type="button"
               className="btn btn-accent"
               disabled={comic.isMissing || Boolean(comic.errorMessage)}
               onClick={() => {
                 onClose();
-                onOpenAtPage(comic);
+                onOpenAtPage(liveComic);
               }}
             >
               {translate(lang, "peekReadNow")}
@@ -289,11 +317,12 @@ export function InstantPeekModal({
 
         <div className="modal-body">
           <div className="peek-hero">
-            {!isTextDoc && !comic.isMissing && !comic.errorMessage && (
+            {comic.format !== "txt" && !comic.isMissing && !comic.errorMessage && !coverFailed && (
               <img
                 className="peek-cover"
                 src={coverThumbUrl(comic.id)}
                 alt=""
+                onError={() => setCoverFailed(true)}
               />
             )}
             <div className="peek-details">
@@ -387,9 +416,19 @@ export function InstantPeekModal({
                     type="button"
                     className="chip-x"
                     aria-label={`Remove tag ${tag.name}`}
+                    title={`Remove #${tag.name} from this issue`}
                     onClick={() => void handleRemoveTag(tag.id)}
                   >
                     ×
+                  </button>
+                  <button
+                    type="button"
+                    className="chip-x"
+                    aria-label={`Delete tag ${tag.name} from library`}
+                    title={`Delete #${tag.name} from library`}
+                    onClick={() => void handleDeleteTagGlobally(tag)}
+                  >
+                    🗑
                   </button>
                 </span>
               ))}

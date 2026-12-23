@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import type {
   AppSettings,
@@ -37,6 +37,17 @@ export function SettingsModal({
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   const patch = (partial: Partial<AppSettings>) => {
     onChangeSettings({ ...settings, ...partial });
@@ -318,7 +329,9 @@ export function SettingsModal({
                 onClick={() => {
                   const url = "https://comicvine.gamespot.com/api/";
                   if (isTauriRuntime()) {
-                    void openExternalUrl(url);
+                    void openExternalUrl(url).catch((err) => {
+                    setUpdateStatus(String(err));
+                  });
                   } else {
                     window.open(url, "_blank", "noopener,noreferrer");
                   }

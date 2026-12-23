@@ -26,6 +26,7 @@ export function ArcStrip({
   const [newArcName, setNewArcName] = useState("");
   const [editingArcId, setEditingArcId] = useState<number | null>(null);
   const [addComicSelection, setAddComicSelection] = useState<Record<number, string>>({});
+  const [failedCovers, setFailedCovers] = useState<Set<number>>(() => new Set());
 
   const submitArc = () => {
     const trimmed = newArcName.trim();
@@ -147,7 +148,11 @@ export function ArcStrip({
                         type="button"
                         className="chip"
                         aria-label={`Delete arc ${arc.name}`}
-                        onClick={() => onDeleteArc(arc.id)}
+                        onClick={() => {
+                        if (window.confirm(`Delete reading arc "${arc.name}"? Your comics remain on disk.`)) {
+                          onDeleteArc(arc.id);
+                        }
+                      }}
                       >
                         ×
                       </button>
@@ -172,8 +177,23 @@ export function ArcStrip({
                             title={comic.title}
                           >
                             <span className="arc-step-badge">{idx + 1}</span>
-                            {comic.format !== "epub" && comic.format !== "txt" && !comic.errorMessage ? (
-                              <img src={coverThumbUrl(comic.id)} alt="" loading="lazy" />
+                            {comic.format !== "txt" &&
+                            !comic.errorMessage &&
+                            !comic.isMissing &&
+                            !failedCovers.has(comic.id) ? (
+                              <img
+                                src={coverThumbUrl(comic.id)}
+                                alt=""
+                                loading="lazy"
+                                onError={() =>
+                                  setFailedCovers((prev) => {
+                                    if (prev.has(comic.id)) return prev;
+                                    const next = new Set(prev);
+                                    next.add(comic.id);
+                                    return next;
+                                  })
+                                }
+                              />
                             ) : (
                               <span className="arc-node-text">{comic.title}</span>
                             )}
