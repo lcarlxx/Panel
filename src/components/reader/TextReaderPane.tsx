@@ -70,21 +70,82 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function sanitizeCustomCss(raw: string): string {
+  // Reject dangerous constructs and prevent breaking out of `.text-reader-sheet { ... }`
+  const stripped = raw
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/@import\b[^;]*;?/gi, "")
+    .replace(/url\s*\([^)]*\)/gi, "")
+    .replace(/expression\s*\([^)]*\)/gi, "");
+  let depth = 0;
+  for (const ch of stripped) {
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth < 0) return "";
+    }
+  }
+  return depth === 0 ? stripped : "";
+}
+
 function injectAssetUrlsAndSearch(
   html: string,
   comicId: number,
   searchQuery?: string,
 ): string {
-  let out = html.replace(/data-epub-src="([^"]+)"/g, (_m, p1: string) => {
+  const withUrls = html.replace(/data-epub-src="([^"]+)"/g, (_m, p1: string) => {
     const url = epubAssetUrl(comicId, p1);
     return `src="${url}" data-epub-src="${p1}" loading="lazy" decoding="async"`;
   });
   const q = searchQuery?.trim();
-  if (q && q.length >= 2) {
-    const re = new RegExp(`(${escapeRegExp(q)})(?![^<]*>)`, "gi");
-    out = out.replace(re, '<mark class="epub-search-hit">$1</mark>');
+  if (!q || q.length < 2 || typeof DOMParser === "undefined") {
+    return withUrls;
   }
-  return out;
+  // Highlight only inside text nodes so HTML attributes, tags, and entities can never be corrupted.
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(`<div>${withUrls}</div>`, "text/html");
+  const root = doc.body.firstElementChild;
+  if (!root) return withUrls;
+  const re = new RegExp(escapeRegExp(q), "gi");
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  let node = walker.nextNode();
+  while (node) {
+    const parentTag = node.parentElement?.tagName.toLowerCase();
+    if (
+      parentTag !== "script" &&
+      parentTag !== "style" &&
+      parentTag !== "mark" &&
+      node.nodeValue &&
+      re.test(node.nodeValue)
+    ) {
+      re.lastIndex = 0;
+      textNodes.push(node as Text);
+    }
+    node = walker.nextNode();
+  }
+  for (const tn of textNodes) {
+    const text = tn.nodeValue ?? "";
+    const frag = doc.createDocumentFragment();
+    let lastIdx = 0;
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > lastIdx) {
+        frag.appendChild(doc.createTextNode(text.slice(lastIdx, m.index)));
+      }
+      const mark = doc.createElement("mark");
+      mark.className = "epub-search-hit";
+      mark.textContent = m[0];
+      frag.appendChild(mark);
+      lastIdx = m.index + m[0].length;
+    }
+    if (lastIdx < text.length) {
+      frag.appendChild(doc.createTextNode(text.slice(lastIdx)));
+    }
+    tn.parentNode?.replaceChild(frag, tn);
+  }
+  return root.innerHTML;
 }
 
 export function TextReaderPane({
@@ -132,9 +193,27 @@ export function TextReaderPane({
   const [footnoteText, setFootnoteText] = useState<string | null>(null);
   const [externalUrlPrompt, setExternalUrlPrompt] = useState<string | null>(null);
   const [selectedText, setSelectedText] = useState<string>("");
+  const selectedTextRef = useRef<string>("");
+  selectedTextRef.current = selectedText;
+  const hadSelectionOnPointerDownRef = useRef<boolean>(false);
   const [noteDraft, setNoteDraft] = useState<string>("");
   const [showNoteInput, setShowNoteInput] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isSpeechPaused, setIsSpeechPaused] = useState(false);
+
+  useEffect(() => {
+    if (!lightboxSrc && !footnoteText && !externalUrlPrompt) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        if (lightboxSrc) setLightboxSrc(null);
+        else if (externalUrlPrompt) setExternalUrlPrompt(null);
+        else if (footnoteText) setFootnoteText(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [lightboxSrc, footnoteText, externalUrlPrompt]);
 
   const isPaginated = typography.layout !== "scroll" && typography.writingMode !== "vertical";
 
@@ -609,10 +688,28 @@ export function TextReaderPane({
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     if (bookLanguage) utter.lang = bookLanguage;
-    utter.onend = () => setIsSpeaking(false);
-    utter.onerror = () => setIsSpeaking(false);
+    utter.onend = () => {
+      setIsSpeaking(false);
+      setIsSpeechPaused(false);
+    };
+    utter.onerror = () => {
+      setIsSpeaking(false);
+      setIsSpeechPaused(false);
+    };
     setIsSpeaking(true);
+    setIsSpeechPaused(false);
     window.speechSynthesis.speak(utter);
+  };
+
+  const handleTogglePauseSpeech = () => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+      setIsSpeechPaused(false);
+    } else {
+      window.speechSynthesis.pause();
+      setIsSpeechPaused(true);
+    }
   };
 
   const handleStopSpeech = () => {
@@ -620,6 +717,7 @@ export function TextReaderPane({
       window.speechSynthesis.cancel();
     }
     setIsSpeaking(false);
+    setIsSpeechPaused(false);
   };
 
   const handleContentClick = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -680,6 +778,12 @@ export function TextReaderPane({
       return;
     }
 
+    // Never toggle HUD or turn page when tapping to dismiss an existing text selection/highlight
+    if (hadSelectionOnPointerDownRef.current) {
+      hadSelectionOnPointerDownRef.current = false;
+      return;
+    }
+
     // Never toggle HUD or turn page while selecting text
     const sel = window.getSelection?.()?.toString().trim() ?? "";
     if (sel.length > 0) return;
@@ -705,6 +809,9 @@ export function TextReaderPane({
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const liveSel = window.getSelection?.()?.toString().trim() ?? "";
+    hadSelectionOnPointerDownRef.current =
+      liveSel.length > 0 || selectedTextRef.current.length > 0;
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointersRef.current.size === 2) {
       const [p1, p2] = Array.from(pointersRef.current.values());
@@ -781,6 +888,7 @@ export function TextReaderPane({
     "--epub-max-width": `${typography.marginCh}ch`,
     "--epub-para-gap": `${typography.paragraphSpacingEm}em`,
     "--epub-align": typography.align,
+    "--epub-hyphens": typography.hyphens ? "auto" : "none",
   } as CSSProperties;
 
   const bookPct =
@@ -888,8 +996,8 @@ export function TextReaderPane({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
     >
-      {typography.customCss.trim() && (
-        <style>{`.text-reader-sheet { ${typography.customCss} }`}</style>
+      {typography.customCss.trim() && sanitizeCustomCss(typography.customCss) && (
+        <style>{`.text-reader-sheet { ${sanitizeCustomCss(typography.customCss)} }`}</style>
       )}
 
       {/* Back/Forward history bar after following links */}
@@ -911,7 +1019,10 @@ export function TextReaderPane({
       {/* Active TTS mini-bar */}
       {isSpeaking && (
         <div className="epub-tts-bar" role="status" onClick={(e) => e.stopPropagation()}>
-          <span>Reading aloud…</span>
+          <span>{isSpeechPaused ? "Speech paused" : "Reading aloud…"}</span>
+          <button type="button" className="chip" onClick={handleTogglePauseSpeech}>
+            {isSpeechPaused ? "Resume" : "Pause"}
+          </button>
           <button type="button" className="chip" onClick={handleStopSpeech}>
             Stop
           </button>
@@ -1186,7 +1297,9 @@ export function TextReaderPane({
                 const url = externalUrlPrompt;
                 setExternalUrlPrompt(null);
                 if (isTauriRuntime()) {
-                  void openExternalUrl(url);
+                  void openExternalUrl(url).catch((err) => {
+                    onNotify?.(String(err));
+                  });
                 } else {
                   window.open(url, "_blank", "noopener,noreferrer");
                 }

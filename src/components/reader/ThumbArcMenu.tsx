@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FitMode, ReaderLayout, ReadingDirection } from "../../types/panel";
 import { translate } from "../../i18n";
 
@@ -38,6 +38,18 @@ export function ThumbArcMenu({
   onExit,
 }: ThumbArcMenuProps) {
   const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [open]);
 
   const actions = [
     { label: layout.toUpperCase(), onClick: onCycleLayout, angle: 95, radius: 132 },

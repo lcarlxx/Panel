@@ -3,6 +3,7 @@ import type { TocEntry } from "../../types/panel";
 import {
   BUILTIN_EPUB_PRESETS,
   DEFAULT_EPUB_TYPOGRAPHY,
+  deleteCustomPreset,
   exportHighlights,
   loadCustomPresets,
   saveCustomPreset,
@@ -259,6 +260,14 @@ export function EpubTypographyDrawer({
             >
               Justify
             </button>
+            <button
+              type="button"
+              className="chip"
+              aria-pressed={typography.hyphens}
+              onClick={() => patch({ hyphens: !typography.hyphens })}
+            >
+              Hyphenation
+            </button>
           </div>
         </div>
 
@@ -317,7 +326,7 @@ export function EpubTypographyDrawer({
         <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
           <span className="meta-filter-label">Presets</span>
           <div className="chip-row">
-            {[...BUILTIN_EPUB_PRESETS, ...customPresets].map((preset) => (
+            {BUILTIN_EPUB_PRESETS.map((preset) => (
               <button
                 key={preset.id}
                 type="button"
@@ -326,6 +335,26 @@ export function EpubTypographyDrawer({
               >
                 {preset.name}
               </button>
+            ))}
+            {customPresets.map((preset) => (
+              <span key={preset.id} className="chip-group" style={{ display: "inline-flex", alignItems: "center", gap: "0.15rem" }}>
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => onChange({ ...typography, ...preset.settings })}
+                >
+                  {preset.name}
+                </button>
+                <button
+                  type="button"
+                  className="chip"
+                  aria-label={`Delete preset ${preset.name}`}
+                  title={`Delete preset ${preset.name}`}
+                  onClick={() => setCustomPresets(deleteCustomPreset(preset.id))}
+                >
+                  ×
+                </button>
+              </span>
             ))}
           </div>
           <div style={{ display: "flex", gap: "0.35rem" }}>
@@ -381,6 +410,7 @@ interface EpubAnnotationsDrawerProps {
   comicId: number;
   highlights: EpubHighlight[];
   onJump: (chapterIndex: number) => void;
+  onEditNote?: (id: string, note: string) => void;
   onDelete: (id: string) => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
@@ -391,10 +421,13 @@ export function EpubAnnotationsDrawer({
   comicId,
   highlights,
   onJump,
+  onEditNote,
   onDelete,
   onNotify,
   onClose,
 }: EpubAnnotationsDrawerProps) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingNote, setEditingNote] = useState("");
   const handleExport = (fmt: "txt" | "md" | "json") => {
     const content = exportHighlights(bookTitle, comicId, highlights, fmt);
     const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
@@ -454,20 +487,66 @@ export function EpubAnnotationsDrawer({
                   <span className={`epub-hl-dot epub-hl-${h.color}`} aria-hidden="true" />{" "}
                   {h.chapterTitle || `Ch. ${h.chapterIndex + 1}`}
                 </button>
-                <button
-                  type="button"
-                  className="chip"
-                  aria-label="Delete highlight"
-                  onClick={() => onDelete(h.id)}
-                >
-                  ×
-                </button>
+                <div style={{ display: "flex", gap: "0.25rem" }}>
+                  {onEditNote && (
+                    <button
+                      type="button"
+                      className="chip"
+                      aria-label="Edit highlight note"
+                      onClick={() => {
+                        setEditingId(h.id);
+                        setEditingNote(h.note);
+                      }}
+                    >
+                      Edit
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="chip"
+                    aria-label="Delete highlight"
+                    onClick={() => onDelete(h.id)}
+                  >
+                    ×
+                  </button>
+                </div>
               </div>
               <span className="search-hit-snippet">“{h.text}”</span>
-              {h.note && (
-                <span style={{ fontSize: "0.78rem", color: "var(--text-primary)" }}>
-                  Note: {h.note}
-                </span>
+              {editingId === h.id && onEditNote ? (
+                <div style={{ display: "flex", gap: "0.35rem", marginTop: "0.25rem" }}>
+                  <input
+                    type="text"
+                    className="inline-create-input"
+                    style={{ flex: 1 }}
+                    aria-label="Highlight note"
+                    value={editingNote}
+                    onChange={(e) => setEditingNote(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        onEditNote(h.id, editingNote.trim());
+                        setEditingId(null);
+                      } else if (e.key === "Escape") {
+                        setEditingId(null);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="chip"
+                    onClick={() => {
+                      onEditNote(h.id, editingNote.trim());
+                      setEditingId(null);
+                    }}
+                  >
+                    Save
+                  </button>
+                </div>
+              ) : (
+                h.note && (
+                  <span style={{ fontSize: "0.78rem", color: "var(--text-primary)" }}>
+                    Note: {h.note}
+                  </span>
+                )
               )}
             </div>
           ))

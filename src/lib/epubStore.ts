@@ -26,6 +26,7 @@ export interface EpubTypography {
   marginCh: number; // 45..95 (max-width in ch)
   paragraphSpacingEm: number; // 0.4..1.8
   align: "left" | "justify";
+  hyphens: boolean;
   layout: EpubLayoutMode;
   writingMode: EpubWritingMode;
   overridePublisherStyles: boolean;
@@ -41,6 +42,7 @@ export const DEFAULT_EPUB_TYPOGRAPHY: EpubTypography = {
   marginCh: 68,
   paragraphSpacingEm: 1.05,
   align: "left",
+  hyphens: true,
   layout: "scroll",
   writingMode: "horizontal",
   overridePublisherStyles: true,
@@ -230,6 +232,16 @@ export function saveCustomPreset(name: string, settings: EpubTypography): EpubPr
     ...loadCustomPresets().filter((p) => p.name.toLowerCase() !== trimmed.toLowerCase()),
     { id: `custom-${Date.now()}`, name: trimmed, settings },
   ];
+  try {
+    window.localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+  return next;
+}
+
+export function deleteCustomPreset(id: string): EpubPreset[] {
+  const next = loadCustomPresets().filter((p) => p.id !== id);
   try {
     window.localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(next));
   } catch {
