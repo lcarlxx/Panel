@@ -47,20 +47,66 @@ fn read_text_pages(path: &Path) -> Result<Vec<Vec<String>>, FormatError> {
     let mut current_page: Vec<String> = Vec::new();
     let mut current_chars = 0usize;
 
-    for para in raw_paragraphs {
-        let len = para.chars().count();
-        if !current_page.is_empty() && current_chars + len > CHARS_PER_PAGE {
-            pages.push(std::mem::take(&mut current_page));
-            current_chars = 0;
+    for raw_para in raw_paragraphs {
+        for para in split_oversized_paragraph(&raw_para, CHARS_PER_PAGE) {
+            let len = para.chars().count();
+            if !current_page.is_empty() && current_chars + len > CHARS_PER_PAGE {
+                pages.push(std::mem::take(&mut current_page));
+                current_chars = 0;
+            }
+            current_chars += len;
+            current_page.push(para);
         }
-        current_chars += len;
-        current_page.push(para);
     }
     if !current_page.is_empty() {
         pages.push(current_page);
     }
 
     Ok(pages)
+}
+
+fn split_oversized_paragraph(para: &str, max_chars: usize) -> Vec<String> {
+    if para.chars().count() <= max_chars {
+        return vec![para.to_string()];
+    }
+    let mut chunks = Vec::new();
+    let mut current = String::new();
+    let mut current_len = 0usize;
+    for word in para.split_whitespace() {
+        let wlen = word.chars().count();
+        let added = if current.is_empty() { wlen } else { wlen + 1 };
+        if !current.is_empty() && current_len + added > max_chars {
+            chunks.push(std::mem::take(&mut current));
+            current_len = 0;
+        }
+        if !current.is_empty() {
+            current.push(' ');
+            current_len += 1;
+        }
+        if wlen > max_chars {
+            let mut part = String::new();
+            let mut plen = 0usize;
+            for ch in word.chars() {
+                part.push(ch);
+                plen += 1;
+                if plen >= max_chars {
+                    chunks.push(std::mem::take(&mut part));
+                    plen = 0;
+                }
+            }
+            if !part.is_empty() {
+                current = part;
+                current_len = plen;
+            }
+        } else {
+            current.push_str(word);
+            current_len += wlen;
+        }
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
 }
 
 pub fn inspect(path: &Path) -> Result<DocumentSummary, FormatError> {
@@ -87,4 +133,21 @@ pub fn read_page(path: &Path, page_index: usize) -> Result<PageContent, FormatEr
         chapter_index: page_index,
         total_chapters: total,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_single_giant_paragraph_across_multiple_pages() {
+        let giant = "NoBlankLines ".repeat(1200);
+        let chunks = split_oversized_paragraph(&giant, CHARS_PER_PAGE);
+        assert!(
+            chunks.len() > 2,
+            "expected multiple chunks, got {}",
+            chunks.len()
+        );
+        assert!(chunks.iter().all(|c| c.chars().count() <= CHARS_PER_PAGE));
+    }
 }
