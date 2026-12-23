@@ -47,7 +47,7 @@ test.describe("Library", () => {
   test("renders the shell with every fixture comic", async ({ page }) => {
     await openLibrary(page);
 
-    await expect(page.getByText("6 items")).toBeVisible();
+    await expect(page.locator(".comic-card")).toHaveCount(6);
     await expect(page.getByRole("button", { name: "Open Synthetic Hero 1", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Open Synthetic Hero 2", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Open Night Shift", exact: true })).toBeVisible();
@@ -62,7 +62,7 @@ test.describe("Library", () => {
 
     await expect(page.getByRole("button", { name: "Open Night Shift", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Open Synthetic Hero 1", exact: true })).toHaveCount(0);
-    await expect(page.getByText("1 items")).toBeVisible();
+    await expect(page.locator(".comic-card")).toHaveCount(1);
   });
 
   test("filters by reading status", async ({ page }) => {
@@ -77,9 +77,10 @@ test.describe("Library", () => {
   test("switches to the longbox perspective view", async ({ page }) => {
     await openLibrary(page);
 
+    await expect(page.getByRole("button", { name: "Longbox" })).toBeVisible();
     await page.getByRole("button", { name: "Longbox" }).click();
 
-    await expect(page.getByLabel("Longbox perspective view")).toBeVisible();
+    await expect(page.getByLabel("Cover flow library view")).toBeVisible();
   });
 
   test("opens Instant Peek from the cover context menu", async ({ page }) => {
