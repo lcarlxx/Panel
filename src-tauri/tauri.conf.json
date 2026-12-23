@@ -13,7 +13,8 @@
     "windows": [
       {
         "label": "main",
-        "title": "PANEL",
+        "title": "Panel",
+        "decorations": false,
         "width": 1280,
         "height": 820,
         "minWidth": 640,
@@ -21,7 +22,7 @@
         "resizable": true,
         "fullscreen": false,
         "dragDropEnabled": true,
-        "zoomHotkeysEnabled": true
+        "zoomHotkeysEnabled": false
       }
     ],
     "security": {
