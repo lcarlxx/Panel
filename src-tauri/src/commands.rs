@@ -205,29 +205,78 @@ pub async fn fetch_online_metadata(
         .ok_or_else(|| "Comic not found after update".to_string())
 }
 
-#[tauri::command]
-pub fn open_external_url(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") {
+pub fn validate_external_url(raw: &str) -> Result<String, String> {
+    if raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("URL must not contain control characters or whitespace".to_string());
+    }
+    let parsed = reqwest::Url::parse(raw).map_err(|e| format!("Invalid URL: {e}"))?;
+    if parsed.scheme() != "https" {
         return Err("Only https:// URLs are allowed".to_string());
     }
+    if parsed.host_str().map(|h| h.is_empty()).unwrap_or(true) {
+        return Err("URL must include a valid host".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("URLs with embedded credentials are not allowed".to_string());
+    }
+    Ok(parsed.to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn open_url_windows(url: &str) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut std::ffi::c_void,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+
+    const SW_SHOWNORMAL: i32 = 1;
+    let op: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
+    let file: Vec<u16> = OsStr::new(url).encode_wide().chain(Some(0)).collect();
+    let rc = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            op.as_ptr(),
+            file.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if rc <= 32 {
+        return Err(format!("Failed to open URL (ShellExecuteW code {rc})"));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let validated = validate_external_url(&url)?;
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &url])
-            .spawn()
-            .map_err(|e| format!("Failed to open URL: {e}"))?;
+        open_url_windows(&validated)?;
     }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .arg(&url)
+            .arg(&validated)
             .spawn()
             .map_err(|e| format!("Failed to open URL: {e}"))?;
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         std::process::Command::new("xdg-open")
-            .arg(&url)
+            .arg(&validated)
             .spawn()
             .map_err(|e| format!("Failed to open URL: {e}"))?;
     }
@@ -879,4 +928,36 @@ pub fn get_text_index_status(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Comic not found.".to_string())?;
     Ok(state.ocr_jobs.get_status(&state.db, &comic))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_external_url;
+
+    #[test]
+    fn validates_safe_https_urls() {
+        assert!(validate_external_url("https://example.com").is_ok());
+        assert!(validate_external_url("https://example.com/?a=1&b=2#frag").is_ok());
+        assert!(validate_external_url("https://comicvine.gamespot.com/api/").is_ok());
+    }
+
+    #[test]
+    fn rejects_unsafe_external_urls() {
+        for bad in [
+            "http://example.com",
+            "javascript:alert(1)",
+            "file:///C:/Windows/win.ini",
+            "data:text/html,<script>alert(1)</script>",
+            "https://example.com/a b",
+            "https://example.com/\r\nwhoami",
+            "https://user:pass@example.com/",
+            "https://",
+            "",
+        ] {
+            assert!(
+                validate_external_url(bad).is_err(),
+                "expected URL to be rejected: {bad}"
+            );
+        }
+    }
 }
