@@ -9,10 +9,13 @@ use tauri::{AppHandle, Manager};
 const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
 
 pub fn log_file_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_log_dir()
-        .map_err(|e| format!("failed to resolve app log dir: {e}"))?;
+    let dir = match std::env::var_os("PANEL_DATA_DIR") {
+        Some(val) if !val.is_empty() => PathBuf::from(val).join("logs"),
+        _ => app
+            .path()
+            .app_log_dir()
+            .map_err(|e| format!("failed to resolve app log dir: {e}"))?,
+    };
     fs::create_dir_all(&dir).map_err(|e| format!("failed to create log dir: {e}"))?;
     Ok(dir.join("panel.log"))
 }
@@ -94,6 +97,106 @@ pub fn init_file_logger(path: PathBuf) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+pub fn redact_log_text(raw: &str) -> String {
+    raw.lines()
+        .map(redact_log_line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn redact_log_line(line: &str) -> String {
+    // Scrub API key query parameters if ever logged
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    let lower = line.to_ascii_lowercase();
+    let mut offset = 0usize;
+    while let Some(pos) = lower[offset..].find("api_key=") {
+        let abs = offset + pos;
+        out.push_str(&line[offset..abs + "api_key=".len()]);
+        let after = abs + "api_key=".len();
+        let end = line[after..]
+            .find(['&', ' ', '"', '\'', ')', ']'])
+            .map(|i| after + i)
+            .unwrap_or(line.len());
+        out.push_str("[REDACTED]");
+        offset = end;
+        rest = &line[offset..];
+    }
+    if out.is_empty() {
+        out.push_str(line);
+    } else {
+        out.push_str(rest);
+    }
+
+    // Scrub Windows absolute paths (e.g. C:\Users\alice\Comics\issue.cbz -> <path>\issue.cbz)
+    let bytes = out.as_bytes();
+    let mut result = String::with_capacity(out.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 2 < bytes.len()
+            && bytes[i].is_ascii_alphabetic()
+            && bytes[i + 1] == b':'
+            && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/')
+        {
+            let start = i;
+            let mut j = i + 3;
+            while j < bytes.len()
+                && !matches!(
+                    bytes[j],
+                    b'"' | b'\'' | b'\r' | b'\n' | b',' | b';' | b')' | b']'
+                )
+            {
+                if bytes[j] == b':' && j + 1 < bytes.len() && bytes[j + 1] == b' ' {
+                    break;
+                }
+                j += 1;
+            }
+            let seg = out[start..j].trim_end();
+            let trimmed_len = seg.len();
+            if let Some(file_name) = Path::new(seg).file_name().and_then(|s| s.to_str()) {
+                result.push_str("<path>/");
+                result.push_str(file_name);
+            } else {
+                result.push_str("<path>");
+            }
+            i = start + trimmed_len;
+            continue;
+        }
+        if out[i..].starts_with("/Users/")
+            || out[i..].starts_with("/home/")
+            || out[i..].starts_with("/mnt/")
+        {
+            let start = i;
+            let mut j = i + 1;
+            while j < bytes.len()
+                && !matches!(
+                    bytes[j],
+                    b'"' | b'\'' | b'\r' | b'\n' | b',' | b';' | b')' | b']'
+                )
+            {
+                if bytes[j] == b':' && j + 1 < bytes.len() && bytes[j + 1] == b' ' {
+                    break;
+                }
+                j += 1;
+            }
+            let seg = out[start..j].trim_end();
+            let trimmed_len = seg.len();
+            if let Some(file_name) = Path::new(seg).file_name().and_then(|s| s.to_str()) {
+                result.push_str("<path>/");
+                result.push_str(file_name);
+            } else {
+                result.push_str("<path>");
+            }
+            i = start + trimmed_len;
+            continue;
+        }
+        let ch = out[i..].chars().next().unwrap_or(' ');
+        result.push(ch);
+        i += ch.len_utf8();
+    }
+    result
+}
+
 pub fn read_recent_logs(path: &Path, max_bytes: u64) -> io::Result<String> {
     if !path.exists() {
         return Ok(String::from("No log entries recorded yet."));
@@ -105,7 +208,8 @@ pub fn read_recent_logs(path: &Path, max_bytes: u64) -> io::Result<String> {
     }
     let mut buf = Vec::new();
     file.read_to_end(&mut buf)?;
-    Ok(String::from_utf8_lossy(&buf).into_owned())
+    let raw = String::from_utf8_lossy(&buf);
+    Ok(redact_log_text(&raw))
 }
 
 #[cfg(test)]
@@ -119,7 +223,19 @@ mod tests {
         let path = dir.join("test.log");
         fs::write(&path, "line1\nline2\nline3\n").expect("write log");
         let tail = read_recent_logs(&path, 12).expect("read tail");
-        assert_eq!(tail, "line2\nline3\n");
+        assert_eq!(tail, "line2\nline3");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redacts_paths_and_api_keys() {
+        let sample = "WARN Skipping C:\\Users\\alice\\Comics\\secret.cbz: bad zip\nINFO GET https://example.com/?api_key=TOPSECRET123&format=json\nWARN Could not watch /home/bob/library/book.epub: missing";
+        let redacted = redact_log_text(sample);
+        assert!(!redacted.contains("C:\\Users\\alice"));
+        assert!(!redacted.contains("/home/bob"));
+        assert!(!redacted.contains("TOPSECRET123"));
+        assert!(redacted.contains("<path>/secret.cbz"));
+        assert!(redacted.contains("api_key=[REDACTED]"));
+        assert!(redacted.contains("<path>/book.epub"));
     }
 }
