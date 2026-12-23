@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { DuplicateGroup } from "../../types/panel";
 import { translate } from "../../i18n";
 
@@ -14,12 +15,26 @@ export function DuplicatesModal({
   onRemoveEntry,
   onClose,
 }: DuplicatesModalProps) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   return (
     <div
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="duplicates-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="modal-panel">
         <div className="modal-header">

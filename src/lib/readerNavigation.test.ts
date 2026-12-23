@@ -29,6 +29,8 @@ describe("readerNavigation", () => {
     expect(stepPageIndex(3, 10, 1, "double", wide)).toBe(4);
     expect(stepPageIndex(4, 10, -1, "double", wide)).toBe(3);
     expect(stepPageIndex(3, 10, -1, "double", wide)).toBe(1);
+    // When the final spread [8, 9] already includes the last page, stepping forward stays put
+    expect(stepPageIndex(8, 10, 1, "double", wide)).toBe(8);
   });
 
   it("classifies thumb edge tap zones and LTR/RTL direction", () => {

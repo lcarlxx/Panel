@@ -44,6 +44,45 @@ describe("formatComicSubmeta & readingProgressPercent", () => {
     ).toBe("#137 · 1980 · 34p");
   });
 
+  it("shows chapters instead of pages for EPUBs", () => {
+    expect(
+      formatComicSubmeta(
+        makeComic({
+          format: "epub",
+          issueNumber: null,
+          year: null,
+          pageCount: 37,
+          readStatus: "unread",
+          currentPage: 0,
+        }),
+      ),
+    ).toBe("37 chapters");
+    expect(
+      formatComicSubmeta(
+        makeComic({
+          format: "epub",
+          issueNumber: null,
+          year: null,
+          pageCount: 1,
+          readStatus: "unread",
+          currentPage: 0,
+        }),
+      ),
+    ).toBe("1 chapter");
+    expect(
+      formatComicSubmeta(
+        makeComic({
+          format: "epub",
+          issueNumber: null,
+          year: null,
+          pageCount: 37,
+          readStatus: "reading",
+          currentPage: 4,
+        }),
+      ),
+    ).toBe("5/37 chapters");
+  });
+
   it("computes reading progress percentage accurately", () => {
     expect(readingProgressPercent(makeComic())).toBe(65);
     expect(readingProgressPercent(makeComic({ readStatus: "completed" }))).toBe(100);

@@ -64,8 +64,11 @@ export function Filmstrip({
     const rail = railRef.current;
     if (!rail) return;
     const active = rail.querySelector<HTMLButtonElement>(".filmstrip-item.active");
-    if (active && typeof active.scrollIntoView === "function") {
-      active.scrollIntoView({ behavior: "auto", inline: "center", block: "nearest" });
+    if (active) {
+      // Scroll ONLY the horizontal filmstrip rail — never use scrollIntoView(), which
+      // programmatically scrolls overflow:hidden ancestors like .reader-root when the HUD is hidden.
+      const targetLeft = active.offsetLeft - rail.clientWidth / 2 + active.offsetWidth / 2;
+      rail.scrollLeft = Math.max(0, targetLeft);
     }
   }, [currentPage]);
 

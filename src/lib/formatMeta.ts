@@ -13,7 +13,14 @@ export function formatComicSubmeta(comic: ComicRecord): string {
   }
   if (comic.pageCount > 0) {
     const shownPage = Math.min(comic.currentPage + 1, comic.pageCount);
-    if (comic.readStatus === "unread" && comic.currentPage === 0) {
+    if (comic.format === "epub") {
+      const unit = comic.pageCount === 1 ? "chapter" : "chapters";
+      if (comic.readStatus === "unread" && comic.currentPage === 0) {
+        parts.push(`${comic.pageCount} ${unit}`);
+      } else {
+        parts.push(`${shownPage}/${comic.pageCount} ${unit}`);
+      }
+    } else if (comic.readStatus === "unread" && comic.currentPage === 0) {
       parts.push(`${comic.pageCount}p`);
     } else {
       parts.push(`${shownPage}/${comic.pageCount}`);

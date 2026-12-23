@@ -252,6 +252,46 @@ fn resolve_general_ref(ref_event: &quick_xml::events::BytesRef<'_>) -> String {
         .unwrap_or(entity)
 }
 
+fn is_raster_image_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".png")
+        || lower.ends_with(".webp")
+        || lower.ends_with(".gif")
+        || lower.ends_with(".bmp")
+}
+
+fn extract_first_image_from_xhtml(xhtml: &str, xhtml_path: &str) -> Option<String> {
+    let base_dir = xhtml_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    let mut reader = Reader::from_str(xhtml);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let tag = e.local_name().as_ref().to_ascii_lowercase();
+                if tag == "img" || tag == "image" {
+                    for attr in e.attributes().flatten() {
+                        let k = attr.key.local_name().as_ref().to_ascii_lowercase();
+                        if (tag == "img" && k == "src") || (tag == "image" && k == "href") {
+                            if let Ok(v) = attr.normalized_value(quick_xml::XmlVersion::default()) {
+                                let resolved = resolve_relative(base_dir, &v);
+                                if is_safe_archive_path(&resolved)
+                                    && is_raster_image_path(&resolved)
+                                {
+                                    return Some(resolved);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    None
+}
+
 fn parse_manifest_item(
     e: &quick_xml::events::BytesStart<'_>,
     base_dir: &str,
@@ -504,11 +544,43 @@ fn parse_opf(xml: &str, opf_path: &str) -> EpubSpine {
         }
     }
 
-    metadata.cover_path = cover_prop_path.or_else(|| {
-        cover_id_meta
-            .and_then(|id| manifest.get(&id).cloned())
-            .filter(|p| is_safe_archive_path(p))
-    });
+    metadata.cover_path = cover_prop_path
+        .or_else(|| {
+            cover_id_meta.as_deref().and_then(|meta_val| {
+                manifest
+                    .get(meta_val)
+                    .cloned()
+                    .or_else(|| {
+                        let needle = meta_val.to_ascii_lowercase();
+                        manifest
+                            .values()
+                            .find(|p| {
+                                let lower = p.to_ascii_lowercase();
+                                is_raster_image_path(&lower)
+                                    && (lower == needle || lower.ends_with(&format!("/{needle}")))
+                            })
+                            .cloned()
+                    })
+                    .filter(|p| is_safe_archive_path(p))
+            })
+        })
+        .or_else(|| {
+            manifest
+                .iter()
+                .find(|(id, p)| {
+                    if !is_safe_archive_path(p) || !is_raster_image_path(p) {
+                        return false;
+                    }
+                    let id_low = id.to_ascii_lowercase();
+                    let fname = p.rsplit('/').next().unwrap_or(p).to_ascii_lowercase();
+                    id_low == "cover"
+                        || id_low == "cover-image"
+                        || id_low.contains("cover")
+                        || fname.starts_with("cover.")
+                        || fname.contains("cover")
+                })
+                .map(|(_, p)| p.clone())
+        });
 
     let ncx_path = spine_toc_id
         .and_then(|id| manifest.get(&id).cloned())
@@ -710,11 +782,34 @@ pub fn extract_cover(path: &Path) -> Result<Vec<u8>, FormatError> {
     let mut archive = ZipArchive::new(file)
         .map_err(|e| FormatError::Corrupt(format!("invalid EPUB archive: {e}")))?;
     let spine = load_spine(&mut archive)?;
-    let cover_path = spine
-        .metadata
-        .cover_path
-        .ok_or(FormatError::UnsupportedFormat)?;
-    read_zip_entry_bytes(&mut archive, &cover_path, MAX_ENTRY_BYTES)
+
+    if let Some(ref cover_path) = spine.metadata.cover_path {
+        if is_raster_image_path(cover_path) {
+            if let Ok(bytes) = read_zip_entry_bytes(&mut archive, cover_path, MAX_ENTRY_BYTES) {
+                return Ok(bytes);
+            }
+        } else if let Ok(xhtml) = read_zip_entry_text(&mut archive, cover_path) {
+            // Some EPUB2 files point `<meta name="cover">` to a cover.xhtml wrapper page.
+            if let Some(img_path) = extract_first_image_from_xhtml(&xhtml, cover_path) {
+                if let Ok(bytes) = read_zip_entry_bytes(&mut archive, &img_path, MAX_ENTRY_BYTES) {
+                    return Ok(bytes);
+                }
+            }
+        }
+    }
+
+    // Fallback: inspect the first spine chapter (often a cover XHTML wrapper) for its cover image.
+    if let Some(first_ch) = spine.chapters.first() {
+        if let Ok(xhtml) = read_zip_entry_text(&mut archive, first_ch) {
+            if let Some(img_path) = extract_first_image_from_xhtml(&xhtml, first_ch) {
+                if let Ok(bytes) = read_zip_entry_bytes(&mut archive, &img_path, MAX_ENTRY_BYTES) {
+                    return Ok(bytes);
+                }
+            }
+        }
+    }
+
+    Err(FormatError::UnsupportedFormat)
 }
 
 pub fn inspect(path: &Path) -> Result<DocumentSummary, FormatError> {
@@ -981,6 +1076,40 @@ mod tests {
             }
             _ => panic!("expected text chapter"),
         }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_cover_from_xhtml_wrapper_and_filename_fallback() {
+        let container = br#"<?xml version="1.0"?>
+        <container version="1.0"><rootfiles>
+          <rootfile full-path="OEBPS/content.opf"/>
+        </rootfiles></container>"#;
+        let opf = br#"<?xml version="1.0"?>
+        <package>
+          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:title>Wrapper Cover Book</dc:title>
+          </metadata>
+          <manifest>
+            <item id="p1" href="text/titlepage.xhtml" media-type="application/xhtml+xml"/>
+            <item id="img1" href="images/front_art.png" media-type="image/png"/>
+          </manifest>
+          <spine><itemref idref="p1"/></spine>
+        </package>"#;
+        let titlepage = br#"<html xmlns="http://www.w3.org/1999/xhtml">
+          <body><svg><image xlink:href="../images/front_art.png"/></svg></body>
+        </html>"#;
+
+        let (dir, path) = build_epub(&[
+            ("META-INF/container.xml", container),
+            ("OEBPS/content.opf", opf),
+            ("OEBPS/text/titlepage.xhtml", titlepage),
+            ("OEBPS/images/front_art.png", b"fakepng"),
+        ]);
+
+        let cover = extract_cover(&path).expect("fallback cover from first spine xhtml");
+        assert_eq!(cover, b"fakepng");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

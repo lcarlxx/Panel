@@ -56,6 +56,33 @@ describe("LongboxView & ArcStrip", () => {
     expect(screen.getByRole("heading", { name: "Issue #1" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Flip Back/i }));
     expect(screen.getByRole("heading", { name: "Trade Vol 1" })).toBeTruthy();
+
+    // Global keyboard arrows work without manually focusing the stage
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByRole("heading", { name: "Issue #1" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByRole("heading", { name: "Trade Vol 1" })).toBeTruthy();
+  });
+
+  it("renders EPUB cover images in Cover Flow and falls back to text poster only on load error", () => {
+    const epubBook: ComicRecord = {
+      ...makeComic(10, "Dune", 12),
+      format: "epub",
+      fileName: "Dune.epub",
+    };
+    const { container } = render(
+      <LongboxView
+        comics={[epubBook]}
+        lang="en"
+        thumbVersions={{}}
+        onOpenComic={() => {}}
+        onPeekComic={() => {}}
+      />,
+    );
+    const img = container.querySelector(".coverflow-card img") as HTMLImageElement | null;
+    expect(img).not.toBeNull();
+    if (img) fireEvent.error(img);
+    expect(container.querySelector(".coverflow-card .cover-text-poster")).not.toBeNull();
   });
 
   it("displays ArcStrip progress and jumps to next unread issue", () => {

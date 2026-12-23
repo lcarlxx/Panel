@@ -50,7 +50,11 @@ export function stepPageIndex(
   if (delta === 1) {
     const visible = computeVisiblePages(clamped, totalPages, layout, "ltr", widePages);
     const step = visible.length;
-    return Math.min(totalPages - 1, clamped + step);
+    // Already displaying the last page inside the current spread — don't re-show it solo
+    if (clamped + step >= totalPages) {
+      return clamped;
+    }
+    return clamped + step;
   } else {
     if (clamped <= 1) return 0;
     const cand = clamped - 2;

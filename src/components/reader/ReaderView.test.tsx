@@ -425,4 +425,56 @@ describe("ReaderView", () => {
     fireEvent.keyDown(window, { key: "L" });
     expect(layoutBtn.textContent).toContain("Scroll");
   });
+
+  it("turns pages cleanly on rapid mouse edge clicks, small trackpad horizontal ticks, and preserves fit-width", () => {
+    render(
+      <ReaderView
+        comic={sampleComic}
+        settings={{ ...DEFAULT_SETTINGS, defaultFitMode: "fit-width" }}
+        onExit={() => {}}
+        onProgressUpdated={() => {}}
+        onNotify={() => {}}
+      />,
+    );
+
+    const stage = screen.getByRole("region", { name: /Reading Watchmen #1/i });
+    stage.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        width: 1000,
+        height: 800,
+        right: 1000,
+        bottom: 800,
+        x: 0,
+        y: 0,
+        toJSON: () => {},
+      }) as DOMRect;
+
+    // 1. Two rapid mouse clicks on the right edge advance 2 pages without accidentally zooming
+    fireEvent.pointerDown(stage, { pointerId: 1, pointerType: "mouse", button: 0, clientX: 900, clientY: 400 });
+    fireEvent.pointerUp(stage, { pointerId: 1, pointerType: "mouse", button: 0, clientX: 900, clientY: 400 });
+    fireEvent.pointerDown(stage, { pointerId: 2, pointerType: "mouse", button: 0, clientX: 900, clientY: 400 });
+    fireEvent.pointerUp(stage, { pointerId: 2, pointerType: "mouse", button: 0, clientX: 900, clientY: 400 });
+
+    expect(screen.getByText(/Page 5 \/ 10/)).toBeTruthy();
+    expect(screen.getByText(/100%/)).toBeTruthy();
+    // Fit Width must NOT have been silently clobbered to Fit Screen
+    expect(screen.getByRole("button", { name: "Switch fit mode" }).textContent).toContain("Fit Width");
+
+    // 2. Small 120Hz Precision Touchpad horizontal ticks (deltaX = 3) accumulate and turn to Page 6
+    act(() => {
+      for (let i = 0; i < 20; i++) {
+        stage.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaX: 3,
+            deltaY: 0,
+            cancelable: true,
+            bubbles: true,
+          }),
+        );
+      }
+    });
+    expect(screen.getByText(/Page 6 \/ 10/)).toBeTruthy();
+  });
 });
