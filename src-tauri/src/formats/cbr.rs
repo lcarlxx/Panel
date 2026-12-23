@@ -27,6 +27,12 @@ fn cbr_index_cache() -> &'static Mutex<CbrIndexMap> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+pub fn clear_index_cache() {
+    if let Ok(mut cache) = cbr_index_cache().lock() {
+        cache.clear();
+    }
+}
+
 fn cbr_archive_stamp(path: &Path) -> Option<ArchiveStamp> {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.len(), meta.modified().ok()))
@@ -49,7 +55,9 @@ fn cached_cbr_images(path: &Path) -> Result<Arc<Vec<String>>, FormatError> {
     if let Some(s) = stamp {
         if let Ok(mut cache) = cbr_index_cache().lock() {
             if cache.len() >= MAX_CACHED_CBR_INDEXES && !cache.contains_key(&key) {
-                cache.clear();
+                if let Some(evict_key) = cache.keys().next().cloned() {
+                    cache.remove(&evict_key);
+                }
             }
             cache.insert(key, (s, Arc::clone(&arc)));
         }

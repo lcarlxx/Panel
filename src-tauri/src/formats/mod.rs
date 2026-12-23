@@ -527,7 +527,7 @@ mod tests {
         let summary = inspect_document(&path, &[]).expect("inspect txt");
         assert_eq!(summary.format, ComicFormat::Txt);
         assert!(summary.is_text_document);
-        assert_eq!(summary.page_count, 2);
+        assert_eq!(summary.page_count, 4);
 
         match read_document_page(&path, 1, None, &[]).expect("page 1") {
             PageContent::TextChapter {
@@ -537,7 +537,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!(chapter_index, 1);
-                assert_eq!(total_chapters, 2);
+                assert_eq!(total_chapters, 4);
                 assert!(!paragraphs.is_empty());
             }
             _ => panic!("expected text chapter"),

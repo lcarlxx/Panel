@@ -14,9 +14,11 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
+
+const MAX_RETAINED_FINISHED_JOBS: usize = 32;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,12 +32,14 @@ pub struct OcrJobStatus {
 }
 
 struct ActiveJob {
+    generation: u64,
     pause_flag: Arc<AtomicBool>,
     status: OcrJobStatus,
 }
 
 pub struct OcrJobManager {
     jobs: Mutex<HashMap<i64, ActiveJob>>,
+    next_generation: AtomicU64,
 }
 
 impl Default for OcrJobManager {
@@ -48,6 +52,23 @@ impl OcrJobManager {
     pub fn new() -> Self {
         Self {
             jobs: Mutex::new(HashMap::new()),
+            next_generation: AtomicU64::new(1),
+        }
+    }
+
+    fn prune_finished_jobs(jobs: &mut HashMap<i64, ActiveJob>) {
+        let finished: Vec<i64> = jobs
+            .iter()
+            .filter(|(_, job)| !job.status.running)
+            .map(|(id, _)| *id)
+            .collect();
+        if finished.len() > MAX_RETAINED_FINISHED_JOBS {
+            for id in finished
+                .into_iter()
+                .take(jobs.len() - MAX_RETAINED_FINISHED_JOBS)
+            {
+                jobs.remove(&id);
+            }
         }
     }
 
@@ -56,7 +77,7 @@ impl OcrJobManager {
             return active.status.clone();
         }
         let indexed = db
-            .get_indexed_page_indices(comic.id)
+            .get_indexed_page_indices_for_sig(comic.id, comic.file_size, comic.modified_time)
             .map(|s| s.len())
             .unwrap_or(0);
         OcrJobStatus {
@@ -89,16 +110,20 @@ impl OcrJobManager {
         comic: ComicRecord,
     ) -> OcrJobStatus {
         let total_pages = usize::try_from(comic.page_count).unwrap_or(0);
-        let already_indexed = db.get_indexed_page_indices(comic.id).unwrap_or_default();
+        let already_indexed = db
+            .get_indexed_page_indices_for_sig(comic.id, comic.file_size, comic.modified_time)
+            .unwrap_or_default();
 
         {
             let mut jobs = self.jobs.lock();
+            Self::prune_finished_jobs(&mut jobs);
             if let Some(existing) = jobs.get(&comic.id) {
                 if existing.status.running && !existing.pause_flag.load(Ordering::SeqCst) {
                     return existing.status.clone();
                 }
             }
 
+            let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
             let pause_flag = Arc::new(AtomicBool::new(false));
             let initial_status = OcrJobStatus {
                 comic_id: comic.id,
@@ -113,6 +138,7 @@ impl OcrJobManager {
                 jobs.insert(
                     comic.id,
                     ActiveJob {
+                        generation,
                         pause_flag,
                         status: initial_status.clone(),
                     },
@@ -123,6 +149,7 @@ impl OcrJobManager {
             jobs.insert(
                 comic.id,
                 ActiveJob {
+                    generation,
                     pause_flag: Arc::clone(&pause_flag),
                     status: initial_status.clone(),
                 },
@@ -130,8 +157,10 @@ impl OcrJobManager {
 
             let manager = Arc::clone(self);
             let comic_id = comic.id;
+            let file_size = comic.file_size;
+            let modified_time = comic.modified_time;
 
-            std::thread::Builder::new()
+            let spawned = std::thread::Builder::new()
                 .name(format!("panel-ocr-{comic_id}"))
                 .spawn(move || {
                     let mut indexed_set = already_indexed;
@@ -141,9 +170,13 @@ impl OcrJobManager {
                             let status = {
                                 let mut map = manager.jobs.lock();
                                 if let Some(job) = map.get_mut(&comic_id) {
-                                    job.status.running = false;
-                                    job.status.paused = true;
-                                    Some(job.status.clone())
+                                    if job.generation == generation {
+                                        job.status.running = false;
+                                        job.status.paused = true;
+                                        Some(job.status.clone())
+                                    } else {
+                                        None
+                                    }
                                 } else {
                                     None
                                 }
@@ -160,9 +193,14 @@ impl OcrJobManager {
 
                         match index_single_page(&comic, page_idx, &cache) {
                             Ok((text, source)) => {
-                                if let Err(err) =
-                                    db.upsert_page_text(comic_id, page_idx as i64, &text, source)
-                                {
+                                if let Err(err) = db.upsert_page_text_with_sig(
+                                    comic_id,
+                                    page_idx as i64,
+                                    &text,
+                                    source,
+                                    Some(file_size),
+                                    Some(modified_time),
+                                ) {
                                     log::warn!("Failed to cache OCR text: {err}");
                                 } else {
                                     indexed_set.insert(page_idx as i64);
@@ -177,8 +215,12 @@ impl OcrJobManager {
                                 let status = {
                                     let mut map = manager.jobs.lock();
                                     if let Some(job) = map.get_mut(&comic_id) {
-                                        job.status.last_error = Some(err);
-                                        Some(job.status.clone())
+                                        if job.generation == generation {
+                                            job.status.last_error = Some(err);
+                                            Some(job.status.clone())
+                                        } else {
+                                            None
+                                        }
                                     } else {
                                         None
                                     }
@@ -193,8 +235,12 @@ impl OcrJobManager {
                         let status = {
                             let mut map = manager.jobs.lock();
                             if let Some(job) = map.get_mut(&comic_id) {
-                                job.status.indexed_pages = indexed_set.len();
-                                Some(job.status.clone())
+                                if job.generation == generation {
+                                    job.status.indexed_pages = indexed_set.len();
+                                    Some(job.status.clone())
+                                } else {
+                                    None
+                                }
                             } else {
                                 None
                             }
@@ -207,10 +253,14 @@ impl OcrJobManager {
                     let final_status = {
                         let mut map = manager.jobs.lock();
                         if let Some(job) = map.get_mut(&comic_id) {
-                            job.status.running = false;
-                            job.status.paused = false;
-                            job.status.indexed_pages = indexed_set.len();
-                            Some(job.status.clone())
+                            if job.generation == generation {
+                                job.status.running = false;
+                                job.status.paused = false;
+                                job.status.indexed_pages = indexed_set.len();
+                                Some(job.status.clone())
+                            } else {
+                                None
+                            }
                         } else {
                             None
                         }
@@ -218,8 +268,18 @@ impl OcrJobManager {
                     if let Some(st) = final_status {
                         let _ = app.emit("panel://ocr-progress", st);
                     }
-                })
-                .ok();
+                });
+
+            if let Err(err) = spawned {
+                let err_msg = format!("Failed to start OCR thread: {err}");
+                if let Some(job) = jobs.get_mut(&comic_id) {
+                    if job.generation == generation {
+                        job.status.running = false;
+                        job.status.last_error = Some(err_msg);
+                        return job.status.clone();
+                    }
+                }
+            }
 
             initial_status
         }

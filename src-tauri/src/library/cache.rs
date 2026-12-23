@@ -335,12 +335,25 @@ impl MediaCache {
 }
 
 fn write_atomic(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = dest.with_extension(format!("tmp.{}", std::process::id()));
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = dest.with_extension(format!("tmp.{}.{seq}", std::process::id()));
     fs::write(&tmp, bytes)?;
-    if fs::rename(&tmp, dest).is_err() {
-        let _ = fs::remove_file(&tmp);
+    match fs::rename(&tmp, dest) {
+        Ok(()) => Ok(()),
+        Err(first_err) => {
+            // Windows rename fails if destination exists and is temporarily held; try remove+rename
+            if dest.exists() {
+                let _ = fs::remove_file(dest);
+                if fs::rename(&tmp, dest).is_ok() {
+                    return Ok(());
+                }
+            }
+            let _ = fs::remove_file(&tmp);
+            Err(first_err)
+        }
     }
-    Ok(())
 }
 
 #[cfg(test)]

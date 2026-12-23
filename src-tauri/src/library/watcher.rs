@@ -1,5 +1,5 @@
 use crate::db::LibraryDb;
-use crate::formats::ComicFormat;
+use crate::formats::{self, ComicFormat};
 use crate::library::scanner;
 use crate::platform::normalize_fs_path;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -84,10 +84,15 @@ impl LibraryWatcher {
                     for path in ready {
                         pending.remove(&path);
                         let normalized = normalize_fs_path(&path);
+                        // Invalidate archive handle/index caches whenever a file changes or disappears
+                        formats::cbz::clear_index_cache();
+                        formats::cbr::clear_index_cache();
                         if normalized.exists() {
+                            // Prefer the longest (most specific) matching watched folder for nested/overlapping roots
                             let folder_id = folders_snapshot
                                 .iter()
-                                .find(|(_, root)| normalized.starts_with(root))
+                                .filter(|(_, root)| normalized.starts_with(root))
+                                .max_by_key(|(_, root)| root.as_os_str().len())
                                 .map(|(id, _)| *id);
                             if scanner::scan_single_file(&db, folder_id, &normalized, &pdfium_dirs)
                                 .is_ok()
