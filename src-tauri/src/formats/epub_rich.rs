@@ -59,14 +59,55 @@ fn escape_html_attr(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+fn decode_css_escapes(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let chars: Vec<char> = raw.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' && i + 1 < chars.len() {
+            let mut j = i + 1;
+            let mut hex = String::new();
+            while j < chars.len() && hex.len() < 6 && chars[j].is_ascii_hexdigit() {
+                hex.push(chars[j]);
+                j += 1;
+            }
+            if !hex.is_empty() {
+                if let Ok(cp) = u32::from_str_radix(&hex, 16) {
+                    if let Some(ch) = char::from_u32(cp) {
+                        out.push(ch);
+                        if j < chars.len() && chars[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+            out.push(chars[i + 1]);
+            i += 2;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
 fn sanitize_inline_style(raw: &str) -> Option<String> {
-    let lower = raw.to_ascii_lowercase();
-    if lower.contains("expression(")
-        || lower.contains("javascript:")
-        || lower.contains("vbscript:")
-        || lower.contains("http://")
-        || lower.contains("https://")
-        || lower.contains("@import")
+    let decoded = decode_css_escapes(raw).to_ascii_lowercase();
+    let compact: String = decoded.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.contains("expression(")
+        || compact.contains("javascript:")
+        || compact.contains("vbscript:")
+        || compact.contains("http://")
+        || compact.contains("https://")
+        || compact.contains("file:")
+        || compact.contains("data:")
+        || compact.contains("//")
+        || compact.contains("@import")
+        || compact.contains("url(")
+        || compact.contains("behavior:")
+        || compact.contains("-moz-binding")
     {
         return None;
     }
@@ -76,6 +117,18 @@ fn sanitize_inline_style(raw: &str) -> Option<String> {
     } else {
         Some(trimmed.to_string())
     }
+}
+
+fn is_safe_raster_data_uri(lower: &str) -> bool {
+    const ALLOWED: &[&str] = &[
+        "data:image/png;base64,",
+        "data:image/jpeg;base64,",
+        "data:image/jpg;base64,",
+        "data:image/webp;base64,",
+        "data:image/gif;base64,",
+        "data:image/avif;base64,",
+    ];
+    ALLOWED.iter().any(|prefix| lower.starts_with(prefix))
 }
 
 fn is_allowed_tag(tag: &str) -> bool {
@@ -233,11 +286,15 @@ pub fn sanitize_xhtml_to_html(
                     if lower.starts_with("http://")
                         || lower.starts_with("https://")
                         || lower.starts_with("javascript:")
+                        || lower.starts_with("//")
                     {
                         continue;
                     }
-                    if lower.starts_with("data:image/") {
-                        dst.push_str(&format!(" src=\"{}\"", escape_html_attr(&val)));
+                    if lower.starts_with("data:") {
+                        if is_safe_raster_data_uri(&lower) {
+                            dst.push_str(&format!(" src=\"{}\"", escape_html_attr(&val)));
+                        }
+                        continue;
                     } else {
                         let resolved = resolve_relative(base_dir, &val);
                         if is_safe_archive_path(&resolved) {
@@ -301,12 +358,20 @@ pub fn sanitize_xhtml_to_html(
             if let Some(href) = raw_href {
                 let trimmed = href.trim();
                 let lower = trimmed.to_ascii_lowercase();
-                if lower.starts_with("https://") || lower.starts_with("http://") {
+                if lower.starts_with("https://") {
                     dst.push_str(&format!(
                         " href=\"#\" data-external-href=\"{}\"",
                         escape_html_attr(trimmed)
                     ));
-                } else if !lower.starts_with("javascript:") && !lower.starts_with("vbscript:") {
+                } else if lower.starts_with("http://")
+                    || lower.starts_with("//")
+                    || lower.starts_with("data:")
+                    || lower.starts_with("file:")
+                    || lower.starts_with("javascript:")
+                    || lower.starts_with("vbscript:")
+                {
+                    // Drop insecure / non-https / dangerous external schemes
+                } else {
                     let (file_part, frag_part) = match trimmed.split_once('#') {
                         Some((f, fr)) => (f, Some(percent_decode(fr))),
                         None => (trimmed, None),
@@ -458,7 +523,7 @@ pub fn parse_nav_toc(
                             }
                         }
                     }
-                    if is_toc || !in_toc_nav {
+                    if is_toc {
                         in_toc_nav = true;
                         nav_depth = 1;
                     } else if in_toc_nav {
@@ -680,6 +745,42 @@ mod tests {
         assert!(html.contains(r#"data-epub-frag="note1""#));
         assert!(html.contains(r#"data-epub-noteref="1""#));
         assert!(html.contains(r#"data-external-href="https://example.org""#));
+    }
+
+    #[test]
+    fn blocks_svg_data_uris_css_escapes_and_http_links() {
+        let map = HashMap::new();
+        let xhtml = r#"<html><body>
+          <img src="data:image/svg+xml;base64,PHN2Zz4=" alt="bad"/>
+          <img src="data:image/png;base64,iVBORw0KGgo=" alt="ok"/>
+          <p style="background:url(//evil.example/p.png)">p1</p>
+          <p style="background:url(file:///C:/Windows/win.ini)">p2</p>
+          <p style="background:url(\68ttp://evil.example/p.png)">p3</p>
+          <a href="http://insecure.example">badlink</a>
+          <a href="https://safe.example">goodlink</a>
+        </body></html>"#;
+        let html = sanitize_xhtml_to_html(xhtml, "OEBPS/c.xhtml", &map);
+        assert!(!html.contains("svg+xml"));
+        assert!(html.contains("data:image/png;base64,iVBORw0KGgo="));
+        assert!(!html.contains("evil.example"));
+        assert!(!html.contains("win.ini"));
+        assert!(!html.contains("insecure.example"));
+        assert!(html.contains(r#"data-external-href="https://safe.example""#));
+    }
+
+    #[test]
+    fn ignores_landmarks_nav_before_toc_nav() {
+        let mut map = HashMap::new();
+        map.insert("OEBPS/ch1.xhtml".to_string(), 0);
+        map.insert("OEBPS/ch2.xhtml".to_string(), 1);
+        let nav = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+          <nav epub:type="landmarks"><ol><li><a href="ch1.xhtml">Cover Landmark</a></li></ol></nav>
+          <nav epub:type="toc"><ol><li><a href="ch1.xhtml">Real Chapter 1</a></li><li><a href="ch2.xhtml">Real Chapter 2</a></li></ol></nav>
+        </body></html>"#;
+        let toc = parse_nav_toc(nav, "OEBPS/nav.xhtml", &map);
+        assert_eq!(toc.len(), 2);
+        assert_eq!(toc[0].title, "Real Chapter 1");
+        assert_eq!(toc[1].title, "Real Chapter 2");
     }
 
     #[test]
