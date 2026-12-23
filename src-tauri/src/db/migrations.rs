@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 2;
+pub const CURRENT_SCHEMA_VERSION: i32 = 3;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS folders (
@@ -139,6 +139,13 @@ CREATE TABLE IF NOT EXISTS page_text_index (
 );
 "#;
 
+const MIGRATION_V3: &str = r#"
+ALTER TABLE comics ADD COLUMN title_manual INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE comics ADD COLUMN metadata_source TEXT NOT NULL DEFAULT 'filename';
+ALTER TABLE page_text_index ADD COLUMN file_size INTEGER;
+ALTER TABLE page_text_index ADD COLUMN modified_time INTEGER;
+"#;
+
 pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     let mut version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -155,6 +162,14 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         let tx = conn.transaction()?;
         tx.execute_batch(MIGRATION_V2)?;
         tx.pragma_update(None, "user_version", 2)?;
+        tx.commit()?;
+        version = 2;
+    }
+
+    if version < 3 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V3)?;
+        tx.pragma_update(None, "user_version", 3)?;
         tx.commit()?;
     }
 

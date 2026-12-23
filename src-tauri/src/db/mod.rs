@@ -14,6 +14,68 @@ use thiserror::Error;
 
 pub use models::*;
 
+pub(crate) fn escape_like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 4);
+    for ch in raw.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+pub(crate) fn parse_settings_resilient(json: &str) -> AppSettings {
+    if let Ok(full) = serde_json::from_str::<AppSettings>(json) {
+        return full;
+    }
+    let mut out = AppSettings::default();
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(json) else {
+        log::warn!("Settings JSON malformed; using defaults");
+        return out;
+    };
+    if let Some(v) = map.get("theme").and_then(|v| v.as_str()) {
+        out.theme = v.to_string();
+    }
+    if let Some(v) = map.get("textScale").and_then(|v| v.as_f64()) {
+        out.text_scale = v;
+    }
+    if let Some(v) = map.get("defaultLayout").and_then(|v| v.as_str()) {
+        out.default_layout = v.to_string();
+    }
+    if let Some(v) = map.get("defaultFitMode").and_then(|v| v.as_str()) {
+        out.default_fit_mode = v.to_string();
+    }
+    if let Some(v) = map.get("defaultReadingDirection").and_then(|v| v.as_str()) {
+        out.default_reading_direction = v.to_string();
+    }
+    if let Some(v) = map.get("defaultPaperStock").and_then(|v| v.as_str()) {
+        out.default_paper_stock = v.to_string();
+    }
+    if let Some(v) = map.get("spotColorSampling").and_then(|v| v.as_bool()) {
+        out.spot_color_sampling = v;
+    }
+    if let Some(v) = map.get("touchSensitivity").and_then(|v| v.as_f64()) {
+        out.touch_sensitivity = v;
+    }
+    if let Some(v) = map.get("language").and_then(|v| v.as_str()) {
+        out.language = v.to_string();
+    }
+    if let Some(v) = map.get("checkUpdatesPrompt").and_then(|v| v.as_bool()) {
+        out.check_updates_prompt = v;
+    }
+    if let Some(v) = map.get("comicvineApiKey").and_then(|v| v.as_str()) {
+        out.comicvine_api_key = v.to_string();
+    }
+    if let Some(v) = map.get("showFormatBadge").and_then(|v| v.as_bool()) {
+        out.show_format_badge = v;
+    }
+    if let Some(v) = map.get("epubTheme").and_then(|v| v.as_str()) {
+        out.epub_theme = v.to_string();
+    }
+    out
+}
+
 #[derive(Debug, Error)]
 pub enum DbError {
     #[error("database error: {0}")]
@@ -75,11 +137,41 @@ impl LibraryDb {
     pub fn remove_folder(&self, folder_id: i64) -> Result<(), DbError> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
-        // Remove comics belonging solely to this folder (never deletes files on disk).
-        tx.execute(
-            "DELETE FROM comics WHERE folder_id = ?1",
-            params![folder_id],
-        )?;
+
+        // Check remaining watched folders so overlapping child/parent folders keep their comics.
+        let other_folders: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare("SELECT id, path FROM folders WHERE id != ?1")?;
+            let rows = stmt
+                .query_map(params![folder_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+
+        let affected_comics: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare("SELECT id, path FROM comics WHERE folder_id = ?1")?;
+            let rows = stmt
+                .query_map(params![folder_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+
+        for (comic_id, comic_path) in affected_comics {
+            let cpath = Path::new(&comic_path);
+            let fallback = other_folders
+                .iter()
+                .filter(|(_, root)| cpath.starts_with(Path::new(root)))
+                .max_by_key(|(_, root)| root.len())
+                .map(|(id, _)| *id);
+            if let Some(new_folder_id) = fallback {
+                tx.execute(
+                    "UPDATE comics SET folder_id = ?1 WHERE id = ?2",
+                    params![new_folder_id, comic_id],
+                )?;
+            } else {
+                tx.execute("DELETE FROM comics WHERE id = ?1", params![comic_id])?;
+            }
+        }
+
         tx.execute("DELETE FROM folders WHERE id = ?1", params![folder_id])?;
         tx.commit()?;
         Ok(())
@@ -134,13 +226,13 @@ impl LibraryDb {
                     file_size = ?4,
                     modified_time = ?5,
                     content_hash = ?6,
-                    title = ?7,
-                    series = ?8,
-                    issue_number = ?9,
-                    year = ?10,
-                    writer = ?11,
-                    penciller = ?12,
-                    summary = ?13,
+                    title = CASE WHEN title_manual = 1 THEN title ELSE ?7 END,
+                    series = CASE WHEN metadata_source = 'online' AND series IS NOT NULL THEN series ELSE ?8 END,
+                    issue_number = CASE WHEN metadata_source = 'online' AND issue_number IS NOT NULL THEN issue_number ELSE ?9 END,
+                    year = CASE WHEN metadata_source = 'online' AND year IS NOT NULL THEN year ELSE ?10 END,
+                    writer = CASE WHEN metadata_source = 'online' AND writer IS NOT NULL THEN writer ELSE ?11 END,
+                    penciller = CASE WHEN metadata_source = 'online' AND penciller IS NOT NULL THEN penciller ELSE ?12 END,
+                    summary = CASE WHEN metadata_source = 'online' AND summary IS NOT NULL THEN summary ELSE ?13 END,
                     page_count = CASE WHEN ?14 > 0 THEN ?14 ELSE page_count END,
                     reading_direction = ?15,
                     is_missing = 0,
@@ -191,13 +283,13 @@ impl LibraryDb {
                         format = ?4,
                         file_size = ?5,
                         modified_time = ?6,
-                        title = ?7,
-                        series = ?8,
-                        issue_number = ?9,
-                        year = ?10,
-                        writer = COALESCE(?11, writer),
-                        penciller = COALESCE(?12, penciller),
-                        summary = COALESCE(?13, summary),
+                        title = CASE WHEN title_manual = 1 THEN title ELSE ?7 END,
+                        series = CASE WHEN metadata_source = 'online' AND series IS NOT NULL THEN series ELSE ?8 END,
+                        issue_number = CASE WHEN metadata_source = 'online' AND issue_number IS NOT NULL THEN issue_number ELSE ?9 END,
+                        year = CASE WHEN metadata_source = 'online' AND year IS NOT NULL THEN year ELSE ?10 END,
+                        writer = COALESCE(CASE WHEN metadata_source = 'online' THEN writer ELSE ?11 END, writer),
+                        penciller = COALESCE(CASE WHEN metadata_source = 'online' THEN penciller ELSE ?12 END, penciller),
+                        summary = COALESCE(CASE WHEN metadata_source = 'online' THEN summary ELSE ?13 END, summary),
                         page_count = CASE WHEN ?14 > 0 THEN ?14 ELSE page_count END,
                         is_missing = 0,
                         error_message = ?15,
@@ -351,7 +443,8 @@ impl LibraryDb {
                  year = COALESCE(?4, year),
                  writer = COALESCE(?5, writer),
                  penciller = COALESCE(?6, penciller),
-                 summary = COALESCE(?7, summary)
+                 summary = COALESCE(?7, summary),
+                 metadata_source = 'online'
              WHERE id = ?1",
             params![
                 comic_id,
@@ -376,7 +469,7 @@ impl LibraryDb {
     pub fn rename_comic(&self, comic_id: i64, title: &str) -> Result<Option<ComicRecord>, DbError> {
         let conn = self.conn.lock();
         conn.execute(
-            "UPDATE comics SET title = ?2 WHERE id = ?1",
+            "UPDATE comics SET title = ?2, title_manual = 1 WHERE id = ?1",
             params![comic_id, title],
         )?;
         let row = conn
@@ -447,21 +540,28 @@ impl LibraryDb {
             }
         }
 
+        let mut unicode_search_lower: Option<String> = None;
         if let Some(ref search) = query.search {
             let trimmed = search.trim();
             if !trimmed.is_empty() {
-                let pattern = format!("%{trimmed}%");
-                params_vec.push(Box::new(pattern.clone()));
-                let p1 = params_vec.len();
-                params_vec.push(Box::new(pattern.clone()));
-                let p2 = params_vec.len();
-                params_vec.push(Box::new(pattern.clone()));
-                let p3 = params_vec.len();
-                params_vec.push(Box::new(pattern));
-                let p4 = params_vec.len();
-                conditions.push(format!(
-                    "(title LIKE ?{p1} OR COALESCE(series, '') LIKE ?{p2} OR COALESCE(writer, '') LIKE ?{p3} OR file_name LIKE ?{p4})"
-                ));
+                if trimmed.is_ascii() {
+                    let escaped = escape_like_pattern(trimmed);
+                    let pattern = format!("%{escaped}%");
+                    params_vec.push(Box::new(pattern.clone()));
+                    let p1 = params_vec.len();
+                    params_vec.push(Box::new(pattern.clone()));
+                    let p2 = params_vec.len();
+                    params_vec.push(Box::new(pattern.clone()));
+                    let p3 = params_vec.len();
+                    params_vec.push(Box::new(pattern));
+                    let p4 = params_vec.len();
+                    conditions.push(format!(
+                        "(title LIKE ?{p1} ESCAPE '\\' OR COALESCE(series, '') LIKE ?{p2} ESCAPE '\\' OR COALESCE(writer, '') LIKE ?{p3} ESCAPE '\\' OR file_name LIKE ?{p4} ESCAPE '\\')"
+                    ));
+                } else {
+                    // SQLite's built-in NOCASE LIKE folds ASCII only; filter Unicode in Rust.
+                    unicode_search_lower = Some(trimmed.to_lowercase());
+                }
             }
         }
 
@@ -493,6 +593,24 @@ impl LibraryDb {
         let rows = stmt
             .query_map(param_refs.as_slice(), map_comic)?
             .collect::<Result<Vec<_>, _>>()?;
+        if let Some(needle) = unicode_search_lower {
+            let filtered = rows
+                .into_iter()
+                .filter(|c| {
+                    c.title.to_lowercase().contains(&needle)
+                        || c.series
+                            .as_deref()
+                            .map(|s| s.to_lowercase().contains(&needle))
+                            .unwrap_or(false)
+                        || c.writer
+                            .as_deref()
+                            .map(|s| s.to_lowercase().contains(&needle))
+                            .unwrap_or(false)
+                        || c.file_name.to_lowercase().contains(&needle)
+                })
+                .collect();
+            return Ok(filtered);
+        }
         Ok(rows)
     }
 
@@ -677,7 +795,7 @@ impl LibraryDb {
             )
             .optional()?;
         match raw {
-            Some(json) => Ok(serde_json::from_str(&json).unwrap_or_default()),
+            Some(json) => Ok(parse_settings_resilient(&json)),
             None => Ok(AppSettings::default()),
         }
     }
@@ -813,7 +931,7 @@ mod tests {
     #[test]
     fn runs_migrations_and_persists_progress_across_moves() {
         let db = LibraryDb::open_in_memory().expect("open memory db");
-        assert_eq!(db.schema_version().expect("version"), 2);
+        assert_eq!(db.schema_version().expect("version"), 3);
 
         let folder = db.add_folder(r"C:\Comics").expect("add folder");
         let comic = db
@@ -898,5 +1016,107 @@ mod tests {
         assert_eq!(h1, h2);
         assert_eq!(h1.len(), 64);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn escapes_like_wildcards_and_folds_unicode_case() {
+        let db = LibraryDb::open_in_memory().expect("db");
+        let f = db.add_folder(r"C:\QA").expect("f");
+        let c1 = db
+            .upsert_comic_from_scan(&sample_input(f.id, r"C:\QA\cafe.cbz", "h1", "Café Hero"))
+            .expect("c1");
+        db.upsert_comic_from_scan(&sample_input(f.id, r"C:\QA\pct.cbz", "h2", "100% Pure"))
+            .expect("c2");
+
+        let pct = db
+            .list_comics(&LibraryQuery {
+                search: Some("%".into()),
+                ..Default::default()
+            })
+            .expect("pct");
+        assert_eq!(pct.len(), 1);
+        assert_eq!(pct[0].title, "100% Pure");
+
+        let und = db
+            .list_comics(&LibraryQuery {
+                search: Some("_".into()),
+                ..Default::default()
+            })
+            .expect("und");
+        assert!(und.is_empty());
+
+        let uni = db
+            .list_comics(&LibraryQuery {
+                search: Some("CAFÉ".into()),
+                ..Default::default()
+            })
+            .expect("uni");
+        assert_eq!(uni.len(), 1);
+        assert_eq!(uni[0].id, c1.id);
+
+        db.upsert_page_text_with_sig(c1.id, 0, "Normal Café page", "text", Some(10), Some(1))
+            .expect("t0");
+        db.upsert_page_text_with_sig(c1.id, 1, "50% off sale", "text", Some(10), Some(1))
+            .expect("t1");
+        assert_eq!(db.search_comic_text(c1.id, "%").expect("spct").len(), 1);
+        assert_eq!(db.search_comic_text(c1.id, "CAFÉ").expect("suni").len(), 1);
+        assert_eq!(
+            db.get_indexed_page_indices_for_sig(c1.id, 10, 1)
+                .expect("sig1")
+                .len(),
+            2
+        );
+        assert!(db
+            .get_indexed_page_indices_for_sig(c1.id, 11, 1)
+            .expect("sig2")
+            .is_empty());
+    }
+
+    #[test]
+    fn dedups_case_insensitive_tags_collections_arcs_and_protects_manual_rename_and_overlap() {
+        let db = LibraryDb::open_in_memory().expect("db");
+        let f1 = db.add_folder(r"C:\QA\Comics").expect("f1");
+        let f2 = db.add_folder(r"C:\QA\Comics\Sub").expect("f2");
+        let c1 = db
+            .upsert_comic_from_scan(&sample_input(
+                f1.id,
+                r"C:\QA\Comics\Sub\hero.cbz",
+                "h1",
+                "Original",
+            ))
+            .expect("c1");
+
+        let t1 = db.add_tag_to_comic(c1.id, "Manga").expect("t1");
+        let t2 = db.add_tag_to_comic(c1.id, "manga").expect("t2");
+        assert_eq!(t1.id, t2.id);
+
+        let col1 = db.create_collection("Favs", None).expect("col1");
+        let col2 = db.create_collection("favs", None).expect("col2");
+        assert_eq!(col1.id, col2.id);
+
+        let a1 = db.create_arc("Saga", None).expect("a1");
+        let a2 = db.create_arc("saga", None).expect("a2");
+        assert_eq!(a1.id, a2.id);
+
+        db.rename_comic(c1.id, "My Custom Name").expect("rename");
+        let mut rescanned = sample_input(f1.id, r"C:\QA\Comics\Sub\hero.cbz", "h1", "Filename");
+        rescanned.file_size = 999;
+        let updated = db.upsert_comic_from_scan(&rescanned).expect("rescan");
+        assert_eq!(updated.title, "My Custom Name");
+
+        // Removing parent folder must preserve comic inside overlapping child folder f2
+        db.remove_folder(f1.id).expect("rm f1");
+        let survivor = db.get_comic(c1.id).expect("get").expect("still exists");
+        assert_eq!(survivor.folder_id, Some(f2.id));
+    }
+
+    #[test]
+    fn parses_partially_corrupt_settings_without_wiping_api_key() {
+        let json = r#"{"theme":"light","textScale":"BROKEN","comicvineApiKey":"KEEP_ME","epubTheme":"sepia"}"#;
+        let parsed = parse_settings_resilient(json);
+        assert_eq!(parsed.theme, "light");
+        assert_eq!(parsed.text_scale, AppSettings::default().text_scale);
+        assert_eq!(parsed.comicvine_api_key, "KEEP_ME");
+        assert_eq!(parsed.epub_theme, "sepia");
     }
 }

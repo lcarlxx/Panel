@@ -55,14 +55,28 @@ impl LibraryDb {
     pub fn add_tag_to_comic(&self, comic_id: i64, raw_name: &str) -> Result<TagRecord, DbError> {
         let name = raw_name.trim();
         let conn = self.conn.lock();
-        conn.execute(
-            "INSERT OR IGNORE INTO tags (name) VALUES (?1)",
-            params![name],
-        )?;
-        let tag_id: i64 =
-            conn.query_row("SELECT id FROM tags WHERE name = ?1", params![name], |r| {
-                r.get(0)
-            })?;
+        let existing: Option<(i64, String)> = {
+            let mut stmt = conn.prepare("SELECT id, name FROM tags")?;
+            let mut rows = stmt.query([])?;
+            let target_lower = name.to_lowercase();
+            let mut found = None;
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                let existing_name: String = row.get(1)?;
+                if existing_name.to_lowercase() == target_lower {
+                    found = Some((id, existing_name));
+                    break;
+                }
+            }
+            found
+        };
+        let (tag_id, canonical_name) = match existing {
+            Some(pair) => pair,
+            None => {
+                conn.execute("INSERT INTO tags (name) VALUES (?1)", params![name])?;
+                (conn.last_insert_rowid(), name.to_string())
+            }
+        };
         conn.execute(
             "INSERT OR IGNORE INTO comic_tags (comic_id, tag_id) VALUES (?1, ?2)",
             params![comic_id, tag_id],
@@ -74,7 +88,7 @@ impl LibraryDb {
         )?;
         Ok(TagRecord {
             id: tag_id,
-            name: name.to_string(),
+            name: canonical_name,
             comic_count: count,
         })
     }
@@ -127,17 +141,38 @@ impl LibraryDb {
         let name = raw_name.trim();
         let now = Utc::now().timestamp();
         let conn = self.conn.lock();
-        conn.execute(
-            "INSERT OR IGNORE INTO collections (name, description, created_at) VALUES (?1, ?2, ?3)",
-            params![name, description, now],
-        )?;
+        let existing_id: Option<i64> = {
+            let mut stmt = conn.prepare("SELECT id, name FROM collections")?;
+            let mut rows = stmt.query([])?;
+            let target_lower = name.to_lowercase();
+            let mut found = None;
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                let existing_name: String = row.get(1)?;
+                if existing_name.to_lowercase() == target_lower {
+                    found = Some(id);
+                    break;
+                }
+            }
+            found
+        };
+        let col_id = match existing_id {
+            Some(id) => id,
+            None => {
+                conn.execute(
+                    "INSERT INTO collections (name, description, created_at) VALUES (?1, ?2, ?3)",
+                    params![name, description, now],
+                )?;
+                conn.last_insert_rowid()
+            }
+        };
         let rec = conn.query_row(
             r#"SELECT c.id, c.name, c.description, COUNT(cc.comic_id), c.created_at
                FROM collections c
                LEFT JOIN collection_comics cc ON cc.collection_id = c.id
-               WHERE c.name = ?1
+               WHERE c.id = ?1
                GROUP BY c.id, c.name, c.description, c.created_at"#,
-            params![name],
+            params![col_id],
             |r| {
                 Ok(CollectionRecord {
                     id: r.get(0)?,
@@ -245,18 +280,40 @@ impl LibraryDb {
         let name = raw_name.trim();
         let now = Utc::now().timestamp();
         let conn = self.conn.lock();
-        conn.execute(
-            "INSERT OR IGNORE INTO reading_arcs (name, description, created_at) VALUES (?1, ?2, ?3)",
-            params![name, description, now],
-        )?;
-        let (id, desc, created_at): (i64, Option<String>, i64) = conn.query_row(
-            "SELECT id, description, created_at FROM reading_arcs WHERE name = ?1",
-            params![name],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
+        let existing_id: Option<i64> = {
+            let mut stmt = conn.prepare("SELECT id, name FROM reading_arcs")?;
+            let mut rows = stmt.query([])?;
+            let target_lower = name.to_lowercase();
+            let mut found = None;
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                let existing_name: String = row.get(1)?;
+                if existing_name.to_lowercase() == target_lower {
+                    found = Some(id);
+                    break;
+                }
+            }
+            found
+        };
+        let arc_id = match existing_id {
+            Some(id) => id,
+            None => {
+                conn.execute(
+                    "INSERT INTO reading_arcs (name, description, created_at) VALUES (?1, ?2, ?3)",
+                    params![name, description, now],
+                )?;
+                conn.last_insert_rowid()
+            }
+        };
+        let (id, canonical_name, desc, created_at): (i64, String, Option<String>, i64) = conn
+            .query_row(
+                "SELECT id, name, description, created_at FROM reading_arcs WHERE id = ?1",
+                params![arc_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
         Ok(ReadingArcRecord {
             id,
-            name: name.to_string(),
+            name: canonical_name,
             description: desc,
             created_at,
             comics: Vec::new(),
@@ -412,16 +469,30 @@ impl LibraryDb {
         content: &str,
         source: &str,
     ) -> Result<(), DbError> {
+        self.upsert_page_text_with_sig(comic_id, page_index, content, source, None, None)
+    }
+
+    pub fn upsert_page_text_with_sig(
+        &self,
+        comic_id: i64,
+        page_index: i64,
+        content: &str,
+        source: &str,
+        file_size: Option<i64>,
+        modified_time: Option<i64>,
+    ) -> Result<(), DbError> {
         let now = Utc::now().timestamp();
         let conn = self.conn.lock();
         conn.execute(
-            r#"INSERT INTO page_text_index (comic_id, page_index, content, source, updated_at)
-               VALUES (?1, ?2, ?3, ?4, ?5)
+            r#"INSERT INTO page_text_index (comic_id, page_index, content, source, updated_at, file_size, modified_time)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                ON CONFLICT(comic_id, page_index) DO UPDATE SET
                    content = excluded.content,
                    source = excluded.source,
-                   updated_at = excluded.updated_at"#,
-            params![comic_id, page_index, content, source, now],
+                   updated_at = excluded.updated_at,
+                   file_size = excluded.file_size,
+                   modified_time = excluded.modified_time"#,
+            params![comic_id, page_index, content, source, now, file_size, modified_time],
         )?;
         Ok(())
     }
@@ -436,6 +507,22 @@ impl LibraryDb {
         Ok(set)
     }
 
+    pub fn get_indexed_page_indices_for_sig(
+        &self,
+        comic_id: i64,
+        file_size: i64,
+        modified_time: i64,
+    ) -> Result<HashSet<i64>, DbError> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT page_index FROM page_text_index WHERE comic_id = ?1 AND file_size = ?2 AND modified_time = ?3",
+        )?;
+        let set = stmt
+            .query_map(params![comic_id, file_size, modified_time], |r| r.get(0))?
+            .collect::<Result<HashSet<i64>, _>>()?;
+        Ok(set)
+    }
+
     pub fn search_comic_text(
         &self,
         comic_id: i64,
@@ -445,25 +532,42 @@ impl LibraryDb {
         if needle.is_empty() {
             return Ok(Vec::new());
         }
-        let pattern = format!("%{needle}%");
+        let needle_lower = needle.to_lowercase();
         let conn = self.conn.lock();
-        let mut stmt = conn.prepare(
-            r#"SELECT page_index, content, source
-               FROM page_text_index
-               WHERE comic_id = ?1 AND content LIKE ?2 COLLATE NOCASE
-               ORDER BY page_index ASC
-               LIMIT 200"#,
-        )?;
-
-        let needle_lower = needle.to_ascii_lowercase();
-        let rows = stmt
-            .query_map(params![comic_id, pattern], |r| {
-                let page_index: i64 = r.get(0)?;
-                let content: String = r.get(1)?;
-                let source: String = r.get(2)?;
-                Ok((page_index, content, source))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let rows: Vec<(i64, String, String)> = if needle.is_ascii() {
+            let escaped = crate::db::escape_like_pattern(needle);
+            let pattern = format!("%{escaped}%");
+            let mut stmt = conn.prepare(
+                r#"SELECT page_index, content, source
+                   FROM page_text_index
+                   WHERE comic_id = ?1 AND content LIKE ?2 ESCAPE '\' COLLATE NOCASE
+                   ORDER BY page_index ASC
+                   LIMIT 200"#,
+            )?;
+            let out = stmt
+                .query_map(params![comic_id, pattern], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            out
+        } else {
+            let mut stmt = conn.prepare(
+                r#"SELECT page_index, content, source
+                   FROM page_text_index
+                   WHERE comic_id = ?1
+                   ORDER BY page_index ASC"#,
+            )?;
+            let out: Vec<(i64, String, String)> = stmt
+                .query_map(params![comic_id], |r| {
+                    Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .filter(|(_, content, _)| content.to_lowercase().contains(&needle_lower))
+                .take(200)
+                .collect();
+            out
+        };
 
         let hits = rows
             .into_iter()
@@ -480,7 +584,7 @@ impl LibraryDb {
 
 fn make_snippet(content: &str, needle_lower: &str) -> String {
     let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    let lower = collapsed.to_ascii_lowercase();
+    let lower = collapsed.to_lowercase();
     let Some(byte_idx) = lower.find(needle_lower) else {
         return collapsed.chars().take(120).collect();
     };
@@ -531,7 +635,7 @@ mod tests {
     #[test]
     fn manages_tags_collections_arcs_panels_ticks_and_text_search() {
         let db = LibraryDb::open_in_memory().expect("db");
-        assert_eq!(db.schema_version().expect("v"), 2);
+        assert_eq!(db.schema_version().expect("v"), 3);
 
         let folder = db.add_folder(r"C:\Comics").expect("folder");
         let c1 = insert_sample(&db, folder.id, "issue1.cbz", "h1");
