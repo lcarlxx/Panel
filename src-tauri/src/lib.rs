@@ -44,11 +44,26 @@ fn parse_query_width(query: Option<&str>) -> Option<u32> {
     None
 }
 
+fn resolve_panel_cors_origin() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "http://tauri.localhost"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "tauri://localhost"
+    }
+}
+
 fn build_error_response(status: StatusCode, msg: &str) -> Response<Vec<u8>> {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            resolve_panel_cors_origin(),
+        )
         .body(msg.as_bytes().to_vec())
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
@@ -62,8 +77,12 @@ fn build_binary_response(
     let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(header::CACHE_CONTROL, "public, max-age=3600")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            resolve_panel_cors_origin(),
+        )
         .header(
             header::ACCESS_CONTROL_EXPOSE_HEADERS,
             "X-Page-Width, X-Page-Height",
@@ -80,10 +99,53 @@ fn build_binary_response(
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
+fn show_startup_error(msg: &str) {
+    eprintln!("Panel startup error: {msg}");
+    #[cfg(target_os = "windows")]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use std::ptr;
+
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBoxW(
+                hwnd: *mut std::ffi::c_void,
+                text: *const u16,
+                caption: *const u16,
+                utype: u32,
+            ) -> i32;
+        }
+
+        const MB_ICONERROR: u32 = 0x10;
+        let text: Vec<u16> = OsStr::new(msg).encode_wide().chain(Some(0)).collect();
+        let caption: Vec<u16> = OsStr::new("Panel — Startup Error")
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        unsafe {
+            MessageBoxW(
+                ptr::null_mut(),
+                text.as_ptr(),
+                caption.as_ptr(),
+                MB_ICONERROR,
+            );
+        }
+    }
+}
+
+fn env_dir_override(var_name: &str) -> Option<PathBuf> {
+    let val = std::env::var_os(var_name)?;
+    if val.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(val))
+}
+
 pub fn run() {
     let initial_files = extract_openable_args(std::env::args());
 
-    tauri::Builder::default()
+    let result = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let paths = extract_openable_args(argv);
             if !paths.is_empty() {
@@ -263,19 +325,33 @@ pub fn run() {
             }
             platform::configure_main_window(app.handle());
 
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .map_err(|e| format!("failed to resolve app data dir: {e}"))?;
-            let cache_dir = app
-                .path()
-                .app_cache_dir()
-                .map_err(|e| format!("failed to resolve app cache dir: {e}"))?;
+            let data_dir = match env_dir_override("PANEL_DATA_DIR") {
+                Some(dir) => dir,
+                None => app
+                    .path()
+                    .app_data_dir()
+                    .map_err(|e| format!("failed to resolve app data dir: {e}"))?,
+            };
+            let cache_dir = match env_dir_override("PANEL_CACHE_DIR") {
+                Some(dir) => dir,
+                None => app
+                    .path()
+                    .app_cache_dir()
+                    .map_err(|e| format!("failed to resolve app cache dir: {e}"))?,
+            };
 
             let mut pdfium_dirs = Vec::new();
             if let Ok(res_dir) = app.path().resource_dir() {
                 pdfium_dirs.push(res_dir.join("libs").join("x64"));
                 pdfium_dirs.push(res_dir);
+            }
+            #[cfg(debug_assertions)]
+            {
+                pdfium_dirs.push(
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join("libs")
+                        .join("x64"),
+                );
             }
 
             let db = Arc::new(
@@ -305,36 +381,8 @@ pub fn run() {
                 inflight_thumbs: Arc::new(Mutex::new(HashSet::new())),
             });
 
-            #[cfg(target_os = "windows")]
             if let Some(window) = app.get_webview_window("main") {
-                if let Ok(hwnd) = window.hwnd() {
-                    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-                    use windows::Win32::UI::WindowsAndMessaging::{
-                        GetWindowLongW, SendMessageW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE,
-                        ICON_SMALL, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-                        WM_SETICON, WS_EX_DLGMODALFRAME,
-                    };
-                    let raw = HWND(hwnd.0);
-                    unsafe {
-                        let ex_style = GetWindowLongW(raw, GWL_EXSTYLE);
-                        SetWindowLongW(raw, GWL_EXSTYLE, ex_style | WS_EX_DLGMODALFRAME.0 as i32);
-                        let _ = SendMessageW(
-                            raw,
-                            WM_SETICON,
-                            Some(WPARAM(ICON_SMALL as usize)),
-                            Some(LPARAM(0)),
-                        );
-                        let _ = SetWindowPos(
-                            raw,
-                            None,
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
-                        );
-                    }
-                }
+                let _ = window.set_decorations(false);
             }
 
             log::info!("Panel {} started", env!("CARGO_PKG_VERSION"));
@@ -393,8 +441,12 @@ pub fn run() {
             commands::pause_text_index_job,
             commands::get_text_index_status,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Panel application");
+        .build(tauri::generate_context!());
+
+    match result {
+        Ok(app) => app.run(|_, _| {}),
+        Err(err) => show_startup_error(&err.to_string()),
+    }
 }
 
 #[cfg(test)]
