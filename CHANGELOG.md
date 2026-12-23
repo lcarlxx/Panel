@@ -4,28 +4,46 @@ All notable changes to **Panel** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.0] - 2026-12-22
+## [0.6.0] - 2026-12-24
 
 ### Added
 - **EPUB horizontal pagination:** new *Single Page* and *2-Page Spread* layouts that turn pages horizontally instead of scrolling down. Navigate with arrow keys, PageUp/PageDown, Space, Home/End, edge buttons, a bottom Prev/Next bar, mouse wheel, or horizontal swipe. Press `L` or use the HUD button to cycle Scroll / Single Page / 2-Page Spread.
 - **New Panel logo:** applied to the app icon (exe, taskbar, installers), favicon, library header, and README.
+- **EPUB typography & annotation controls:** real hyphenation toggle (`Hyphenation`), inline highlight note editing, custom preset deletion, and TTS Pause/Resume.
+- **Library & reader control wiring:** global tag deletion (`delete_tag`), chapter-tick toggle/removal (`delete_page_tick`), confirmation dialogs on collection/arc/entry deletion, and `Remove from library` in Instant Peek.
+- **Crash recovery & isolated env overrides:** monochrome React `ErrorBoundary`, native Windows startup error dialog, and optional `PANEL_DATA_DIR` / `PANEL_CACHE_DIR` overrides.
 
 ### Changed
+- **Smooth GPU-composited HUD transitions:** replaced choppy 4-step `steps(4, end)` transitions on the reader HUD, filmstrip, progress ring, and thumb-arc menu with smooth `cubic-bezier(0.2, 0.8, 0.2, 1)` animations using `translate3d` and `will-change`.
+- **Debounced library search** (100 ms) and removed duplicate mount-time `refreshLibrary()` call.
+- **TXT reader pagination:** oversized single paragraphs now split cleanly at word boundaries.
+- **Schema v3 (non-destructive):** added `title_manual` and `metadata_source` columns to protect manual renames and ComicVine edits across rescans, plus `(file_size, modified_time)` signatures on `page_text_index` to invalidate stale OCR.
 - In paginated EPUB modes the chapter title lives in the fixed bottom bar and cover images are sized to fit one page, so title, cover, and navigation stay together.
+- Updated `USER_AGENT` to `PanelComicReader/0.6`, Shortcuts modal (`O`, `Ctrl+K`, mouse side buttons, `Ctrl+Wheel`/`Shift+Wheel`), README (`v0.6.0`, 16 E2E tests), and refreshed screenshots.
 
-## [Unreleased] - Next release (draft)
-
-### Added
-- **ComicVine online metadata (opt-in):** Instant Peek can fetch series, issue number, year, writer, penciller, and synopsis from ComicVine using your own free API key. It only runs when you press "Fetch online metadata", never in the background or during scans.
-- **Cross-platform OCR backend:** text extraction on Linux and macOS now drives a Tesseract-compatible binary as a subprocess (engine from `PANEL_OCR_ENGINE`, else `tesseract` on `PATH`), so the build needs no native OCR dev packages.
-- **Per-comic archive handle caching:** page turns reuse an open archive handle and index instead of reopening and re-indexing the file on every read, with a 30 s idle timeout, LRU eviction, and size+mtime change detection.
-
-### Changed
-- Linux and macOS are now labeled *experimental*: they build and pass CI but are not hand-tested.
-- The light theme accent was darkened so accent text meets WCAG AA (4.5:1) on the canvas in every theme.
+### Fixed
+- **Playwright E2E mock:** added missing `isMaximized`, `onResized`, `minimize`, `toggleMaximize`, and `close` methods to `src/e2e/tauriWindow.ts` (`BUG-01`).
+- **EPUB 3 nav TOC:** stopped latching onto `<nav epub:type="landmarks">` before `<nav epub:type="toc">` (`BUG-02`).
+- **SQLite search & Unicode:** escaped `LIKE` wildcards (`%`, `_`, `\`) and added Unicode-safe case folding (`BUG-03`).
+- **Case-insensitive dedup:** tags, collections, and reading arcs now deduplicate case-insensitively (`BUG-04`).
+- **Overlapping folder deletion:** removing a parent folder now reassigns child comics to the longest remaining tracked folder instead of deleting them (`BUG-06`).
+- **EPUB keyboard & mouse input:** fixed `Space`/`PageUp`/`PageDown` when comic layout is `webtoon` (`BUG-07`), mouse Back/Forward now step EPUB spreads (`BUG-08`), and disabled `zoomHotkeysEnabled` (`BUG-09`).
+- **Cache, watcher & OCR reliability:** unique atomic temp names (`BUG-10`), cache invalidation and longest-folder matching in watcher (`BUG-11`), generation token/pruning/spawn error handling in `OcrJobManager` (`BUG-12`).
+- **EPUB search highlight & popups:** replaced regex HTML rewriting with safe DOM `TreeWalker` highlighting (`BUG-16`), closed popups/`ThumbArcMenu` on `Esc`, moved `goToPage` out of state updater, and attached `.catch()` handlers to `openExternalUrl` (`BUG-18`).
+- **Settings resilience:** partial-field JSON fallback preserves valid settings including API key (`BUG-19`).
+- **Accessibility:** removed nested `<span role="button">` inside `ComicCard` button and restored visible focus outline on `.titlebar-btn:focus-visible` (`BUG-17`).
 
 ### Security
-- New hostile-archive tests cover path-traversal entry names, oversized declared entries, and absurd image dimensions; none are ever extracted to disk.
+- **Fixed OS command injection in `open_external_url` (`SEC-01`):** replaced `cmd /C start` on Windows with direct `ShellExecuteW` and strict `reqwest::Url::parse` HTTPS validation.
+- **Hardened EPUB sanitizer (`SEC-02`):** blocked `data:image/svg+xml`, CSS-escaped/protocol-relative/`file:`/`url()` inline styles, and insecure `http://` external links.
+- **Redacted Copy Logs (`SEC-03`):** scrubs full local paths and `api_key=` query parameters in `get_recent_logs`.
+- **Validated ComicVine `api_detail_url` host (`SEC-04`)** before appending `api_key`.
+- **Sanitized EPUB custom CSS (`SEC-06`)** to prevent `}` rule breakout and strip `@import`/`url()`/`expression()`.
+- **Hardened `panel://` headers (`SEC-07`):** added `X-Content-Type-Options: nosniff` and restricted CORS origin.
+
+## [0.5.0] - Unreleased (Historical)
+
+*(See git history for v0.4.0–v0.5.0 changes.)*
 
 ## [0.3.0] - Unreleased (Phase 3 Complete)
 
@@ -36,7 +54,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Additional UI Languages:** Complete Spanish (`es`), French (`fr`), and Japanese (`ja`) translation bundles with automated key/placeholder parity tests and dynamic `<html lang>` synchronization.
 - **Signed Windows Releases:** Release builds now produce update artifacts signed with a Tauri Minisign key plus a signed `latest.json` manifest, and Authenticode-sign the NSIS/MSI installers when a certificate is configured. See [`docs/RELEASING.md`](./docs/RELEASING.md).
 - **Performance Profiling Harness:** Deterministic 50 MB CBZ and 300-page PDF fixture generator (`npm run perf:fixtures`) and a release-mode benchmark (`npm run perf:run`). Results in [`PERFORMANCE.md`](./PERFORMANCE.md).
-- **Playwright UI Smoke Suite:** 12 end-to-end tests driving the real UI in Chromium against an in-memory Tauri IPC mock (`npm run test:e2e`), wired into CI.
+- **Playwright UI Smoke Suite:** 16 end-to-end tests driving the real UI in Chromium against an in-memory Tauri IPC mock (`npm run test:e2e`), wired into CI.
 
 ### Fixed
 - **PDF pages failing to render after the first one:** PDFium was re-bound and destroyed on every call, so the second PDF render, thumbnail, or OCR pass in a session reported "pdfium.dll not found". PDFium is now bound once per process and shared.

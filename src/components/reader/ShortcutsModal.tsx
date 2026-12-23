@@ -43,8 +43,19 @@ export function ShortcutsModal({ lang, isTextDoc = false, onClose }: ShortcutsMo
                   <span>{translate(lang, "shortcutEpubTheme")}</span>
                   <span className="kbd-tag">L</span>
                   <span>{translate(lang, "shortcutEpubLayout")}</span>
+                  <span className="kbd-tag">O</span>
+                  <span>Table of Contents</span>
                 </>
               )}
+
+              <span className="kbd-tag">Ctrl+K</span>
+              <span>Search library</span>
+
+              <span className="kbd-tag">Mouse Back / Fwd</span>
+              <span>Previous / next page</span>
+
+              <span className="kbd-tag">Ctrl+Wheel / Shift+Wheel</span>
+              <span>Zoom / horizontal scroll</span>
 
               <span className="kbd-tag">+ / - / 0</span>
               <span>{translate(lang, "shortcutZoom")}</span>

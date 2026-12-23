@@ -25,7 +25,7 @@ written so it can be judged pass or fail without interpretation.
 - [ ] **Swipe right** turns to the previous page (LTR) or next page (RTL).
 - [ ] **Tap right edge zone** turns forward (zone is wide enough for comfortable thumb reach).
 - [ ] **Tap left edge zone** turns backward.
-- [ ] **Tap center zone** toggles zero-chrome reader controls on and off with quick stepped motion (<250ms).
+- [ ] **Tap center zone** toggles zero-chrome reader controls on and off with smooth GPU-composited motion (<200ms, no stutter).
 - [ ] **Swipe in Webtoon mode** scrolls vertically continuously without hijacking horizontal swipes prematurely.
 
 ## 3. Zoom & Pan Gestures
@@ -61,8 +61,17 @@ written so it can be judged pass or fail without interpretation.
 ## 8. Accessibility & Visual Polish
 - [ ] Print-Comic (`#111111`), High-Contrast, and Light themes all have sharp borders, zero blurry shadows, and readable WCAG AA contrast.
 - [ ] Large text setting scales UI cleanly without clipped labels.
-- [ ] Windows **Reduced Motion** preference disables stepped transitions.
+- [ ] Windows **Reduced Motion** preference disables HUD transitions and animations.
 - [ ] Closing and reopening Panel resumes the last comic at the exact saved page.
+- [ ] **Screen reader (Narrator / NVDA):** Open Library, Instant Peek, Reader HUD, Search Drawer, and Settings; tab through all controls (PASS: every icon button announces a meaningful label, no nested button announcements on cover cards, and `Esc` returns cleanly from modals/popups).
+- [ ] **Windows display scaling (100%, 125%, 150%, 200%) & text scale (100%, 120%, 135%):** Inspect Library toolbar, Reader HUD, EPUB drawers, and Settings in EN/ES/FR/JA (PASS: no clipped or overlapping labels).
+
+## 8b. Hardware, Multi-Monitor & Long-Session Checks (`NEEDS HUMAN` — v0.6.0 QA)
+- [ ] **Precision Trackpad (Windows):** Two-finger pinch zooms smoothly without triggering browser/WebView2 chrome zoom (`Ctrl++`/`Ctrl+-`/`Ctrl+0` affect reader only); two-finger horizontal swipe turns pages with momentum (PASS: smooth ~60 fps, chrome stays at 100%).
+- [ ] **Multi-monitor & disconnected monitor restore:** Move Panel to a secondary monitor, close it, disconnect/disable that monitor, and relaunch (PASS: window appears visible on the primary monitor, not off-screen).
+- [ ] **Removable drive & OneDrive online-only files:** Add a folder on a USB drive, unplug it, rescan (PASS: comics marked `Missing` cleanly without deleting progress); reconnect and rescan (PASS: comics recover with saved page and bookmarks intact). Open an OneDrive cloud-only stub (PASS: hydrates cleanly or reports a clear error without hanging).
+- [ ] **Encrypted / multi-volume / 1 GB+ archives:** Open a real password-protected RAR5/CB7/CBA, a multi-volume RAR, a DRM EPUB, and a 1 GB+ archive (PASS: clear error message or smooth streaming; zero crash; other comics unaffected).
+- [ ] **Sleep/resume & 2-hour soak (50 books):** Read across 50 books with rapid page turns, layout toggles, and one Windows sleep/resume cycle (PASS: working set stays under 800 MB with no steady growth, idle CPU near 0%, current page preserved).
 
 ---
 

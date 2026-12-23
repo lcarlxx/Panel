@@ -14,7 +14,7 @@
 - **Formats:** CBZ, CBR (RAR4/RAR5), CB7, CBT, CBA (ACE), PDF, EPUB, and plain text (`.txt`).
 - **Library:** Multi-folder recursive scanning, automatic file watching, progressive background thumbnails, natural page ordering, filename metadata parsing, sorting, read-status filters, resume reading, missing-file recovery, and hash-based duplicate detection.
 - **Tags & Collections:** Tag issues and group them into custom collections with instant toolbar filtering.
-- **Longbox View:** Flip through covers stacked in 3D perspective with hover-visible spines whose thickness scales for trades and omnibuses.
+- **Longbox View:** Flip through covers stacked in 3D perspective Cover Flow with keyboard, wheel, touch, and scrubber navigation.
 - **Arc Strip:** Build horizontal reading-order timelines across folders with per-arc progress bars and 1-click Continue Arc.
 - **Instant Peek:** Right-click or hold any cover to view credits, synopsis, quick tag/collection editors, and a scrubbable interior page strip.
 - **Reader:** Single page, double-page spread (with automatic wide-spread detection), webtoon vertical scroll, right-to-left manga mode, fit modes (width, height, original, custom zoom), zero-chrome HUD, filmstrip scrubber, bookmarks, save current page as PNG/JPEG, fullscreen, and multi-threaded page preloading.
@@ -80,7 +80,7 @@ npm run tauri dev
 | --- | --- | --- |
 | Frontend unit | `npm test` | Components, i18n parity, reader navigation, image effects (Vitest + jsdom) |
 | Rust unit/integration | `cargo test` (in `src-tauri`) | Decoders, SQLite, scanner, cache, OCR jobs, PDFium lifecycle |
-| UI end-to-end | `npm run test:e2e` | 12 Playwright tests of the real UI in Chromium against mocked IPC |
+| UI end-to-end | `npm run test:e2e` | 16 Playwright tests of the real UI in Chromium against mocked IPC |
 | Performance | `npm run perf:fixtures`, then `npm run perf:run` | 50 MB CBZ + 300-page PDF throughput |
 
 The E2E suite needs a Chromium build (`npm run test:e2e:install`). Behind a proxy, point it at a local browser instead:
@@ -155,12 +155,12 @@ See [`NOTICE`](./NOTICE) for a full list of every direct dependency and its lice
 
 ## Screenshots
 
-All screenshots below are captured directly from the live **Panel v0.5.0** Windows desktop app in the default **Print Comic (`#111111`)** theme.
+All screenshots below are captured directly from the **Panel v0.6.0** UI in the default **Print Comic (`#111111`)** theme.
 
 ### Library — Grid View
 ![Panel Library Grid View](./docs/screenshots/library-grid.png)
 
-- **Top bar:** Title and item count, live search (`Search titles or series...`), **Grid / Longbox** view switcher, **+ Add Folder**, **Rescan**, optional **GetComics ↗** shortcut, and **Settings**.
+- **Top bar:** Live search (`Search titles or series...`), **Grid / Longbox** view switcher, **+ Add Folder**, **Rescan**, **GetComics ↗** shortcut, and **Settings**.
 - **Filter & sort row:** Reading-status filters (`All`, `Unread`, `Reading`, `Completed`, `Errors`, `Missing`), sort selector (`Name`, etc.), and ascending/descending direction toggle.
 - **Collections & Reading Arcs strips:** Create or click custom collections (e.g., `Ben 10 (4)`) for instant filtering, and expand the collapsible **Reading Arcs** timeline strip to order issues across folders.
 - **Cover cards:** Display issue title, parsed issue number, year, page count or reading position (`15/30`, `102/144`), and inline reading-progress bars tinted with each cover's WCAG-safe spot color (or monochrome accent when no saturated color is present).
