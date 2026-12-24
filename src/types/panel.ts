@@ -163,6 +163,7 @@ export interface PageTickRecord {
 export interface TextSearchHit {
   comicId: number;
   pageIndex: number;
+  matchIndex?: number;
   snippet: string;
   source: string;
 }

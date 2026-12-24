@@ -400,3 +400,55 @@ export function computeWebtoonZoomScrollLeft(input: {
   const maxScrollLeft = Math.max(0, newWidth - clientWidth);
   return Math.max(0, Math.min(maxScrollLeft, desired));
 }
+
+export interface WebtoonSlotMetric {
+  pageIndex: number;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Determines the active page index during continuous webtoon scrolling.
+ * - Returns 0 at the very top of the comic.
+ * - Returns `totalPages - 1` at the very bottom (even when the final page is short).
+ * - Otherwise selects the slot containing `readingY`, or the nearest slot in gaps.
+ */
+export function computeWebtoonActivePage(input: {
+  slots: readonly WebtoonSlotMetric[];
+  readingY: number;
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  totalPages: number;
+  fallbackPage: number;
+}): number {
+  const { slots, readingY, scrollTop, scrollHeight, clientHeight, totalPages, fallbackPage } = input;
+  if (slots.length === 0) return fallbackPage;
+
+  const first = slots[0].pageIndex;
+  const last = slots[slots.length - 1].pageIndex;
+  if (scrollTop <= 2 && first === 0) {
+    return 0;
+  }
+  if (
+    scrollHeight > clientHeight &&
+    scrollTop + clientHeight >= scrollHeight - 2 &&
+    last === totalPages - 1
+  ) {
+    return last;
+  }
+
+  let bestPage = fallbackPage;
+  let bestDist = Infinity;
+  for (const s of slots) {
+    if (readingY >= s.top && readingY <= s.bottom) {
+      return s.pageIndex;
+    }
+    const dist = readingY < s.top ? s.top - readingY : readingY - s.bottom;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestPage = s.pageIndex;
+    }
+  }
+  return bestPage;
+}

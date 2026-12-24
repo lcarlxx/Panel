@@ -19,7 +19,6 @@ import {
   type FitMode,
   type ImageAdjustments,
   type PageTickRecord,
-  type PanelRectInput,
   type PaperStockMode,
   type ReaderLayout,
   type ReadingDirection,
@@ -29,12 +28,10 @@ import {
 } from "../../types/panel";
 import {
   addBookmark,
-  autoDetectPagePanels,
   deleteEpubHighlightDb,
   deletePageTick,
   getEpubBookInfo,
   getPageCropMargins,
-  getPagePanels,
   getSeriesDisplayPreset,
   getTextChapter,
   getWindowFullscreen,
@@ -47,7 +44,6 @@ import {
   preloadPages,
   removeBookmark,
   savePageAsImage,
-  savePagePanels,
   setComicSpreadOffset,
   setSeriesDisplayPreset,
   setWindowFullscreen,
@@ -56,17 +52,12 @@ import {
   upsertPageTick,
 } from "../../lib/tauri";
 import {
-  buildGridPanelPreset,
-  computeGuidedPanelTransform,
-} from "../../lib/panelGuide";
-import {
   buildImageFilterCss,
   buildScanCleanupMatrix,
   resolveEffectiveSpotColor,
   seriesCleanupKey,
 } from "../../lib/imageEffects";
 import { DisplayEffectsPopover } from "./DisplayEffectsPopover";
-import { GuidedPanelOverlay } from "./GuidedPanelOverlay";
 import { SearchDrawer } from "./SearchDrawer";
 import {
   clampPanOffset,
@@ -76,7 +67,7 @@ import {
   computePointZoomTransform,
   computeTargetRenderWidth,
   computeVisiblePages,
-  computeWebtoonZoomScrollLeft,
+  computeWebtoonActivePage,
   computeWheelZoomFactor,
   evaluateSwipeGesture,
   horizontalActionToStep,
@@ -156,10 +147,8 @@ export function ReaderView({
     Math.max(0, Math.min(Math.max(0, comic.pageCount - 1), comic.currentPage)),
   );
   const [layout, setLayout] = useState<ReaderLayout>(settings.defaultLayout);
-  const [fitMode, setFitMode] = useState<FitMode>(settings.defaultFitMode);
-  const [direction, setDirection] = useState<ReadingDirection>(
-    comic.readingDirection === "rtl" ? "rtl" : settings.defaultReadingDirection,
-  );
+  const [fitMode, setFitMode] = useState<FitMode>("fit-screen");
+  const direction: ReadingDirection = "ltr";
   const [spreadOffset, setSpreadOffset] = useState<boolean>(Boolean(comic.spreadOffset));
   const [autoCrop, setAutoCrop] = useState<boolean>(false);
   const [cropMargins, setCropMargins] = useState<
@@ -195,9 +184,20 @@ export function ReaderView({
   const [showEpubToc, setShowEpubToc] = useState(false);
   const [showEpubTypography, setShowEpubTypography] = useState(false);
   const [showEpubNotes, setShowEpubNotes] = useState(false);
+  const [epubNotesTab, setEpubNotesTab] = useState<"highlights" | "notes">("highlights");
   const [pendingFragment, setPendingFragment] = useState<string | null>(null);
+  const [pendingHighlightJump, setPendingHighlightJump] = useState<{
+    id: string;
+    chapterIndex: number;
+    nonce: number;
+  } | null>(null);
   const [epubStartAtEnd, setEpubStartAtEnd] = useState(false);
   const [activeSearchHighlight, setActiveSearchHighlight] = useState<string>("");
+  const [pendingSearchJump, setPendingSearchJump] = useState<{
+    chapterIndex: number;
+    matchIndex: number;
+    nonce: number;
+  } | null>(null);
   const textNavRef = useRef<TextReaderNavHandle | null>(null);
   const [navHistory, setNavHistory] = useState<{
     back: number[];
@@ -210,8 +210,10 @@ export function ReaderView({
     setEpubHighlights(loadEpubHighlights(comic.id));
     setNavHistory({ back: [], forward: [] });
     setPendingFragment(null);
+    setPendingHighlightJump(null);
     setEpubStartAtEnd(false);
     setActiveSearchHighlight("");
+    setPendingSearchJump(null);
     if (isTextDoc && isTauriRuntime()) {
       listEpubHighlightsDb(comic.id)
         .then((rows) => {
@@ -337,12 +339,6 @@ export function ReaderView({
   const [pageError, setPageError] = useState<string | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
 
-  // Phase 2: Guided panel-by-panel view state
-  const [guidedMode, setGuidedMode] = useState(false);
-  const [guidedEditMode, setGuidedEditMode] = useState(false);
-  const [pagePanels, setPagePanels] = useState<PanelRectInput[]>([]);
-  const [activePanelIndex, setActivePanelIndex] = useState(0);
-
   // EPUB/TXT chapter state
   const [textChapter, setTextChapter] = useState<TextChapterDto | null>(null);
   const [textLoading, setTextLoading] = useState(false);
@@ -397,26 +393,88 @@ export function ReaderView({
   const webtoonRef = useRef<HTMLDivElement>(null);
   const webtoonZoomAnchorRef = useRef<{
     pageIdx: number;
+    fracX: number;
     fracY: number;
+    relX: number;
     relY: number;
-    oldZoom: number;
-    scrollLeft: number;
+    appliedScrollTop: number;
+    appliedScrollLeft: number;
+  } | null>(null);
+  const webtoonGestureAnchorRef = useRef<{
+    pageIdx: number;
+    fracX: number;
+    fracY: number;
+    relX: number;
+    relY: number;
+    appliedScrollTop: number;
+    appliedScrollLeft: number;
   } | null>(null);
   const webtoonZoomingTimerRef = useRef<number | null>(null);
   const webtoonZoomingRef = useRef(false);
+  const webtoonClickTimerRef = useRef<number | null>(null);
+  const webtoonPendingScrollRef = useRef<{ pageIdx: number; aligned: boolean } | null>(null);
+  const webtoonAlignTimerRef = useRef<number | null>(null);
+  const prevLayoutRef = useRef<ReaderLayout | null>(null);
+
+  const clearWebtoonPendingScroll = useCallback(() => {
+    webtoonPendingScrollRef.current = null;
+    if (webtoonAlignTimerRef.current !== null) {
+      window.clearTimeout(webtoonAlignTimerRef.current);
+      webtoonAlignTimerRef.current = null;
+    }
+    if (!webtoonZoomingRef.current && webtoonRef.current) {
+      webtoonRef.current.style.overflowAnchor = "";
+    }
+  }, []);
+
+  const alignWebtoonToPage = useCallback((pageIdx: number): boolean => {
+    const el = webtoonRef.current;
+    if (!el) return false;
+    const slot = el.querySelector<HTMLElement>(`[data-webtoon-page="${pageIdx}"]`);
+    if (!slot) return false;
+    const containerRect = el.getBoundingClientRect();
+    const slotRect = slot.getBoundingClientRect();
+    el.style.overflowAnchor = "none";
+    if (pageIdx === 0) {
+      el.scrollTop = 0;
+    } else {
+      el.scrollTop = Math.max(0, el.scrollTop + (slotRect.top - containerRect.top));
+    }
+    el.scrollLeft = 0;
+
+    if (webtoonAlignTimerRef.current !== null) {
+      window.clearTimeout(webtoonAlignTimerRef.current);
+    }
+    webtoonAlignTimerRef.current = window.setTimeout(() => {
+      webtoonAlignTimerRef.current = null;
+      const pending = webtoonPendingScrollRef.current;
+      const container = webtoonRef.current;
+      if (!pending || !container) return;
+      const imgs = container.querySelectorAll<HTMLImageElement>("[data-webtoon-page] img");
+      let loadingAbove = false;
+      imgs.forEach((img) => {
+        const p = Number(img.closest("[data-webtoon-page]")?.getAttribute("data-webtoon-page"));
+        if (Number.isFinite(p) && p <= pending.pageIdx && !img.complete) {
+          loadingAbove = true;
+        }
+      });
+      if (!loadingAbove) {
+        webtoonPendingScrollRef.current = null;
+        if (!webtoonZoomingRef.current) {
+          container.style.overflowAnchor = "";
+        }
+      }
+    }, 250);
+    return true;
+  }, []);
 
   const captureWebtoonZoomAnchor = useCallback(
-    (oldZoom: number, newZoom: number, focusX?: number, focusY?: number) => {
+    (_oldZoom: number, _newZoom: number, focusX?: number, focusY?: number) => {
       const el = webtoonRef.current;
       if (!el) return;
-      const pending = webtoonZoomAnchorRef.current;
-      const effectiveOldZoom = pending ? pending.oldZoom : oldZoom;
       const rect = el.getBoundingClientRect();
       const clientW = el.clientWidth || rect.width || window.innerWidth;
       const clientH = el.clientHeight || rect.height || window.innerHeight;
-      const baseW = Math.min(920, clientW || 920);
-      const oldW = Math.max(1, baseW * effectiveOldZoom);
-      const newW = Math.max(1, baseW * newZoom);
       const relX =
         focusX !== undefined && focusX !== 0
           ? focusX - rect.left
@@ -425,58 +483,76 @@ export function ReaderView({
         focusY !== undefined && focusY !== 0
           ? focusY - rect.top
           : clientH / 2;
-      const targetClientY = rect.top + relY;
 
-      const slots = el.querySelectorAll<HTMLElement>("[data-webtoon-page]");
-      let anchorSlot: HTMLElement | null = null;
-      let bestDist = Infinity;
-      slots.forEach((slot) => {
-        const sr = slot.getBoundingClientRect();
-        if (targetClientY >= sr.top && targetClientY <= sr.bottom) {
-          anchorSlot = slot;
-          bestDist = 0;
-        } else if (bestDist > 0) {
-          const d = Math.min(
-            Math.abs(targetClientY - sr.top),
-            Math.abs(targetClientY - sr.bottom),
-          );
-          if (d < bestDist) {
-            bestDist = d;
+      const prev = webtoonGestureAnchorRef.current;
+      const canReuse =
+        prev !== null &&
+        Math.abs(relX - prev.relX) <= 2 &&
+        Math.abs(relY - prev.relY) <= 2 &&
+        Math.abs(el.scrollTop - prev.appliedScrollTop) <= 4 &&
+        Math.abs(el.scrollLeft - prev.appliedScrollLeft) <= 4;
+
+      if (canReuse) {
+        webtoonZoomAnchorRef.current = { ...prev };
+      } else {
+        const targetClientY = rect.top + relY;
+        const slots = el.querySelectorAll<HTMLElement>("[data-webtoon-page]");
+        let anchorSlot: HTMLElement | null = null;
+        let bestDist = Infinity;
+        slots.forEach((slot) => {
+          const sr = slot.getBoundingClientRect();
+          if (targetClientY >= sr.top && targetClientY <= sr.bottom) {
             anchorSlot = slot;
+            bestDist = 0;
+          } else if (bestDist > 0) {
+            const d = Math.min(
+              Math.abs(targetClientY - sr.top),
+              Math.abs(targetClientY - sr.bottom),
+            );
+            if (d < bestDist) {
+              bestDist = d;
+              anchorSlot = slot;
+            }
           }
-        }
-      });
+        });
 
-      const foundSlot = anchorSlot as HTMLElement | null;
-      const pageIdx = foundSlot
-        ? Number(foundSlot.getAttribute("data-webtoon-page"))
-        : currentPage;
-      const sr = foundSlot?.getBoundingClientRect();
-      const fracY =
-        sr && sr.height > 0 ? (targetClientY - sr.top) / sr.height : 0;
+        const foundSlot = anchorSlot as HTMLElement | null;
+        const pageIdx = foundSlot
+          ? Number(foundSlot.getAttribute("data-webtoon-page"))
+          : currentPage;
+        const sr = foundSlot?.getBoundingClientRect();
+        const fracY =
+          sr && sr.height > 0 ? (targetClientY - sr.top) / sr.height : 0;
+        const fracX =
+          sr && sr.width > 0
+            ? Math.max(0, Math.min(1, (rect.left + relX - sr.left) / sr.width))
+            : 0.5;
 
-      const scrollLeft = computeWebtoonZoomScrollLeft({
-        clientWidth: clientW,
-        oldWidth: oldW,
-        newWidth: newW,
-        oldScrollLeft: el.scrollLeft,
-        relX,
-      });
+        const nextAnchor = {
+          pageIdx: Number.isFinite(pageIdx) ? pageIdx : currentPage,
+          fracX,
+          fracY,
+          relX,
+          relY,
+          appliedScrollTop: el.scrollTop,
+          appliedScrollLeft: el.scrollLeft,
+        };
+        webtoonGestureAnchorRef.current = nextAnchor;
+        webtoonZoomAnchorRef.current = { ...nextAnchor };
+      }
 
-      webtoonZoomAnchorRef.current = {
-        pageIdx: pending ? pending.pageIdx : Number.isFinite(pageIdx) ? pageIdx : currentPage,
-        fracY: pending ? pending.fracY : fracY,
-        relY,
-        oldZoom: effectiveOldZoom,
-        scrollLeft,
-      };
       webtoonZoomingRef.current = true;
+      // Disable Chromium scroll anchoring while we manually restore scrollTop/scrollLeft
+      el.style.overflowAnchor = "none";
       if (webtoonZoomingTimerRef.current !== null) {
         window.clearTimeout(webtoonZoomingTimerRef.current);
       }
       webtoonZoomingTimerRef.current = window.setTimeout(() => {
         webtoonZoomingRef.current = false;
         webtoonZoomingTimerRef.current = null;
+        if (webtoonRef.current) {
+          webtoonRef.current.style.overflowAnchor = "";
+        }
       }, 160);
     },
     [currentPage],
@@ -497,8 +573,19 @@ export function ReaderView({
       const desiredTopInViewport = anchor.relY - anchor.fracY * slotRect.height;
       const currentTopInViewport = slotRect.top - containerRect.top;
       el.scrollTop = Math.max(0, el.scrollTop + (currentTopInViewport - desiredTopInViewport));
+
+      const clientW = el.clientWidth || containerRect.width || window.innerWidth;
+      const maxScrollLeft = Math.max(0, slotRect.width - clientW);
+      el.scrollLeft =
+        slotRect.width <= clientW
+          ? 0
+          : Math.max(0, Math.min(maxScrollLeft, anchor.fracX * slotRect.width - anchor.relX));
     }
-    el.scrollLeft = anchor.scrollLeft;
+
+    if (webtoonGestureAnchorRef.current) {
+      webtoonGestureAnchorRef.current.appliedScrollTop = el.scrollTop;
+      webtoonGestureAnchorRef.current.appliedScrollLeft = el.scrollLeft;
+    }
   }, [layout, zoom]);
 
   const totalPages = Math.max(1, comic.pageCount);
@@ -555,6 +642,12 @@ export function ReaderView({
       if (webtoonZoomingTimerRef.current !== null) {
         window.clearTimeout(webtoonZoomingTimerRef.current);
       }
+      if (webtoonClickTimerRef.current !== null) {
+        window.clearTimeout(webtoonClickTimerRef.current);
+      }
+      if (webtoonAlignTimerRef.current !== null) {
+        window.clearTimeout(webtoonAlignTimerRef.current);
+      }
     };
   }, []);
 
@@ -581,42 +674,6 @@ export function ReaderView({
       }
     };
   }, []);
-
-  // Load saved panel guide definitions for the current page when Guided View is active
-  useEffect(() => {
-    if (!guidedMode || isTextDoc) return;
-    let cancelled = false;
-    setActivePanelIndex(0);
-    if (!isTauriRuntime()) {
-      setPagePanels((prev) =>
-        prev.length > 0 ? prev : buildGridPanelPreset(2, 2, direction),
-      );
-      return;
-    }
-    getPagePanels(comic.id, currentPage)
-      .then((rows) => {
-        if (cancelled) return;
-        if (rows.length > 0) {
-          setPagePanels(
-            rows.map((r) => ({
-              x: r.x,
-              y: r.y,
-              w: r.w,
-              h: r.h,
-              source: r.source,
-            })),
-          );
-        } else {
-          setPagePanels(buildGridPanelPreset(2, 2, direction));
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setPagePanels(buildGridPanelPreset(2, 2, direction));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [comic.id, currentPage, direction, guidedMode, isTextDoc]);
 
   // Persist reading progress & warm next 3 pages off UI thread
   const targetRenderWidth = useMemo(() => {
@@ -737,9 +794,8 @@ export function ReaderView({
 
   // Compute exact fitted box per visible page so every page opens 100% visible in viewport
   const fittedPages = useMemo(() => {
-    const isDouble = !guidedMode && visiblePages.length === 2;
-    const activeList = guidedMode ? [currentPage] : visiblePages;
-    return activeList.map((idx) => {
+    const isDouble = visiblePages.length === 2;
+    return visiblePages.map((idx) => {
       const nat = naturalSizes[idx];
       const box = nat
         ? computeFittedPageSize(
@@ -753,7 +809,7 @@ export function ReaderView({
         : null;
       return { idx, box };
     });
-  }, [currentPage, fitMode, guidedMode, naturalSizes, stageSize.height, stageSize.width, visiblePages]);
+  }, [fitMode, naturalSizes, stageSize.height, stageSize.width, visiblePages]);
 
   const contentBounds = useMemo(() => {
     let totalW = 0;
@@ -771,86 +827,63 @@ export function ReaderView({
     };
   }, [fittedPages, stageSize.height, stageSize.width]);
 
-  const resetTransform = useCallback(() => {
-    if (wheelPinchSettleTimerRef.current !== null) {
-      window.clearTimeout(wheelPinchSettleTimerRef.current);
-      wheelPinchSettleTimerRef.current = null;
-    }
-    wheelStateRef.current.zoom = 1;
-    wheelStateRef.current.pan = { x: 0, y: 0 };
-    setZoom(1);
-    setCommittedZoom(1);
-    setPan({ x: 0, y: 0 });
-    setSwipeOffset(0);
-    setIsPinching(false);
-  }, []);
+  const resetTransform = useCallback(
+    (preserveWebtoonAnchor = false) => {
+      if (wheelPinchSettleTimerRef.current !== null) {
+        window.clearTimeout(wheelPinchSettleTimerRef.current);
+        wheelPinchSettleTimerRef.current = null;
+      }
+      if (
+        preserveWebtoonAnchor &&
+        layout === "webtoon" &&
+        wheelStateRef.current.zoom > 1.001
+      ) {
+        captureWebtoonZoomAnchor(wheelStateRef.current.zoom, 1);
+      } else {
+        webtoonZoomAnchorRef.current = null;
+        webtoonGestureAnchorRef.current = null;
+      }
+      wheelStateRef.current.zoom = 1;
+      wheelStateRef.current.pan = { x: 0, y: 0 };
+      setZoom(1);
+      setCommittedZoom(1);
+      setPan({ x: 0, y: 0 });
+      setSwipeOffset(0);
+      setIsPinching(false);
+    },
+    [captureWebtoonZoomAnchor, layout],
+  );
 
   const goToPage = useCallback(
     (idx: number) => {
       const clamped = Math.max(0, Math.min(totalPages - 1, idx));
       setCurrentPage(clamped);
-      resetTransform();
-      if (layout === "webtoon" && webtoonRef.current) {
-        const slot = webtoonRef.current.querySelector<HTMLElement>(
-          `[data-webtoon-page="${clamped}"]`,
-        );
-        slot?.scrollIntoView({ behavior: "auto", block: "start" });
+      resetTransform(false);
+      if (layout === "webtoon") {
+        webtoonPendingScrollRef.current = { pageIdx: clamped, aligned: false };
+        if (alignWebtoonToPage(clamped) && webtoonPendingScrollRef.current) {
+          webtoonPendingScrollRef.current.aligned = true;
+        }
       }
     },
-    [layout, resetTransform, totalPages],
+    [alignWebtoonToPage, layout, resetTransform, totalPages],
   );
 
   const stepPage = useCallback(
     (delta: 1 | -1) => {
-      // In Guided Panel View (outside edit mode), step panel-to-panel first
-      if (guidedMode && !guidedEditMode && !isTextDoc && pagePanels.length > 0) {
-        const nextPanel = activePanelIndex + delta;
-        if (nextPanel >= 0 && nextPanel < pagePanels.length) {
-          setActivePanelIndex(nextPanel);
-          return;
-        }
-        // Advancing past last panel turns to next page; stepping back past first turns to prev page
-        const targetPage = stepPageIndex(currentPage, totalPages, delta, "single", widePages);
-        if (targetPage !== currentPage) {
-          goToPage(targetPage);
-        }
-        return;
-      }
-
       const next = stepPageIndex(currentPage, totalPages, delta, layout, widePages, spreadOffset);
       if (next !== currentPage) {
         goToPage(next);
       }
     },
     [
-      activePanelIndex,
       currentPage,
       goToPage,
-      guidedEditMode,
-      guidedMode,
-      isTextDoc,
       layout,
-      pagePanels.length,
       spreadOffset,
       totalPages,
       widePages,
     ],
-  );
-
-  const handleSaveGuidedPanels = useCallback(
-    async (nextPanels: PanelRectInput[]) => {
-      setPagePanels(nextPanels);
-      setActivePanelIndex(0);
-      if (isTauriRuntime()) {
-        try {
-          await savePagePanels(comic.id, currentPage, nextPanels);
-          onNotify("Saved panel guide for this page.");
-        } catch (err) {
-          onNotify(String(err));
-        }
-      }
-    },
-    [comic.id, currentPage, onNotify],
   );
 
   const currentChapterTick = pageTicks.find(
@@ -896,11 +929,13 @@ export function ReaderView({
         wheelPinchSettleTimerRef.current = null;
       }
       setIsPinching(false);
-      const rawTarget = absolute ? factorOrValue : zoom * factorOrValue;
+      const currentZoom = wheelStateRef.current.zoom;
+      const currentPan = wheelStateRef.current.pan;
+      const rawTarget = absolute ? factorOrValue : currentZoom * factorOrValue;
       const targetZoom = Math.max(1.0, Math.min(5.0, Number(rawTarget.toFixed(2))));
 
       if (layout === "webtoon") {
-        captureWebtoonZoomAnchor(zoom, targetZoom, focusPoint?.x, focusPoint?.y);
+        captureWebtoonZoomAnchor(currentZoom, targetZoom, focusPoint?.x, focusPoint?.y);
         wheelStateRef.current.zoom = targetZoom <= 1.01 ? 1 : targetZoom;
         wheelStateRef.current.pan = { x: 0, y: 0 };
         setZoom(targetZoom <= 1.01 ? 1 : targetZoom);
@@ -930,10 +965,10 @@ export function ReaderView({
         const res = computePointZoomTransform(
           focusPoint.x,
           focusPoint.y,
-          zoom,
+          currentZoom,
           targetZoom,
-          pan.x,
-          pan.y,
+          currentPan.x,
+          currentPan.y,
           centerX,
           centerY,
           contentBounds.width,
@@ -948,8 +983,8 @@ export function ReaderView({
         setPan(res.pan);
       } else {
         const clampedPan = clampPanOffset(
-          pan.x,
-          pan.y,
+          currentPan.x,
+          currentPan.y,
           contentBounds.width,
           contentBounds.height,
           stageW,
@@ -968,11 +1003,8 @@ export function ReaderView({
       contentBounds.height,
       contentBounds.width,
       layout,
-      pan.x,
-      pan.y,
       stageSize.height,
       stageSize.width,
-      zoom,
     ],
   );
 
@@ -993,6 +1025,12 @@ export function ReaderView({
   );
 
   const toggleBookmark = useCallback(async () => {
+    const bookmarkLabel = isTextDoc
+      ? textChapter?.title?.trim()
+        ? `Chapter ${currentPage + 1} · ${textChapter.title.trim()}`
+        : `Chapter ${currentPage + 1}`
+      : `Page ${currentPage + 1}`;
+
     if (!isTauriRuntime()) {
       setBookmarks((prev) =>
         prev.some((b) => b.pageIndex === currentPage)
@@ -1003,7 +1041,7 @@ export function ReaderView({
                 id: Date.now(),
                 comicId: comic.id,
                 pageIndex: currentPage,
-                label: `Page ${currentPage + 1}`,
+                label: bookmarkLabel,
                 createdAt: Date.now(),
               },
             ],
@@ -1016,11 +1054,7 @@ export function ReaderView({
         await removeBookmark(comic.id, currentPage);
         setBookmarks((prev) => prev.filter((b) => b.pageIndex !== currentPage));
       } else {
-        const added = await addBookmark(
-          comic.id,
-          currentPage,
-          `Page ${currentPage + 1}`,
-        );
+        const added = await addBookmark(comic.id, currentPage, bookmarkLabel);
         setBookmarks((prev) =>
           [...prev.filter((b) => b.pageIndex !== currentPage), added].sort(
             (a, b) => a.pageIndex - b.pageIndex,
@@ -1030,7 +1064,7 @@ export function ReaderView({
     } catch (err) {
       onNotify(String(err));
     }
-  }, [comic.id, currentPage, isCurrentBookmarked, onNotify]);
+  }, [comic.id, currentPage, isCurrentBookmarked, isTextDoc, onNotify, textChapter?.title]);
 
   const handleSaveCurrentPage = useCallback(async (pageOverride?: number) => {
     if (isTextDoc || !isTauriRuntime()) return;
@@ -1093,24 +1127,8 @@ export function ReaderView({
     setLayout((prev) =>
       prev === "single" ? "double" : prev === "double" ? "webtoon" : "single",
     );
-    resetTransform();
+    resetTransform(false);
   }, [resetTransform]);
-
-  const cycleFit = useCallback(() => {
-    setFitMode((prev) =>
-      prev === "fit-screen" || prev === "fit-height"
-        ? "fit-width"
-        : prev === "fit-width"
-          ? "original"
-          : "fit-screen",
-    );
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-  }, []);
-
-  const toggleDirection = useCallback(() => {
-    setDirection((prev) => (prev === "ltr" ? "rtl" : "ltr"));
-  }, []);
 
   const nextEpubTheme: EpubTheme =
     EPUB_THEME_ORDER[(EPUB_THEME_ORDER.indexOf(epubTheme) + 1) % EPUB_THEME_ORDER.length];
@@ -1373,7 +1391,7 @@ export function ReaderView({
           });
         } else {
           setFitMode("fit-screen");
-          resetTransform();
+          resetTransform(true);
         }
         return;
       }
@@ -1492,7 +1510,7 @@ export function ReaderView({
             });
           } else {
             setFitMode("fit-screen");
-            resetTransform();
+            resetTransform(true);
           }
           break;
         case "f":
@@ -1608,9 +1626,9 @@ export function ReaderView({
         dist: Math.max(10, dist),
         midX: (p1.x + p2.x) / 2,
         midY: (p1.y + p2.y) / 2,
-        zoom,
-        panX: pan.x,
-        panY: pan.y,
+        zoom: wheelStateRef.current.zoom,
+        panX: wheelStateRef.current.pan.x,
+        panY: wheelStateRef.current.pan.y,
       };
       dragStartRef.current = null;
       setSwipeOffset(0);
@@ -1621,12 +1639,12 @@ export function ReaderView({
         pointerId: e.pointerId,
         x: e.clientX,
         y: e.clientY,
-        panX: pan.x,
-        panY: pan.y,
+        panX: wheelStateRef.current.pan.x,
+        panY: wheelStateRef.current.pan.y,
         time: performance.now(),
         moved: false,
       };
-      setIsDragging(zoom > 1.02);
+      setIsDragging(wheelStateRef.current.zoom > 1.02);
     }
   };
 
@@ -1665,6 +1683,8 @@ export function ReaderView({
         viewportHeight: stageH,
       });
 
+      wheelStateRef.current.zoom = next.zoom;
+      wheelStateRef.current.pan = next.pan;
       setFitMode("custom");
       setZoom(next.zoom);
       setPan(next.pan);
@@ -1682,21 +1702,21 @@ export function ReaderView({
       cancelPendingTap();
     }
 
-    if (zoom > 1.02) {
+    if (wheelStateRef.current.zoom > 1.02) {
       const rect = stageRef.current?.getBoundingClientRect();
       const stageW = rect && rect.width > 0 ? rect.width : stageSize.width;
       const stageH = rect && rect.height > 0 ? rect.height : stageSize.height;
-      setPan(
-        clampPanOffset(
-          start.panX + dx,
-          start.panY + dy,
-          contentBounds.width,
-          contentBounds.height,
-          stageW,
-          stageH,
-          zoom,
-        ),
+      const nextPan = clampPanOffset(
+        start.panX + dx,
+        start.panY + dy,
+        contentBounds.width,
+        contentBounds.height,
+        stageW,
+        stageH,
+        wheelStateRef.current.zoom,
       );
+      wheelStateRef.current.pan = nextPan;
+      setPan(nextPan);
     } else if (start.moved && !gestureSessionRef.current.hadMultiTouch) {
       setSwipeOffset(dx);
     }
@@ -1710,15 +1730,16 @@ export function ReaderView({
     if (wasMultiTouch && pointersRef.current.size === 1) {
       pinchStartRef.current = null;
       setIsPinching(false);
-      setCommittedZoom(zoom);
+      const liveZoom = wheelStateRef.current.zoom;
+      setCommittedZoom(liveZoom);
       const [remId, remPos] = Array.from(pointersRef.current.entries())[0];
-      if (zoom > 1.02) {
+      if (liveZoom > 1.02) {
         dragStartRef.current = {
           pointerId: remId,
           x: remPos.x,
           y: remPos.y,
-          panX: pan.x,
-          panY: pan.y,
+          panX: wheelStateRef.current.pan.x,
+          panY: wheelStateRef.current.pan.y,
           time: performance.now(),
           moved: true,
         };
@@ -1740,11 +1761,14 @@ export function ReaderView({
     // All pointers lifted
     setIsDragging(false);
     setIsPinching(false);
-    const settledZoom = zoom < 1.01 ? 1 : zoom;
+    const liveZoom = wheelStateRef.current.zoom;
+    const settledZoom = liveZoom < 1.01 ? 1 : liveZoom;
     if (settledZoom === 1) {
       if (fitMode === "custom") {
         setFitMode("fit-screen");
       }
+      wheelStateRef.current.zoom = 1;
+      wheelStateRef.current.pan = { x: 0, y: 0 };
       setZoom(1);
       setPan({ x: 0, y: 0 });
     }
@@ -1859,19 +1883,17 @@ export function ReaderView({
     stepPage,
     captureWebtoonZoomAnchor,
   });
-  wheelStateRef.current = {
-    zoom,
-    pan,
-    layout,
-    isTextDoc,
-    epubTypography,
-    updateEpubTypography,
-    direction,
-    contentBounds,
-    stageSize,
-    stepPage,
-    captureWebtoonZoomAnchor,
-  };
+  // Keep zoom & pan authoritative in wheelStateRef so mid-gesture React renders
+  // never overwrite synchronous 120Hz trackpad pinch / pan deltas with stale state.
+  wheelStateRef.current.layout = layout;
+  wheelStateRef.current.isTextDoc = isTextDoc;
+  wheelStateRef.current.epubTypography = epubTypography;
+  wheelStateRef.current.updateEpubTypography = updateEpubTypography;
+  wheelStateRef.current.direction = direction;
+  wheelStateRef.current.contentBounds = contentBounds;
+  wheelStateRef.current.stageSize = stageSize;
+  wheelStateRef.current.stepPage = stepPage;
+  wheelStateRef.current.captureWebtoonZoomAnchor = captureWebtoonZoomAnchor;
 
   useEffect(() => {
     const applyPinchFactor = (factor: number, clientX: number, clientY: number) => {
@@ -2155,6 +2177,37 @@ export function ReaderView({
     return out;
   }, [webtoonWindowStart, webtoonWindowEnd]);
 
+  // Seamlessly land on the exact current page when entering webtoon mode or jumping outside the window
+  useLayoutEffect(() => {
+    const prevLayout = prevLayoutRef.current;
+    prevLayoutRef.current = layout;
+
+    if (layout !== "webtoon") {
+      clearWebtoonPendingScroll();
+      return;
+    }
+
+    if (prevLayout !== "webtoon") {
+      webtoonPendingScrollRef.current = { pageIdx: currentPage, aligned: false };
+    }
+
+    const pending = webtoonPendingScrollRef.current;
+    if (pending && alignWebtoonToPage(pending.pageIdx)) {
+      pending.aligned = true;
+    }
+  }, [alignWebtoonToPage, clearWebtoonPendingScroll, currentPage, layout, webtoonWindowEnd, webtoonWindowStart]);
+
+  const handleWebtoonImageLoad = useCallback(
+    (pageIdx: number, imgEl: HTMLImageElement) => {
+      handleImageLoad(pageIdx, imgEl);
+      const pending = webtoonPendingScrollRef.current;
+      if (pending && pageIdx <= pending.pageIdx) {
+        alignWebtoonToPage(pending.pageIdx);
+      }
+    },
+    [alignWebtoonToPage, handleImageLoad],
+  );
+
   const effectiveSpot = resolveEffectiveSpotColor(comic.coverAccent, settings);
   const spotStyle = effectiveSpot
     ? ({ "--spot-color": effectiveSpot } as CSSProperties)
@@ -2171,7 +2224,7 @@ export function ReaderView({
   const imgFilterStyle: CSSProperties | undefined =
     pageFilterCss !== "none" ? { filter: pageFilterCss } : undefined;
 
-  const pageFitClass = `reader-page-img fit-mode-${fitMode}${!guidedMode && visiblePages.length === 2 ? " is-double" : ""}`;
+  const pageFitClass = `reader-page-img fit-mode-${fitMode}${visiblePages.length === 2 ? " is-double" : ""}`;
 
   const epubThemeLabel = (mode: EpubTheme) =>
     mode === "light"
@@ -2281,21 +2334,45 @@ export function ReaderView({
                 setShowSearch(false);
               }}
             >
-              Aa
+              Layout
             </button>
             <button
               type="button"
               className="icon-btn"
-              aria-expanded={showEpubNotes}
+              aria-expanded={showEpubNotes && epubNotesTab === "highlights"}
               onClick={() => {
-                setShowEpubNotes((v) => !v);
+                if (showEpubNotes && epubNotesTab === "highlights") {
+                  setShowEpubNotes(false);
+                } else {
+                  setEpubNotesTab("highlights");
+                  setShowEpubNotes(true);
+                }
                 setShowEpubToc(false);
                 setShowEpubTypography(false);
                 setShowBookmarks(false);
                 setShowSearch(false);
               }}
             >
-              Notes ({epubHighlights.length})
+              Highlights ({epubHighlights.filter((h) => !h.note.trim()).length})
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-expanded={showEpubNotes && epubNotesTab === "notes"}
+              onClick={() => {
+                if (showEpubNotes && epubNotesTab === "notes") {
+                  setShowEpubNotes(false);
+                } else {
+                  setEpubNotesTab("notes");
+                  setShowEpubNotes(true);
+                }
+                setShowEpubToc(false);
+                setShowEpubTypography(false);
+                setShowBookmarks(false);
+                setShowSearch(false);
+              }}
+            >
+              Notes ({epubHighlights.filter((h) => h.note.trim().length > 0).length})
             </button>
           </>
         )}
@@ -2314,55 +2391,6 @@ export function ReaderView({
                 : layout === "double"
                   ? translate(lang, "layoutDouble")
                   : translate(lang, "layoutWebtoon")}
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn"
-              aria-pressed={guidedMode}
-              onClick={() => {
-                setGuidedMode((prev) => {
-                  const next = !prev;
-                  if (next) {
-                    setLayout("single");
-                    resetTransform();
-                  } else {
-                    setGuidedEditMode(false);
-                  }
-                  return next;
-                });
-              }}
-            >
-              {guidedMode ? translate(lang, "guidedExit") : translate(lang, "guidedView")}
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={cycleFit}
-              title="Switch fit mode"
-              aria-label={translate(lang, "shortcutsSwitchFit")}
-            >
-              {fitMode === "fit-screen"
-                ? translate(lang, "fitScreen")
-                : fitMode === "fit-height"
-                  ? translate(lang, "fitHeight")
-                  : fitMode === "fit-width"
-                    ? translate(lang, "fitWidth")
-                    : fitMode === "original"
-                      ? translate(lang, "fitOriginal")
-                      : `${Math.round(zoom * 100)}%`}
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={toggleDirection}
-              aria-pressed={direction === "rtl"}
-            >
-              {direction === "rtl"
-                ? translate(lang, "directionRtl")
-                : translate(lang, "directionLtr")}
             </button>
 
             {layout === "double" && (
@@ -2434,7 +2462,20 @@ export function ReaderView({
               : translate(lang, "bookmarkAdd")
           }
         >
-          {isCurrentBookmarked ? "★" : "☆"}
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill={isCurrentBookmarked ? "currentColor" : "none"}
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            style={{ display: "block" }}
+          >
+            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+          </svg>
         </button>
 
         <button
@@ -2453,14 +2494,16 @@ export function ReaderView({
           {translate(lang, "bookmarksList")} ({bookmarks.length})
         </button>
 
-        <button
-          type="button"
-          className="icon-btn"
-          aria-pressed={Boolean(currentChapterTick)}
-          onClick={() => void handleToggleChapterTick()}
-        >
-          {currentChapterTick ? "× CH Tick" : translate(lang, "chapterTickAdd")}
-        </button>
+        {!isTextDoc && (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-pressed={Boolean(currentChapterTick)}
+            onClick={() => void handleToggleChapterTick()}
+          >
+            {currentChapterTick ? "× CH Tick" : translate(lang, "chapterTickAdd")}
+          </button>
+        )}
 
         <button
           type="button"
@@ -2500,7 +2543,33 @@ export function ReaderView({
           }
           aria-label="Toggle circular progress indicator"
         >
-          {showProgressRing ? "◔ Ring" : "○ Ring"}
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              style={{ display: "block", flexShrink: 0 }}
+            >
+              {showProgressRing ? (
+                <>
+                  <circle cx="12" cy="12" r="8.5" opacity="0.3" />
+                  <path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5" />
+                </>
+              ) : (
+                <>
+                  <circle cx="12" cy="12" r="8.5" strokeDasharray="3 3" opacity="0.55" />
+                  <line x1="4" y1="20" x2="20" y2="4" />
+                </>
+              )}
+            </svg>
+            <span>Ring</span>
+          </span>
         </button>
 
         <button
@@ -2550,7 +2619,14 @@ export function ReaderView({
                     setShowBookmarks(false);
                   }}
                 >
-                  {bm.label || `Page ${bm.pageIndex + 1}`}
+                  {(() => {
+                    if (!isTextDoc) return bm.label || `Page ${bm.pageIndex + 1}`;
+                    if (bm.label && !/^Page\s+\d+$/i.test(bm.label.trim())) return bm.label;
+                    const chTitle = epubBookInfo?.chapterTitles[bm.pageIndex]?.trim();
+                    return chTitle
+                      ? `Chapter ${bm.pageIndex + 1} · ${chTitle}`
+                      : `Chapter ${bm.pageIndex + 1}`;
+                  })()}
                 </button>
                 <button
                   type="button"
@@ -2571,89 +2647,6 @@ export function ReaderView({
         </aside>
       )}
 
-      {/* Guided Panel View control strip */}
-      {guidedMode && !isTextDoc && (
-        <div
-          className="guided-bar"
-          onPointerDown={(e) => e.stopPropagation()}
-          role="toolbar"
-          aria-label="Guided panel view controls"
-        >
-          <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.78rem" }}>
-            {pagePanels.length > 0
-              ? translate(lang, "guidedPanelIndicator", {
-                  current: Math.min(activePanelIndex + 1, pagePanels.length),
-                  total: pagePanels.length,
-                })
-              : "0 panels"}
-          </span>
-          <button
-            type="button"
-            className="chip"
-            aria-pressed={guidedEditMode}
-            onClick={() => setGuidedEditMode((v) => !v)}
-          >
-            {translate(lang, "guidedEdit")}
-          </button>
-          <button
-            type="button"
-            className="chip"
-            onClick={() => void handleSaveGuidedPanels(buildGridPanelPreset(2, 2, direction))}
-          >
-            {translate(lang, "guidedPreset4")}
-          </button>
-          <button
-            type="button"
-            className="chip"
-            onClick={() => void handleSaveGuidedPanels(buildGridPanelPreset(2, 3, direction))}
-          >
-            {translate(lang, "guidedPreset6")}
-          </button>
-          <button
-            type="button"
-            className="chip active"
-            onClick={() => {
-              if (!isTauriRuntime()) {
-                onNotify("Auto-detect requires the Panel desktop app.");
-                return;
-              }
-              void autoDetectPagePanels(comic.id, currentPage, direction)
-                .then((rows) => {
-                  setPagePanels(
-                    rows.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, source: r.source })),
-                  );
-                  setActivePanelIndex(0);
-                  onNotify(`Detected ${rows.length} panels.`);
-                })
-                .catch((err) => onNotify(String(err)));
-            }}
-          >
-            {translate(lang, "autoDetectPanels")}
-          </button>
-          {guidedEditMode && (
-            <>
-              <button
-                type="button"
-                className="chip"
-                onClick={() => setPagePanels([])}
-              >
-                {translate(lang, "guidedClear")}
-              </button>
-              <button
-                type="button"
-                className="chip active"
-                onClick={() => {
-                  void handleSaveGuidedPanels(pagePanels);
-                  setGuidedEditMode(false);
-                }}
-              >
-                {translate(lang, "guidedSave")}
-              </button>
-            </>
-          )}
-        </div>
-      )}
-
       {/* Main viewport: EPUB/TXT vs Webtoon vs Single/Double Spread */}
       {isTextDoc ? (
         <TextReaderPane
@@ -2666,7 +2659,12 @@ export function ReaderView({
           hudVisible={hudVisible}
           bookLanguage={epubBookInfo?.metadata.language}
           pendingFragment={pendingFragment}
+          pendingHighlightJump={pendingHighlightJump}
+          onPendingHighlightConsumed={() => setPendingHighlightJump(null)}
           searchQuery={activeSearchHighlight}
+          pendingSearchJump={pendingSearchJump}
+          onPendingSearchConsumed={() => setPendingSearchJump(null)}
+          highlights={epubHighlights}
           canGoBack={navHistory.back.length > 0}
           canGoForward={navHistory.forward.length > 0}
           startAtEnd={epubStartAtEnd}
@@ -2685,6 +2683,7 @@ export function ReaderView({
           onJumpToChapter={jumpEpubWithHistory}
           onHistoryBack={handleEpubHistoryBack}
           onHistoryForward={handleEpubHistoryForward}
+          onClearHistory={() => setNavHistory({ back: [], forward: [] })}
           onAddHighlight={handleAddEpubHighlight}
           onAdjustFontSize={(delta) =>
             updateEpubTypography({
@@ -2700,36 +2699,74 @@ export function ReaderView({
         <div
           ref={webtoonRef}
           className="webtoon-scroller"
+          onWheel={(e) => {
+            if (!e.ctrlKey) clearWebtoonPendingScroll();
+          }}
+          onPointerDown={() => clearWebtoonPendingScroll()}
+          onTouchStart={() => clearWebtoonPendingScroll()}
           onScroll={() => {
-            if (webtoonZoomingRef.current) return;
+            if (webtoonZoomingRef.current || webtoonPendingScrollRef.current) return;
             const el = webtoonRef.current;
             if (!el) return;
-            const slots = el.querySelectorAll<HTMLElement>("[data-webtoon-page]");
-            const midY = el.getBoundingClientRect().top + el.clientHeight * 0.35;
-            let bestPage = currentPage;
-            let bestDist = Infinity;
-            slots.forEach((slot) => {
+            const containerTop = el.getBoundingClientRect().top;
+            const readingY = containerTop + el.clientHeight * 0.35;
+            const slots: { pageIndex: number; top: number; bottom: number }[] = [];
+            el.querySelectorAll<HTMLElement>("[data-webtoon-page]").forEach((slot) => {
+              const p = Number(slot.getAttribute("data-webtoon-page"));
+              if (!Number.isFinite(p)) return;
               const r = slot.getBoundingClientRect();
-              const dist = Math.abs(r.top - midY);
-              if (dist < bestDist) {
-                bestDist = dist;
-                const p = Number(slot.getAttribute("data-webtoon-page"));
-                if (Number.isFinite(p)) bestPage = p;
-              }
+              slots.push({ pageIndex: p, top: r.top, bottom: r.bottom });
+            });
+            const bestPage = computeWebtoonActivePage({
+              slots,
+              readingY,
+              scrollTop: el.scrollTop,
+              scrollHeight: el.scrollHeight,
+              clientHeight: el.clientHeight,
+              totalPages,
+              fallbackPage: currentPage,
             });
             if (bestPage !== currentPage) {
               setCurrentPage(bestPage);
             }
           }}
-          onClick={() => setHudVisible((v) => !v)}
+          onClick={() => {
+            if (webtoonClickTimerRef.current !== null) {
+              window.clearTimeout(webtoonClickTimerRef.current);
+            }
+            webtoonClickTimerRef.current = window.setTimeout(() => {
+              webtoonClickTimerRef.current = null;
+              setHudVisible((v) => !v);
+            }, 220);
+          }}
+          onDoubleClick={(e) => {
+            if (e.target instanceof Element && e.target.closest("button")) return;
+            if (webtoonClickTimerRef.current !== null) {
+              window.clearTimeout(webtoonClickTimerRef.current);
+              webtoonClickTimerRef.current = null;
+            }
+            if (wheelStateRef.current.zoom > 1.05) {
+              resetTransform(true);
+            } else {
+              adjustZoom(2.0, true, { x: e.clientX, y: e.clientY });
+            }
+          }}
         >
-          {webtoonPages.map((idx) => (
+          {webtoonPages.map((idx) => {
+            const nat = naturalSizes[idx];
+            const webtoonImgStyle: CSSProperties | undefined = nat
+              ? {
+                  ...(imgFilterStyle ?? {}),
+                  aspectRatio: `${nat.width} / ${nat.height}`,
+                }
+              : imgFilterStyle;
+            return (
             <div
               key={idx}
               data-webtoon-page={idx}
               className="webtoon-page-slot"
               style={
-                zoom > 1.01
+                zoom > 1.001
                   ? {
                       width: `${Math.round(Math.min(920, webtoonRef.current?.clientWidth || stageSize.width || 920) * zoom)}px`,
                       maxWidth: "none",
@@ -2745,15 +2782,20 @@ export function ReaderView({
                     comic.format === "pdf" ? targetRenderWidth : undefined,
                   )}
                   alt={`Page ${idx + 1}`}
-                  style={imgFilterStyle}
+                  style={webtoonImgStyle}
                   decoding="async"
+                  onLoad={(e) => handleWebtoonImageLoad(idx, e.currentTarget)}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setCurrentPage(idx);
-                    setHudVisible((v) => !v);
+                    if (webtoonClickTimerRef.current !== null) {
+                      window.clearTimeout(webtoonClickTimerRef.current);
+                    }
+                    webtoonClickTimerRef.current = window.setTimeout(() => {
+                      webtoonClickTimerRef.current = null;
+                      setHudVisible((v) => !v);
+                    }, 220);
                   }}
                   onContextMenu={(e) => {
-                    setCurrentPage(idx);
                     openPageContextMenu(e, idx);
                   }}
                 />
@@ -2762,7 +2804,8 @@ export function ReaderView({
                 )}
               </div>
             </div>
-          ))}
+            );
+          })}
           <div style={{ display: "flex", gap: "0.75rem", marginTop: "1rem", marginInline: "auto" }}>
             <button
               type="button"
@@ -2770,7 +2813,7 @@ export function ReaderView({
               disabled={currentPage <= 0}
               onClick={(e) => {
                 e.stopPropagation();
-                goToPage(Math.max(0, currentPage - 5));
+                goToPage(Math.max(0, currentPage - 1));
               }}
             >
               ↑ {translate(lang, "prevPage")}
@@ -2781,7 +2824,7 @@ export function ReaderView({
               disabled={currentPage >= totalPages - 1}
               onClick={(e) => {
                 e.stopPropagation();
-                goToPage(Math.min(totalPages - 1, currentPage + 5));
+                goToPage(Math.min(totalPages - 1, currentPage + 1));
               }}
             >
               {translate(lang, "nextPage")} ↓
@@ -2805,12 +2848,8 @@ export function ReaderView({
               <button
                 type="button"
                 className="reader-stage-nav reader-stage-nav-left"
-                aria-label={direction === "rtl" ? translate(lang, "nextPage") : translate(lang, "prevPage")}
-                disabled={
-                  direction === "rtl"
-                    ? currentPage >= totalPages - 1
-                    : currentPage <= 0
-                }
+                aria-label={translate(lang, "prevPage")}
+                disabled={currentPage <= 0}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -2822,12 +2861,8 @@ export function ReaderView({
               <button
                 type="button"
                 className="reader-stage-nav reader-stage-nav-right"
-                aria-label={direction === "rtl" ? translate(lang, "prevPage") : translate(lang, "nextPage")}
-                disabled={
-                  direction === "rtl"
-                    ? currentPage <= 0
-                    : currentPage >= totalPages - 1
-                }
+                aria-label={translate(lang, "nextPage")}
+                disabled={currentPage >= totalPages - 1}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -2860,39 +2895,38 @@ export function ReaderView({
             </div>
           ) : (
             (() => {
-              const activePanel =
-                guidedMode && !guidedEditMode ? pagePanels[activePanelIndex] : undefined;
-              const guidedTf = activePanel ? computeGuidedPanelTransform(activePanel) : null;
-
               // Commit layout scale directly into <img> pixel dimensions so Chromium/WebView2
               // always rasterizes from the true native source image rather than stretching
               // a low-resolution bitmap texture. Only apply CSS scale() during active pinch.
-              const layoutZoom = guidedTf ? guidedTf.scale : committedZoom;
-              const liveScale = guidedTf
-                ? 1
-                : committedZoom > 0
-                  ? zoom / committedZoom
-                  : 1;
+              const layoutZoom = committedZoom;
+              const liveScale = committedZoom > 0 ? zoom / committedZoom : 1;
               const isActivelyTransforming =
                 isPinching || Math.abs(swipeOffset) > 0.5 || Math.abs(liveScale - 1) > 0.002;
 
               let groupTransform: string | undefined;
-              if (guidedTf) {
-                groupTransform = `translate3d(${guidedTf.translateXPercent}%, ${guidedTf.translateYPercent}%, 0)`;
-              } else if (isActivelyTransforming) {
+              if (isActivelyTransforming) {
                 groupTransform = `translate3d(${pan.x + swipeOffset}px, ${pan.y}px, 0) scale(${liveScale})`;
               } else if (Math.abs(pan.x) > 0.5 || Math.abs(pan.y) > 0.5) {
                 groupTransform = `translate3d(${Math.round(pan.x)}px, ${Math.round(pan.y)}px, 0)`;
               }
 
+              const isDoubleSpread = fittedPages.length === 2;
+              const groupStyle: CSSProperties | undefined =
+                groupTransform || isDoubleSpread
+                  ? {
+                      ...(groupTransform ? { transform: groupTransform } : undefined),
+                      ...(isDoubleSpread ? { gap: `${(8 * layoutZoom).toFixed(2)}px` } : undefined),
+                    }
+                  : undefined;
+
               return (
                 <div
-                  className={`reader-page-group${guidedMode ? " guided-motion" : ""}${isActivelyTransforming ? " is-interacting" : ""}`}
-                  style={groupTransform ? { transform: groupTransform } : undefined}
+                  className={`reader-page-group${isActivelyTransforming ? " is-interacting" : ""}`}
+                  style={groupStyle}
                 >
                   {fittedPages.map(({ idx, box }, slotIdx) => {
                     const hasExact = box !== null;
-                    const isDoubleSlot = !guidedMode && fittedPages.length === 2;
+                    const isDoubleSlot = fittedPages.length === 2;
                     const fallbackAvailW = Math.max(
                       120,
                       Math.floor(isDoubleSlot ? (stageSize.width - 8) / 2 : stageSize.width),
@@ -2900,8 +2934,8 @@ export function ReaderView({
                     const fallbackAvailH = Math.max(120, Math.floor(stageSize.height));
                     const fallbackSizeStyle: CSSProperties = hasExact
                       ? {
-                          width: `${Math.round(box.width * layoutZoom)}px`,
-                          height: `${Math.round(box.height * layoutZoom)}px`,
+                          width: `${(box.width * layoutZoom).toFixed(2)}px`,
+                          height: `${(box.height * layoutZoom).toFixed(2)}px`,
                         }
                       : fitMode === "fit-width"
                         ? {
@@ -2967,20 +3001,6 @@ export function ReaderView({
                             aria-hidden="true"
                           />
                         )}
-                        {guidedMode && idx === currentPage && (
-                          <GuidedPanelOverlay
-                            panels={pagePanels}
-                            activePanelIndex={activePanelIndex}
-                            editMode={guidedEditMode}
-                            onAddPanel={(rect) =>
-                              setPagePanels((prev) => [...prev, rect])
-                            }
-                            onRemovePanel={(rmIdx) =>
-                              setPagePanels((prev) => prev.filter((_, i) => i !== rmIdx))
-                            }
-                            onSelectPanel={(selIdx) => setActivePanelIndex(selIdx)}
-                          />
-                        )}
                       </div>
                     );
                   })}
@@ -3021,29 +3041,15 @@ export function ReaderView({
         );
       })()}
 
-      {/* Corner thumb-arc menu for one-handed touchscreen ergonomics */}
-      {isTextDoc ? (
-        <button
-          type="button"
-          className={`epub-theme-fab${hudVisible ? " hud-visible" : ""}`}
-          onClick={cycleEpubTheme}
-          aria-label={epubThemeAria}
-          title={epubThemeAria}
-        >
-          {epubThemeIcon} {epubThemeLabel(epubTheme)}
-        </button>
-      ) : (
+      {/* Corner thumb-arc menu for one-handed touchscreen ergonomics (comics/PDFs) */}
+      {!isTextDoc && (
         <ThumbArcMenu
           lang={lang}
           hudVisible={hudVisible}
           layout={layout}
-          fitMode={fitMode}
-          direction={direction}
           isBookmarked={isCurrentBookmarked}
           isFullscreen={isFullscreen}
           onCycleLayout={cycleLayout}
-          onCycleFit={cycleFit}
-          onToggleDirection={toggleDirection}
           onToggleBookmark={() => void toggleBookmark()}
           onToggleFullscreen={() => void toggleFullscreen()}
           onExit={onExit}
@@ -3086,9 +3092,20 @@ export function ReaderView({
           comicId={comic.id}
           totalPages={totalPages}
           lang={lang}
-          onJumpToPage={(idx, q) => {
+          isTextDocument={isTextDoc}
+          chapterTitles={epubBookInfo?.chapterTitles}
+          onJumpToPage={(idx, q, matchIndex) => {
             if (q !== undefined) setActiveSearchHighlight(q);
-            goToPage(idx);
+            if (isTextDoc) {
+              setPendingSearchJump({
+                chapterIndex: idx,
+                matchIndex: matchIndex ?? 0,
+                nonce: Date.now(),
+              });
+            }
+            if (idx !== currentPage) {
+              goToPage(idx);
+            }
           }}
           onClose={() => setShowSearch(false)}
         />
@@ -3120,7 +3137,15 @@ export function ReaderView({
           bookTitle={comic.title}
           comicId={comic.id}
           highlights={epubHighlights}
-          onJump={(idx) => jumpEpubWithHistory(idx)}
+          initialTab={epubNotesTab}
+          onJump={(idx, highlightId) => {
+            if (idx !== currentPage) {
+              jumpEpubWithHistory(idx);
+            }
+            if (highlightId) {
+              setPendingHighlightJump({ id: highlightId, chapterIndex: idx, nonce: Date.now() });
+            }
+          }}
           onEditNote={handleEditEpubHighlightNote}
           onDelete={handleDeleteEpubHighlight}
           onNotify={onNotify}

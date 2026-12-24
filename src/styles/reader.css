@@ -160,11 +160,11 @@
   overflow-y: auto;
   overflow-x: auto;
   overscroll-behavior: contain;
-  touch-action: pan-x pan-y;
+  touch-action: pan-x pan-y pinch-zoom;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 1rem 0 6rem;
+  padding: 1rem 0 10.5rem;
 }
 
 .webtoon-page-slot {
@@ -377,35 +377,6 @@
   stroke: color-mix(in srgb, var(--text-primary) 22%, transparent);
 }
 
-/* One-thumb corner theme button for EPUB/text touch reading */
-.epub-theme-fab {
-  position: absolute;
-  right: 1rem;
-  bottom: 1rem;
-  z-index: 55;
-  min-width: 48px;
-  min-height: 48px;
-  padding: 0.35rem 0.7rem;
-  border: var(--border-width) solid var(--ink-border);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  box-shadow: 3px 3px 0 #000000;
-  cursor: pointer;
-}
-
-.reader-root[data-epub-theme="light"] .epub-theme-fab,
-.reader-root[data-epub-theme="sepia"] .epub-theme-fab {
-  box-shadow: var(--epub-shadow);
-}
-
-.epub-theme-fab.hud-visible {
-  bottom: 9.5rem;
-}
-
 /* Rich EPUB typography, pagination, vertical CJK, TOC, footnotes, highlights, footer */
 .text-reader-sheet {
   max-width: var(--epub-max-width, 68ch);
@@ -484,6 +455,20 @@
 
 .epub-layout-paginated-2 .epub-paginated-sheet {
   max-width: min(1480px, calc(100vw - 9rem));
+}
+
+/* User-controlled screen coverage / field of view (35%–100%) for vertical & horizontal modes */
+.text-reader-scroll.epub-custom-width,
+.text-reader-scroll.epub-paginated.epub-custom-width {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.text-reader-scroll.epub-custom-width .text-reader-sheet,
+.text-reader-scroll.epub-custom-width.epub-layout-paginated-1 .epub-paginated-sheet,
+.text-reader-scroll.epub-custom-width.epub-layout-paginated-2 .epub-paginated-sheet {
+  width: var(--epub-screen-width);
+  max-width: 100%;
 }
 
 .epub-book-stage {
@@ -586,12 +571,11 @@
   padding-top: 0.85rem;
 }
 
-/* Subtle open-book center spine line in 2-page spread mode */
+/* Subtle open-book center spine line inside each 2-page spread so it moves with page turns */
 .epub-spine-rule {
   position: absolute;
-  top: 0.9rem;
-  bottom: 0.9rem;
-  left: 50%;
+  top: -0.5rem;
+  bottom: 0;
   width: 0;
   border-left: 1px solid var(--ink-subtle);
   opacity: 0.7;
@@ -730,6 +714,73 @@
   padding: 0 2px;
 }
 
+.epub-search-hit-active {
+  outline: 2px solid var(--ink-border);
+  border-radius: 2px;
+}
+
+/* Real inline user highlights on the page text */
+.epub-user-hl {
+  border-radius: 2px;
+  padding: 0.04em 0;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  color: inherit !important;
+}
+
+.epub-user-hl-yellow {
+  background: rgba(245, 212, 66, 0.36);
+  border-bottom: 1.5px solid rgba(245, 212, 66, 0.78);
+}
+
+.epub-user-hl-green {
+  background: rgba(91, 214, 130, 0.32);
+  border-bottom: 1.5px solid rgba(91, 214, 130, 0.78);
+}
+
+.epub-user-hl-blue {
+  background: rgba(92, 184, 255, 0.32);
+  border-bottom: 1.5px solid rgba(92, 184, 255, 0.78);
+}
+
+.epub-user-hl-pink {
+  background: rgba(255, 126, 182, 0.32);
+  border-bottom: 1.5px solid rgba(255, 126, 182, 0.78);
+}
+
+.reader-root[data-epub-theme="light"] .epub-user-hl-yellow,
+.reader-root[data-epub-theme="sepia"] .epub-user-hl-yellow {
+  background: rgba(245, 212, 66, 0.5);
+}
+
+.reader-root[data-epub-theme="light"] .epub-user-hl-green,
+.reader-root[data-epub-theme="sepia"] .epub-user-hl-green {
+  background: rgba(91, 214, 130, 0.44);
+}
+
+.reader-root[data-epub-theme="light"] .epub-user-hl-blue,
+.reader-root[data-epub-theme="sepia"] .epub-user-hl-blue {
+  background: rgba(92, 184, 255, 0.42);
+}
+
+.reader-root[data-epub-theme="light"] .epub-user-hl-pink,
+.reader-root[data-epub-theme="sepia"] .epub-user-hl-pink {
+  background: rgba(255, 126, 182, 0.42);
+}
+
+@keyframes epub-hl-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  25%, 60% {
+    box-shadow: 0 0 0 3px var(--accent);
+  }
+}
+
+.epub-user-hl-flash {
+  animation: epub-hl-pulse 1.3s ease;
+}
+
 .epub-drawer {
   width: min(390px, calc(100vw - 2rem));
 }
@@ -777,20 +828,36 @@
 .epub-hl-pink { background: #ff7eb6; }
 
 .epub-selection-bar {
-  position: absolute;
-  left: 50%;
-  bottom: 4.5rem;
-  transform: translateX(-50%);
+  position: fixed;
   z-index: 65;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
-  max-width: min(520px, calc(100vw - 2rem));
+  max-width: min(520px, calc(100vw - 1.5rem));
   padding: 0.45rem 0.6rem;
   background: var(--bg-surface);
   border: var(--border-width) solid var(--ink-border);
   box-shadow: var(--epub-shadow, 4px 4px 0 #000000);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.epub-selection-bar.is-dragging {
+  cursor: grabbing;
+}
+
+.epub-selection-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.15rem 0.2rem;
+  font-size: 0.9rem;
+  line-height: 1;
+  letter-spacing: -0.1em;
+  color: var(--text-secondary);
+  cursor: inherit;
 }
 
 .epub-footnote-popup {
@@ -849,7 +916,7 @@
 /* Zero-chrome HUD bars with smooth GPU-composited motion */
 .reader-hud-top {
   position: absolute;
-  top: 0;
+  top: -2px;
   left: 0;
   right: 0;
   z-index: 40;
@@ -857,7 +924,7 @@
   flex-wrap: nowrap;
   align-items: flex-start;
   gap: 0.75rem;
-  padding: 0.55rem 0.9rem;
+  padding: calc(0.55rem + 2px) 0.9rem 0.55rem;
   background: var(--bg-surface);
   border-bottom: var(--border-width) solid var(--ink-border);
   box-shadow: 0 4px 0 #000000;
@@ -897,7 +964,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: flex-end;
   gap: 0.5rem;
   flex: 1 1 0;
   min-width: 0;
@@ -1170,43 +1237,7 @@
   font-weight: 700;
 }
 
-/* Phase 2: Guided Panel View & Filmstrip Chapter/Splash Ticks */
-.reader-page-group.guided-motion {
-  transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.guided-mask-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-.guided-editor-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  cursor: crosshair;
-  touch-action: none;
-}
-
-.guided-bar {
-  position: absolute;
-  top: 4.1rem;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 45;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.4rem 0.65rem;
-  border: var(--border-width) solid var(--ink-border);
-  background: var(--bg-surface);
-  box-shadow: 4px 4px 0 #000000;
-}
+/* Phase 2: Filmstrip Chapter/Splash Ticks */
 
 .reader-chapter-tick {
   position: absolute;

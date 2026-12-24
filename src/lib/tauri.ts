@@ -18,8 +18,6 @@ import type {
   OcrJobStatus,
   PageMetadataDto,
   PageTickRecord,
-  PanelRectInput,
-  PanelRectRecord,
   ReadingArcRecord,
   ReadingStatsRecord,
   ScanReport,
@@ -379,21 +377,6 @@ export async function setArcComics(arcId: number, comicIds: number[]): Promise<v
   return invoke("set_arc_comics", { arcId, comicIds });
 }
 
-export async function getPagePanels(
-  comicId: number,
-  pageIndex: number,
-): Promise<PanelRectRecord[]> {
-  return invoke("get_page_panels", { comicId, pageIndex });
-}
-
-export async function savePagePanels(
-  comicId: number,
-  pageIndex: number,
-  panels: PanelRectInput[],
-): Promise<PanelRectRecord[]> {
-  return invoke("save_page_panels", { comicId, pageIndex, panels });
-}
-
 export async function listPageTicks(comicId: number): Promise<PageTickRecord[]> {
   return invoke("list_page_ticks", { comicId });
 }
@@ -449,14 +432,6 @@ export async function getPageCropMargins(
   pageIndex: number,
 ): Promise<CropMarginsDto> {
   return invoke("get_page_crop_margins", { comicId, pageIndex });
-}
-
-export async function autoDetectPagePanels(
-  comicId: number,
-  pageIndex: number,
-  direction: string,
-): Promise<PanelRectRecord[]> {
-  return invoke("auto_detect_page_panels", { comicId, pageIndex, direction });
 }
 
 export async function applySeriesMetadata(

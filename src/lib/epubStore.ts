@@ -23,7 +23,8 @@ export interface EpubTypography {
   fontFamily: EpubFontFamily;
   fontSizePx: number; // 14..32
   lineHeight: number; // 1.25..2.2
-  marginCh: number; // 45..95 (max-width in ch)
+  marginCh: number; // 45..95 (max-width in ch when screenWidthPct is null)
+  screenWidthPct: number | null; // 35..100 (% of screen width covered; null = Auto)
   paragraphSpacingEm: number; // 0.4..1.8
   align: "left" | "justify";
   hyphens: boolean;
@@ -40,6 +41,7 @@ export const DEFAULT_EPUB_TYPOGRAPHY: EpubTypography = {
   fontSizePx: 18,
   lineHeight: 1.72,
   marginCh: 68,
+  screenWidthPct: null,
   paragraphSpacingEm: 1.05,
   align: "left",
   hyphens: true,

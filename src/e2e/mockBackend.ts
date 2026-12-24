@@ -18,8 +18,6 @@ import {
   type LibraryQuery,
   type OcrJobStatus,
   type PageTickRecord,
-  type PanelRectInput,
-  type PanelRectRecord,
   type ReadingArcRecord,
   type TagRecord,
 } from "../types/panel";
@@ -32,7 +30,6 @@ export interface MockBackendState {
   tags: TagRecord[];
   collections: CollectionRecord[];
   arcs: ReadingArcRecord[];
-  panelGuides: Record<string, PanelRectRecord[]>;
   pageTicks: PageTickRecord[];
   commands: string[];
 }
@@ -134,7 +131,6 @@ function buildFixtureState(): MockBackendState {
       { id: 31, name: "Weekend Reading", description: null, comicCount: 2, createdAt: 1_767_000_000_000 },
     ],
     arcs: [],
-    panelGuides: {},
     pageTicks: [],
     commands: [],
   };
@@ -460,26 +456,7 @@ export async function handleCommand(
       return arc;
     }
 
-    // ── Panel guides & ticks ──────────────────────────────────────────────
-    case "get_page_panels":
-      return mockState.panelGuides[`${num("comicId")}:${num("pageIndex")}`] ?? [];
-    case "save_page_panels": {
-      const key = `${num("comicId")}:${num("pageIndex")}`;
-      const inputs = (args.panels as PanelRectInput[] | undefined) ?? [];
-      const saved = inputs.map((panel, index) => ({
-        id: index + 1,
-        comicId: num("comicId"),
-        pageIndex: num("pageIndex"),
-        panelOrder: index,
-        x: panel.x,
-        y: panel.y,
-        w: panel.w,
-        h: panel.h,
-        source: panel.source ?? "manual",
-      }));
-      mockState.panelGuides[key] = saved;
-      return saved;
-    }
+    // ── Page ticks ────────────────────────────────────────────────────────
     case "list_page_ticks":
       return mockState.pageTicks.filter((t) => t.comicId === num("comicId"));
     case "upsert_page_tick":

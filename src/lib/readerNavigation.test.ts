@@ -7,6 +7,7 @@ import {
   computePointZoomTransform,
   computeTargetRenderWidth,
   computeVisiblePages,
+  computeWebtoonActivePage,
   computeWebtoonZoomScrollLeft,
   computeWheelZoomFactor,
   evaluateSwipeGesture,
@@ -168,5 +169,65 @@ describe("readerNavigation", () => {
         relX: 1200,
       }),
     ).toBe(560);
+  });
+
+  it("tracks webtoon active page accurately across top, tall pages, gaps, and short bottom page", () => {
+    const slots = [
+      { pageIndex: 0, top: 0, bottom: 1400 },
+      { pageIndex: 1, top: 1404, bottom: 2804 },
+      { pageIndex: 2, top: 2808, bottom: 3008 }, // short final page
+    ];
+
+    // Very top always reports page 0
+    expect(
+      computeWebtoonActivePage({
+        slots,
+        readingY: 280,
+        scrollTop: 0,
+        scrollHeight: 3008,
+        clientHeight: 800,
+        totalPages: 3,
+        fallbackPage: 1,
+      }),
+    ).toBe(0);
+
+    // Deep inside tall page 0 (85% down) still reports page 0 instead of jumping early
+    expect(
+      computeWebtoonActivePage({
+        slots,
+        readingY: 1200,
+        scrollTop: 920,
+        scrollHeight: 3008,
+        clientHeight: 800,
+        totalPages: 3,
+        fallbackPage: 0,
+      }),
+    ).toBe(0);
+
+    // Inside the 4px gap picks closest page
+    expect(
+      computeWebtoonActivePage({
+        slots,
+        readingY: 1403,
+        scrollTop: 1123,
+        scrollHeight: 3008,
+        clientHeight: 800,
+        totalPages: 3,
+        fallbackPage: 0,
+      }),
+    ).toBe(1);
+
+    // Scrolled to bottom always reaches short final page (index 2)
+    expect(
+      computeWebtoonActivePage({
+        slots,
+        readingY: 2488,
+        scrollTop: 2208,
+        scrollHeight: 3008,
+        clientHeight: 800,
+        totalPages: 3,
+        fallbackPage: 1,
+      }),
+    ).toBe(2);
   });
 });

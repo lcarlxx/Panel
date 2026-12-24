@@ -14,7 +14,9 @@ interface SearchDrawerProps {
   comicId: number;
   totalPages: number;
   lang: string;
-  onJumpToPage: (pageIndex: number, query?: string) => void;
+  isTextDocument?: boolean;
+  chapterTitles?: string[];
+  onJumpToPage: (pageIndex: number, query?: string, matchIndex?: number) => void;
   onClose: () => void;
 }
 
@@ -22,6 +24,8 @@ export function SearchDrawer({
   comicId,
   totalPages,
   lang,
+  isTextDocument = false,
+  chapterTitles,
   onJumpToPage,
   onClose,
 }: SearchDrawerProps) {
@@ -127,20 +131,32 @@ export function SearchDrawer({
         autoFocus
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder={translate(lang, "searchTextPlaceholder")}
-        aria-label={translate(lang, "searchTextPlaceholder")}
+        placeholder={
+          isTextDocument
+            ? "Search text inside chapters…"
+            : translate(lang, "searchTextPlaceholder")
+        }
+        aria-label={
+          isTextDocument
+            ? "Search text inside chapters…"
+            : translate(lang, "searchTextPlaceholder")
+        }
       />
 
       {/* Pausable OCR / Text Indexing progress bar */}
       <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
         <div className="field-row">
           <span className="comic-submeta">
-            {allIndexed
-              ? translate(lang, "ocrComplete", { total: jobStatus.totalPages })
-              : translate(lang, "ocrProgress", {
-                  done: jobStatus.indexedPages,
-                  total: jobStatus.totalPages,
-                })}
+            {isTextDocument
+              ? allIndexed
+                ? `All ${jobStatus.totalPages} chapters indexed`
+                : `Indexed ${jobStatus.indexedPages} / ${jobStatus.totalPages} chapters`
+              : allIndexed
+                ? translate(lang, "ocrComplete", { total: jobStatus.totalPages })
+                : translate(lang, "ocrProgress", {
+                    done: jobStatus.indexedPages,
+                    total: jobStatus.totalPages,
+                  })}
           </span>
           {!allIndexed && (
             jobStatus.running ? (
@@ -174,25 +190,45 @@ export function SearchDrawer({
       <div className="search-results-list" role="region" aria-live="polite">
         {query.trim().length > 0 && hits.length === 0 ? (
           <p className="comic-submeta" style={{ margin: "0.25rem 0" }}>
-            {translate(lang, "searchNoResults")}
+            {isTextDocument
+              ? "No matches in indexed chapters yet."
+              : translate(lang, "searchNoResults")}
           </p>
         ) : (
-          hits.map((hit) => (
-            <button
-              key={`${hit.comicId}-${hit.pageIndex}`}
-              type="button"
-              className="search-hit-btn"
-              onClick={() => onJumpToPage(hit.pageIndex, query.trim())}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", width: "100%" }}>
-                <strong style={{ fontFamily: "var(--font-mono)", fontSize: "0.8rem" }}>
-                  Page {hit.pageIndex + 1}
-                </strong>
-                <span className="format-tag">{hit.source.toUpperCase()}</span>
-              </div>
-              <span className="search-hit-snippet">{hit.snippet}</span>
-            </button>
-          ))
+          (() => {
+            const perPageCounts = new Map<number, number>();
+            for (const h of hits) {
+              perPageCounts.set(h.pageIndex, (perPageCounts.get(h.pageIndex) ?? 0) + 1);
+            }
+            return hits.map((hit, idx) => {
+              const chLabel = `Chapter ${hit.pageIndex + 1}`;
+              const chTitle = isTextDocument ? chapterTitles?.[hit.pageIndex]?.trim() : undefined;
+              const heading = isTextDocument
+                ? chTitle && chTitle.toLowerCase() !== chLabel.toLowerCase()
+                  ? `${chLabel} · ${chTitle}`
+                  : chLabel
+                : `Page ${hit.pageIndex + 1}`;
+              const countOnPage = perPageCounts.get(hit.pageIndex) ?? 1;
+              const matchNum = (hit.matchIndex ?? 0) + 1;
+              return (
+                <button
+                  key={`${hit.comicId}-${hit.pageIndex}-${hit.matchIndex ?? idx}`}
+                  type="button"
+                  className="search-hit-btn"
+                  onClick={() => onJumpToPage(hit.pageIndex, query.trim(), hit.matchIndex ?? 0)}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", gap: "0.4rem" }}>
+                    <strong style={{ fontFamily: "var(--font-mono)", fontSize: "0.8rem" }}>
+                      {heading}
+                      {countOnPage > 1 ? ` · #${matchNum}` : ""}
+                    </strong>
+                    <span className="format-tag">{hit.source.toUpperCase()}</span>
+                  </div>
+                  <span className="search-hit-snippet">{hit.snippet}</span>
+                </button>
+              );
+            });
+          })()
         )}
       </div>
     </aside>

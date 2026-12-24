@@ -227,6 +227,50 @@ export function EpubTypographyDrawer({
         </div>
 
         <div className="field-row">
+          <label htmlFor="epub-screen-width">
+            Screen Width ({typography.screenWidthPct === null ? "Auto" : `${typography.screenWidthPct}%`})
+          </label>
+          <input
+            id="epub-screen-width"
+            type="range"
+            min={35}
+            max={100}
+            step={1}
+            value={typography.screenWidthPct ?? 65}
+            onChange={(e) => patch({ screenWidthPct: Number(e.target.value) })}
+          />
+          <div className="chip-row" style={{ marginTop: "0.25rem" }}>
+            <button
+              type="button"
+              className="chip"
+              aria-pressed={typography.screenWidthPct === null}
+              onClick={() => patch({ screenWidthPct: null })}
+            >
+              Auto
+            </button>
+            {[50, 70, 85, 100].map((pct) => (
+              <button
+                key={pct}
+                type="button"
+                className="chip"
+                aria-pressed={typography.screenWidthPct === pct}
+                onClick={() => patch({ screenWidthPct: pct })}
+              >
+                {pct}%
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div
+          className="field-row"
+          style={typography.screenWidthPct !== null ? { opacity: 0.5 } : undefined}
+          title={
+            typography.screenWidthPct !== null
+              ? "Switch Screen Width to Auto to use Line Width"
+              : undefined
+          }
+        >
           <label htmlFor="epub-margin">Line Width ({typography.marginCh}ch)</label>
           <input
             id="epub-margin"
@@ -234,6 +278,7 @@ export function EpubTypographyDrawer({
             min={45}
             max={95}
             step={2}
+            disabled={typography.screenWidthPct !== null}
             value={typography.marginCh}
             onChange={(e) => patch({ marginCh: Number(e.target.value) })}
           />
@@ -459,7 +504,8 @@ interface EpubAnnotationsDrawerProps {
   bookTitle: string;
   comicId: number;
   highlights: EpubHighlight[];
-  onJump: (chapterIndex: number) => void;
+  initialTab?: "highlights" | "notes";
+  onJump: (chapterIndex: number, highlightId?: string) => void;
   onEditNote?: (id: string, note: string) => void;
   onDelete: (id: string) => void;
   onNotify: (msg: string) => void;
@@ -470,6 +516,7 @@ export function EpubAnnotationsDrawer({
   bookTitle,
   comicId,
   highlights,
+  initialTab,
   onJump,
   onEditNote,
   onDelete,
@@ -478,6 +525,16 @@ export function EpubAnnotationsDrawer({
 }: EpubAnnotationsDrawerProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingNote, setEditingNote] = useState("");
+  const onlyHighlights = highlights.filter((h) => !h.note.trim());
+  const onlyNotes = highlights.filter((h) => h.note.trim().length > 0);
+  const [activeTab, setActiveTab] = useState<"highlights" | "notes">(
+    () => initialTab ?? (onlyHighlights.length === 0 && onlyNotes.length > 0 ? "notes" : "highlights"),
+  );
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+  const visibleItems = activeTab === "highlights" ? onlyHighlights : onlyNotes;
+
   const handleExport = async (fmt: "txt" | "md" | "json") => {
     const content = exportHighlights(bookTitle, comicId, highlights, fmt);
     const defaultName = `${bookTitle.replace(/[^a-z0-9-_]+/gi, "_")}_notes.${fmt}`;
@@ -510,9 +567,34 @@ export function EpubAnnotationsDrawer({
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div className="epub-drawer-head">
-        <strong>Highlights &amp; Notes ({highlights.length})</strong>
+        <strong>
+          {activeTab === "highlights"
+            ? `Highlights (${onlyHighlights.length})`
+            : `Notes (${onlyNotes.length})`}
+        </strong>
         <button type="button" className="chip" onClick={onClose}>
           Close
+        </button>
+      </div>
+
+      <div className="chip-row" role="tablist" aria-label="Annotations view">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "highlights"}
+          className={`chip${activeTab === "highlights" ? " active" : ""}`}
+          onClick={() => setActiveTab("highlights")}
+        >
+          Highlights ({onlyHighlights.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "notes"}
+          className={`chip${activeTab === "notes" ? " active" : ""}`}
+          onClick={() => setActiveTab("notes")}
+        >
+          Notes ({onlyNotes.length})
         </button>
       </div>
 
@@ -531,24 +613,37 @@ export function EpubAnnotationsDrawer({
       )}
 
       <div className="search-results-list" style={{ maxHeight: "55vh" }}>
-        {highlights.length === 0 ? (
+        {visibleItems.length === 0 ? (
           <p className="comic-submeta">
-            Select any passage while reading to highlight or add a note.
+            {activeTab === "highlights"
+              ? "No highlights yet. Select any passage and pick a color."
+              : "No notes yet. Select any passage and click + Note."}
           </p>
         ) : (
-          highlights.map((h) => (
-            <div key={h.id} className="search-hit-btn" style={{ gap: "0.3rem" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          visibleItems.map((h) => (
+            <div
+              key={h.id}
+              className="search-hit-btn"
+              style={{ gap: "0.35rem", cursor: editingId === h.id ? "default" : "pointer" }}
+              onClick={() => {
+                if (editingId === h.id) return;
+                onJump(h.chapterIndex, h.id);
+                onClose();
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.4rem" }}>
                 <button
                   type="button"
                   className="chip"
-                  onClick={() => {
-                    onJump(h.chapterIndex);
+                  style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onJump(h.chapterIndex, h.id);
                     onClose();
                   }}
                 >
-                  <span className={`epub-hl-dot epub-hl-${h.color}`} aria-hidden="true" />{" "}
-                  {h.chapterTitle || `Ch. ${h.chapterIndex + 1}`}
+                  <span className={`epub-hl-dot epub-hl-${h.color}`} aria-hidden="true" />
+                  <span>{h.chapterTitle || `Ch. ${h.chapterIndex + 1}`}</span>
                 </button>
                 <div style={{ display: "flex", gap: "0.25rem" }}>
                   {onEditNote && (
@@ -556,7 +651,8 @@ export function EpubAnnotationsDrawer({
                       type="button"
                       className="chip"
                       aria-label="Edit highlight note"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setEditingId(h.id);
                         setEditingNote(h.note);
                       }}
@@ -568,15 +664,20 @@ export function EpubAnnotationsDrawer({
                     type="button"
                     className="chip"
                     aria-label="Delete highlight"
-                    onClick={() => onDelete(h.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDelete(h.id);
+                    }}
                   >
                     ×
                   </button>
                 </div>
               </div>
-              <span className="search-hit-snippet">“{h.text}”</span>
               {editingId === h.id && onEditNote ? (
-                <div style={{ display: "flex", gap: "0.35rem", marginTop: "0.25rem" }}>
+                <div
+                  style={{ display: "flex", gap: "0.35rem", marginTop: "0.2rem" }}
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <input
                     type="text"
                     className="inline-create-input"
@@ -605,12 +706,20 @@ export function EpubAnnotationsDrawer({
                   </button>
                 </div>
               ) : (
-                h.note && (
-                  <span style={{ fontSize: "0.78rem", color: "var(--text-primary)" }}>
-                    Note: {h.note}
+                h.note.trim() && (
+                  <span
+                    style={{
+                      fontSize: "0.95rem",
+                      fontWeight: 700,
+                      lineHeight: 1.35,
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    {h.note}
                   </span>
                 )
               )}
+              <span className="search-hit-snippet">“{h.text}”</span>
             </div>
           ))
         )}

@@ -569,39 +569,67 @@ impl LibraryDb {
             out
         };
 
-        let hits = rows
-            .into_iter()
-            .map(|(page_index, content, source)| TextSearchHit {
-                comic_id,
-                page_index,
-                snippet: make_snippet(&content, &needle_lower),
-                source,
-            })
-            .collect();
+        let mut hits = Vec::new();
+        let max_total = 300usize;
+        let max_per_page = 50usize;
+        for (page_index, content, source) in rows {
+            if hits.len() >= max_total {
+                break;
+            }
+            let remaining = max_total - hits.len();
+            let snippets = make_all_snippets(&content, &needle_lower, max_per_page.min(remaining));
+            for (match_index, snippet) in snippets {
+                hits.push(TextSearchHit {
+                    comic_id,
+                    page_index,
+                    match_index,
+                    snippet,
+                    source: source.clone(),
+                });
+            }
+        }
         Ok(hits)
     }
 }
 
-fn make_snippet(content: &str, needle_lower: &str) -> String {
+fn make_all_snippets(content: &str, needle_lower: &str, max_hits: usize) -> Vec<(usize, String)> {
     let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
     let lower = collapsed.to_lowercase();
-    let Some(byte_idx) = lower.find(needle_lower) else {
-        return collapsed.chars().take(120).collect();
-    };
-    let char_pos = collapsed[..byte_idx].chars().count();
+    if needle_lower.is_empty() || max_hits == 0 {
+        return Vec::new();
+    }
     let chars: Vec<char> = collapsed.chars().collect();
-    let start = char_pos.saturating_sub(42);
-    let end = (char_pos + needle_lower.chars().count() + 68).min(chars.len());
-    let mut out = String::new();
-    if start > 0 {
-        out.push('…');
+    let needle_char_len = needle_lower.chars().count();
+    let mut results = Vec::new();
+    let mut search_from = 0usize;
+    let mut match_index = 0usize;
+
+    while results.len() < max_hits && search_from < lower.len() {
+        let Some(rel_byte_idx) = lower[search_from..].find(needle_lower) else {
+            break;
+        };
+        let byte_idx = search_from + rel_byte_idx;
+        let char_pos = lower[..byte_idx].chars().count();
+        let start = char_pos.saturating_sub(42);
+        let end = (char_pos + needle_char_len + 68).min(chars.len());
+        let mut out = String::new();
+        if start > 0 {
+            out.push('…');
+        }
+        let slice: String = chars[start..end].iter().collect();
+        out.push_str(&slice);
+        if end < chars.len() {
+            out.push('…');
+        }
+        results.push((match_index, out));
+        match_index += 1;
+        search_from = byte_idx + needle_lower.len();
     }
-    let slice: String = chars[start..end].iter().collect();
-    out.push_str(&slice);
-    if end < chars.len() {
-        out.push('…');
+
+    if results.is_empty() {
+        results.push((0, chars.iter().take(120).collect()));
     }
-    out
+    results
 }
 
 #[cfg(test)]

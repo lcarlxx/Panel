@@ -143,6 +143,8 @@ pub struct PageTickRecord {
 pub struct TextSearchHit {
     pub comic_id: i64,
     pub page_index: i64,
+    #[serde(default)]
+    pub match_index: usize,
     pub snippet: String,
     pub source: String,
 }

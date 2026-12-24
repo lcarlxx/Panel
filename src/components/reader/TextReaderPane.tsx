@@ -23,6 +23,7 @@ import {
   loadEpubAnchor,
   recordBookReadingSample,
   saveEpubAnchor,
+  type EpubHighlight,
   type EpubHighlightColor,
   type EpubTypography,
 } from "../../lib/epubStore";
@@ -46,19 +47,25 @@ interface TextReaderPaneProps {
   hudVisible: boolean;
   bookLanguage?: string | null;
   pendingFragment?: string | null;
+  pendingHighlightJump?: { id: string; chapterIndex: number; nonce: number } | null;
+  pendingSearchJump?: { chapterIndex: number; matchIndex: number; nonce: number } | null;
   searchQuery?: string;
+  highlights?: EpubHighlight[];
   canGoBack?: boolean;
   canGoForward?: boolean;
   startAtEnd?: boolean;
   readingDirection?: ReadingDirection;
   navRef?: MutableRefObject<TextReaderNavHandle | null>;
   onStartAtEndConsumed?: () => void;
+  onPendingHighlightConsumed?: () => void;
+  onPendingSearchConsumed?: () => void;
   onPrev: () => void;
   onPrevToEnd?: () => void;
   onNext: () => void;
   onJumpToChapter?: (chapterIndex: number, fragment?: string | null) => void;
   onHistoryBack?: () => void;
   onHistoryForward?: () => void;
+  onClearHistory?: () => void;
   onAddHighlight?: (text: string, color: EpubHighlightColor, note: string) => void;
   onAdjustFontSize?: (deltaPx: number) => void;
   onRetry: () => void;
@@ -88,17 +95,114 @@ function sanitizeCustomCss(raw: string): string {
   return depth === 0 ? stripped : "";
 }
 
+function normalizeWithMap(text: string): { norm: string; origIndices: number[] } {
+  let norm = "";
+  const origIndices: number[] = [];
+  let inSpace = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (/\s/.test(ch)) {
+      if (!inSpace && norm.length > 0) {
+        norm += " ";
+        origIndices.push(i);
+      }
+      inSpace = true;
+    } else {
+      norm += ch;
+      origIndices.push(i);
+      inSpace = false;
+    }
+  }
+  if (norm.endsWith(" ")) {
+    norm = norm.slice(0, -1);
+    origIndices.pop();
+  }
+  return { norm, origIndices };
+}
+
+function applyUserHighlightsToDom(
+  doc: Document,
+  root: Element,
+  highlights: EpubHighlight[],
+): void {
+  for (const h of highlights) {
+    const needle = h.text.replace(/\s+/g, " ").trim();
+    if (needle.length < 2) continue;
+
+    // Collect fresh text nodes so each highlight sees any prior <mark> splits safely
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes: { node: Text; start: number; end: number }[] = [];
+    let full = "";
+    let n = walker.nextNode();
+    while (n) {
+      const parentTag = n.parentElement?.tagName.toLowerCase();
+      const val = n.nodeValue ?? "";
+      if (parentTag !== "script" && parentTag !== "style" && parentTag !== "mark" && val.length > 0) {
+        const start = full.length;
+        full += val;
+        nodes.push({ node: n as Text, start, end: full.length });
+      }
+      n = walker.nextNode();
+    }
+    if (nodes.length === 0) continue;
+
+    const { norm, origIndices } = normalizeWithMap(full);
+    const matchStartNorm = norm.indexOf(needle);
+    if (matchStartNorm === -1) continue;
+    const matchEndNorm = matchStartNorm + needle.length;
+    const matchStartOrig = origIndices[matchStartNorm];
+    // For exclusive end, walk to the character just past the last matched normalized char
+    const lastOrigIdx = origIndices[matchEndNorm - 1];
+    const matchEndOrig = lastOrigIdx + 1;
+
+    // Wrap each overlapping slice inside its own <mark> (works across inline tags like <em>, <strong>)
+    const slices: { node: Text; localStart: number; localEnd: number }[] = [];
+    for (const seg of nodes) {
+      if (seg.end <= matchStartOrig || seg.start >= matchEndOrig) continue;
+      slices.push({
+        node: seg.node,
+        localStart: Math.max(0, matchStartOrig - seg.start),
+        localEnd: Math.min(seg.node.nodeValue?.length ?? 0, matchEndOrig - seg.start),
+      });
+    }
+
+    for (const s of slices) {
+      const text = s.node.nodeValue ?? "";
+      if (s.localEnd <= s.localStart) continue;
+      const frag = doc.createDocumentFragment();
+      if (s.localStart > 0) {
+        frag.appendChild(doc.createTextNode(text.slice(0, s.localStart)));
+      }
+      const mark = doc.createElement("mark");
+      mark.className = `epub-user-hl epub-user-hl-${h.color}`;
+      mark.setAttribute("data-hl-id", h.id);
+      if (h.note.trim()) {
+        mark.setAttribute("title", h.note.trim());
+      }
+      mark.textContent = text.slice(s.localStart, s.localEnd);
+      frag.appendChild(mark);
+      if (s.localEnd < text.length) {
+        frag.appendChild(doc.createTextNode(text.slice(s.localEnd)));
+      }
+      s.node.parentNode?.replaceChild(frag, s.node);
+    }
+  }
+}
+
 function injectAssetUrlsAndSearch(
   html: string,
   comicId: number,
   searchQuery?: string,
+  chapterHighlights: EpubHighlight[] = [],
 ): string {
   const withUrls = html.replace(/data-epub-src="([^"]+)"/g, (_m, p1: string) => {
     const url = epubAssetUrl(comicId, p1);
     return `src="${url}" data-epub-src="${p1}" loading="lazy" decoding="async"`;
   });
   const q = searchQuery?.trim();
-  if (!q || q.length < 2 || typeof DOMParser === "undefined") {
+  const hasSearch = Boolean(q && q.length >= 2);
+  const hasHighlights = chapterHighlights.length > 0;
+  if ((!hasSearch && !hasHighlights) || typeof DOMParser === "undefined") {
     return withUrls;
   }
   // Highlight only inside text nodes so HTML attributes, tags, and entities can never be corrupted.
@@ -106,44 +210,49 @@ function injectAssetUrlsAndSearch(
   const doc = parser.parseFromString(`<div>${withUrls}</div>`, "text/html");
   const root = doc.body.firstElementChild;
   if (!root) return withUrls;
-  const re = new RegExp(escapeRegExp(q), "gi");
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const textNodes: Text[] = [];
-  let node = walker.nextNode();
-  while (node) {
-    const parentTag = node.parentElement?.tagName.toLowerCase();
-    if (
-      parentTag !== "script" &&
-      parentTag !== "style" &&
-      parentTag !== "mark" &&
-      node.nodeValue &&
-      re.test(node.nodeValue)
-    ) {
-      re.lastIndex = 0;
-      textNodes.push(node as Text);
-    }
-    node = walker.nextNode();
+  if (hasHighlights) {
+    applyUserHighlightsToDom(doc, root, chapterHighlights);
   }
-  for (const tn of textNodes) {
-    const text = tn.nodeValue ?? "";
-    const frag = doc.createDocumentFragment();
-    let lastIdx = 0;
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) {
-      if (m.index > lastIdx) {
-        frag.appendChild(doc.createTextNode(text.slice(lastIdx, m.index)));
+  if (hasSearch && q) {
+    const re = new RegExp(escapeRegExp(q), "gi");
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const textNodes: Text[] = [];
+    let node = walker.nextNode();
+    while (node) {
+      const parentTag = node.parentElement?.tagName.toLowerCase();
+      if (
+        parentTag !== "script" &&
+        parentTag !== "style" &&
+        parentTag !== "mark" &&
+        node.nodeValue &&
+        re.test(node.nodeValue)
+      ) {
+        re.lastIndex = 0;
+        textNodes.push(node as Text);
       }
-      const mark = doc.createElement("mark");
-      mark.className = "epub-search-hit";
-      mark.textContent = m[0];
-      frag.appendChild(mark);
-      lastIdx = m.index + m[0].length;
+      node = walker.nextNode();
     }
-    if (lastIdx < text.length) {
-      frag.appendChild(doc.createTextNode(text.slice(lastIdx)));
+    for (const tn of textNodes) {
+      const text = tn.nodeValue ?? "";
+      const frag = doc.createDocumentFragment();
+      let lastIdx = 0;
+      re.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(text)) !== null) {
+        if (m.index > lastIdx) {
+          frag.appendChild(doc.createTextNode(text.slice(lastIdx, m.index)));
+        }
+        const mark = doc.createElement("mark");
+        mark.className = "epub-search-hit";
+        mark.textContent = m[0];
+        frag.appendChild(mark);
+        lastIdx = m.index + m[0].length;
+      }
+      if (lastIdx < text.length) {
+        frag.appendChild(doc.createTextNode(text.slice(lastIdx)));
+      }
+      tn.parentNode?.replaceChild(frag, tn);
     }
-    tn.parentNode?.replaceChild(frag, tn);
   }
   return root.innerHTML;
 }
@@ -158,19 +267,25 @@ export function TextReaderPane({
   hudVisible,
   bookLanguage,
   pendingFragment,
+  pendingHighlightJump,
+  pendingSearchJump,
   searchQuery,
+  highlights = [],
   canGoBack = false,
   canGoForward = false,
   startAtEnd = false,
   readingDirection = "ltr",
   navRef,
   onStartAtEndConsumed,
+  onPendingHighlightConsumed,
+  onPendingSearchConsumed,
   onPrev,
   onPrevToEnd,
   onNext,
   onJumpToChapter,
   onHistoryBack,
   onHistoryForward,
+  onClearHistory,
   onAddHighlight,
   onAdjustFontSize,
   onRetry,
@@ -193,6 +308,23 @@ export function TextReaderPane({
   const [footnoteText, setFootnoteText] = useState<string | null>(null);
   const [externalUrlPrompt, setExternalUrlPrompt] = useState<string | null>(null);
   const [selectedText, setSelectedText] = useState<string>("");
+  const [selectionAnchor, setSelectionAnchor] = useState<{
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+  } | null>(null);
+  const [selectionBarPos, setSelectionBarPos] = useState<{ left: number; top: number } | null>(null);
+  const [isDraggingSelectionBar, setIsDraggingSelectionBar] = useState(false);
+  const selectionBarRef = useRef<HTMLDivElement>(null);
+  const selectionBarDraggedRef = useRef(false);
+  const selectionDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origLeft: number;
+    origTop: number;
+  } | null>(null);
   const selectedTextRef = useRef<string>("");
   selectedTextRef.current = selectedText;
   const hadSelectionOnPointerDownRef = useRef<boolean>(false);
@@ -256,10 +388,18 @@ export function TextReaderPane({
     return chapter.paragraphs.join(" ").split(/\s+/).filter(Boolean).length;
   }, [chapter]);
 
+  const chapterHighlights = useMemo(
+    () =>
+      chapter
+        ? highlights.filter((h) => h.chapterIndex === chapter.chapterIndex)
+        : [],
+    [chapter, highlights],
+  );
+
   const renderedHtml = useMemo(() => {
     if (!chapter?.html) return null;
-    return injectAssetUrlsAndSearch(chapter.html, comicId, searchQuery);
-  }, [chapter?.html, comicId, searchQuery]);
+    return injectAssetUrlsAndSearch(chapter.html, comicId, searchQuery, chapterHighlights);
+  }, [chapter?.html, comicId, searchQuery, chapterHighlights]);
 
   const applyHorizontalScroll = useCallback(
     (targetSpread: number, behavior: ScrollBehavior, persist = true) => {
@@ -284,9 +424,8 @@ export function TextReaderPane({
       }
 
       if (vp) {
-        if (behavior === "smooth") {
-          programmaticScrollUntilRef.current = performance.now() + 450;
-        }
+        programmaticScrollUntilRef.current =
+          performance.now() + (behavior === "smooth" ? 450 : 200);
         if (typeof vp.scrollTo === "function") {
           vp.scrollTo({ left: targetLeft, behavior });
         } else {
@@ -350,6 +489,21 @@ export function TextReaderPane({
     [applyHorizontalScroll],
   );
 
+  // Preserve vertical scroll reading position across window resizes / fullscreen toggles
+  useEffect(() => {
+    if (isPaginated || !chapter) return;
+    const onResize = () => {
+      const el = scrollRef.current;
+      if (!el) return;
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      if (maxScroll > 0) {
+        el.scrollTop = Math.round(scrollRatioRef.current * maxScroll);
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [isPaginated, chapter]);
+
   // Measure viewport size dynamically via ResizeObserver in paginated modes
   useLayoutEffect(() => {
     if (!isPaginated) return;
@@ -364,7 +518,16 @@ export function TextReaderPane({
       const w = Math.floor(vp.clientWidth);
       const h = Math.floor(vp.clientHeight - padV);
       if (w >= 200 && h >= 120) {
-        setViewportSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+        setViewportSize((prev) => {
+          if (prev.width === w && prev.height === h) return prev;
+          // Guard against browser scroll events fired during resize/fullscreen
+          // corrupting spreadIndex & scrollRatio with the stale scrollLeft offset.
+          programmaticScrollUntilRef.current = performance.now() + 300;
+          if (!pendingRestoreRef.current) {
+            pendingRestoreRef.current = { type: "ratio", ratio: scrollRatioRef.current };
+          }
+          return { width: w, height: h };
+        });
       }
     };
 
@@ -451,6 +614,123 @@ export function TextReaderPane({
     }
   }, [comicId, chapter, isPaginated, pendingFragment, searchQuery, startAtEnd, onStartAtEndConsumed]);
 
+  // Jump directly to a specific highlighted passage when tapped in Highlights/Notes drawer
+  useEffect(() => {
+    if (!pendingHighlightJump || loading || !chapter) return;
+    if (chapter.chapterIndex !== pendingHighlightJump.chapterIndex) return;
+
+    const hlId = pendingHighlightJump.id;
+    const escapedId = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(hlId) : hlId;
+    let flashTimer: number | null = null;
+    let cancelled = false;
+
+    const performJump = () => {
+      if (cancelled) return;
+      const sheet = sheetRef.current;
+      if (!sheet) return;
+      const matches = Array.from(
+        sheet.querySelectorAll<HTMLElement>(`[data-hl-id="${escapedId}"]`),
+      );
+      const target = matches[0];
+      if (!target) {
+        onPendingHighlightConsumed?.();
+        return;
+      }
+
+      pendingRestoreRef.current = null;
+      if (isPaginated) {
+        scrollElementIntoSpread(target, "smooth");
+      } else if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+
+      matches.forEach((m) => m.classList.add("epub-user-hl-flash"));
+      flashTimer = window.setTimeout(() => {
+        matches.forEach((m) => m.classList.remove("epub-user-hl-flash"));
+      }, 1400);
+      onPendingHighlightConsumed?.();
+    };
+
+    const rafId =
+      typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(performJump)
+        : null;
+    if (rafId === null) {
+      performJump();
+    }
+
+    return () => {
+      cancelled = true;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (flashTimer !== null) window.clearTimeout(flashTimer);
+    };
+  }, [
+    pendingHighlightJump,
+    loading,
+    chapter,
+    renderedHtml,
+    isPaginated,
+    scrollElementIntoSpread,
+    onPendingHighlightConsumed,
+  ]);
+
+  // Jump directly to a specific search hit occurrence within a chapter
+  useEffect(() => {
+    if (!pendingSearchJump || loading || !chapter) return;
+    if (chapter.chapterIndex !== pendingSearchJump.chapterIndex) return;
+
+    let flashTimer: number | null = null;
+    let cancelled = false;
+
+    const performJump = () => {
+      if (cancelled) return;
+      const sheet = sheetRef.current;
+      if (!sheet) return;
+      const hits = Array.from(sheet.querySelectorAll<HTMLElement>(".epub-search-hit"));
+      const target = hits[pendingSearchJump.matchIndex] ?? hits[0];
+      if (!target) {
+        onPendingSearchConsumed?.();
+        return;
+      }
+
+      pendingRestoreRef.current = null;
+      if (isPaginated) {
+        scrollElementIntoSpread(target, "smooth");
+      } else if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+
+      hits.forEach((h) => h.classList.remove("epub-search-hit-active", "epub-user-hl-flash"));
+      target.classList.add("epub-search-hit-active", "epub-user-hl-flash");
+      flashTimer = window.setTimeout(() => {
+        target.classList.remove("epub-user-hl-flash");
+      }, 1400);
+      onPendingSearchConsumed?.();
+    };
+
+    const rafId =
+      typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(performJump)
+        : null;
+    if (rafId === null) {
+      performJump();
+    }
+
+    return () => {
+      cancelled = true;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (flashTimer !== null) window.clearTimeout(flashTimer);
+    };
+  }, [
+    pendingSearchJump,
+    loading,
+    chapter,
+    renderedHtml,
+    isPaginated,
+    scrollElementIntoSpread,
+    onPendingSearchConsumed,
+  ]);
+
   // Re-measure columns and apply any pending anchor/fragment/end restore in paginated mode
   useEffect(() => {
     if (!isPaginated || !chapter) return;
@@ -483,7 +763,12 @@ export function TextReaderPane({
         }
       } else {
         const clamped = Math.max(0, Math.min(spreads - 1, spreadIndexRef.current));
-        if (clamped !== spreadIndexRef.current) {
+        const vp = viewportRef.current;
+        const expectedLeft = clamped * metricsRef.current.pageStride;
+        if (
+          clamped !== spreadIndexRef.current ||
+          (vp && Math.abs(vp.scrollLeft - expectedLeft) > 2)
+        ) {
           applyHorizontalScroll(clamped, "auto", false);
         }
       }
@@ -515,6 +800,7 @@ export function TextReaderPane({
     typography.fontFamily,
     typography.fontSizePx,
     typography.lineHeight,
+    typography.screenWidthPct,
     typography.paragraphSpacingEm,
     typography.align,
     typography.customCss,
@@ -666,19 +952,144 @@ export function TextReaderPane({
     });
   };
 
+  const clearSelectionToolbar = useCallback(() => {
+    setSelectedText("");
+    setSelectionAnchor(null);
+    setSelectionBarPos(null);
+    setNoteDraft("");
+    setShowNoteInput(false);
+    setIsDraggingSelectionBar(false);
+    selectionBarDraggedRef.current = false;
+    selectionDragRef.current = null;
+    window.getSelection?.()?.removeAllRanges();
+  }, []);
+
   // Track text selection for highlight/note/TTS/dictionary bar
   useEffect(() => {
     const onSelectionChange = () => {
-      const sel = window.getSelection?.()?.toString().trim() ?? "";
+      const selObj = window.getSelection?.();
+      const sel = selObj?.toString().trim() ?? "";
       if (sel.length >= 2 && sel.length <= 1200) {
+        if (sel !== selectedTextRef.current) {
+          selectionBarDraggedRef.current = false;
+        }
         setSelectedText(sel);
+        if (!selectionBarDraggedRef.current && selObj && selObj.rangeCount > 0) {
+          try {
+            const rect = selObj.getRangeAt(0).getBoundingClientRect();
+            if (rect.width > 0 || rect.height > 0) {
+              setSelectionAnchor({
+                left: rect.left,
+                right: rect.right,
+                top: rect.top,
+                bottom: rect.bottom,
+              });
+            }
+          } catch {
+            // Ignore detached range errors
+          }
+        }
       } else if (sel.length === 0 && !showNoteInput) {
         setSelectedText("");
+        setSelectionAnchor(null);
+        setSelectionBarPos(null);
+        setIsDraggingSelectionBar(false);
+        selectionBarDraggedRef.current = false;
+        selectionDragRef.current = null;
       }
     };
     document.addEventListener("selectionchange", onSelectionChange);
     return () => document.removeEventListener("selectionchange", onSelectionChange);
   }, [showNoteInput]);
+
+  // Always position the selection toolbar directly above the highlighted text initially
+  useLayoutEffect(() => {
+    if (!selectedText || selectionBarDraggedRef.current) return;
+    const bar = selectionBarRef.current;
+    if (!bar) return;
+    const winW = typeof window !== "undefined" ? window.innerWidth : 1024;
+    const winH = typeof window !== "undefined" ? window.innerHeight : 768;
+    const margin = 12;
+    const gap = 10;
+    const barRect = bar.getBoundingClientRect();
+    const barW = barRect.width || 320;
+    const barH = barRect.height || 44;
+
+    if (!selectionAnchor) {
+      setSelectionBarPos({
+        left: Math.max(margin, Math.round((winW - barW) / 2)),
+        top: Math.max(margin, Math.round(winH * 0.2)),
+      });
+      return;
+    }
+
+    const centerX = (selectionAnchor.left + selectionAnchor.right) / 2;
+    const left = Math.max(
+      margin,
+      Math.min(winW - barW - margin, Math.round(centerX - barW / 2)),
+    );
+    const preferredTop = Math.round(selectionAnchor.top - barH - gap);
+    let top = preferredTop;
+    if (preferredTop < margin) {
+      const belowTop = Math.round(selectionAnchor.bottom + gap);
+      top =
+        belowTop + barH <= winH - margin
+          ? belowTop
+          : Math.max(margin, Math.min(winH - barH - margin, preferredTop));
+    }
+    setSelectionBarPos({ left, top });
+  }, [selectedText, selectionAnchor, showNoteInput]);
+
+  const handleSelectionBarPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const target = e.target as HTMLElement;
+    if (target.closest("button, input, textarea")) return;
+    const bar = selectionBarRef.current;
+    if (!bar) return;
+    e.preventDefault();
+    const rect = bar.getBoundingClientRect();
+    selectionDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origLeft: selectionBarPos?.left ?? rect.left,
+      origTop: selectionBarPos?.top ?? rect.top,
+    };
+    setIsDraggingSelectionBar(true);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const handleSelectionBarPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = selectionDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    const bar = selectionBarRef.current;
+    const barRect = bar?.getBoundingClientRect();
+    const barW = barRect?.width || 320;
+    const barH = barRect?.height || 44;
+    const winW = typeof window !== "undefined" ? window.innerWidth : 1024;
+    const winH = typeof window !== "undefined" ? window.innerHeight : 768;
+    const margin = 8;
+    const left = Math.max(
+      margin,
+      Math.min(winW - barW - margin, Math.round(drag.origLeft + (e.clientX - drag.startX))),
+    );
+    const top = Math.max(
+      margin,
+      Math.min(winH - barH - margin, Math.round(drag.origTop + (e.clientY - drag.startY))),
+    );
+    selectionBarDraggedRef.current = true;
+    setSelectionBarPos({ left, top });
+  };
+
+  const handleSelectionBarPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = selectionDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    selectionDragRef.current = null;
+    setIsDraggingSelectionBar(false);
+  };
 
   const handleSpeak = (text: string) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
@@ -881,15 +1292,30 @@ export function TextReaderPane({
     );
   }
 
+  const clampedScreenWidthPct =
+    typography.screenWidthPct !== null &&
+    typography.screenWidthPct !== undefined &&
+    Number.isFinite(typography.screenWidthPct)
+      ? Math.max(35, Math.min(100, Math.round(typography.screenWidthPct)))
+      : null;
+
   const sheetStyle = {
     "--epub-font-family": fontFamilyCss(typography.fontFamily),
     "--epub-font-size": `${typography.fontSizePx}px`,
     "--epub-line-height": String(typography.lineHeight),
     "--epub-max-width": `${typography.marginCh}ch`,
+    ...(clampedScreenWidthPct !== null
+      ? { "--epub-screen-width": `${clampedScreenWidthPct}%` }
+      : undefined),
     "--epub-para-gap": `${typography.paragraphSpacingEm}em`,
     "--epub-align": typography.align,
     "--epub-hyphens": typography.hyphens ? "auto" : "none",
   } as CSSProperties;
+
+  const scrollContainerStyle: CSSProperties | undefined =
+    clampedScreenWidthPct !== null
+      ? ({ "--epub-screen-width": `${clampedScreenWidthPct}%` } as CSSProperties)
+      : undefined;
 
   const bookPct =
     chapter.totalChapters > 0
@@ -909,6 +1335,7 @@ export function TextReaderPane({
   const overrideClass = typography.overridePublisherStyles ? "" : " epub-keep-publisher-colors";
   const dimClass = typography.dimDarkImages ? "" : " epub-no-dim-images";
 
+  const customWidthClass = clampedScreenWidthPct !== null ? " epub-custom-width" : "";
   const isFirstSpread = spreadIndex <= 0;
   const isLastSpread = spreadIndex >= totalSpreads - 1;
   const spreadLabel = formatEpubSpreadLabel(
@@ -942,11 +1369,38 @@ export function TextReaderPane({
           dangerouslySetInnerHTML={{ __html: renderedHtml }}
         />
       ) : (
-        chapter.paragraphs.map((para, i) => (
-          <p key={i} className="text-reader-para">
-            {para}
-          </p>
-        ))
+        chapter.paragraphs.map((para, i) => {
+          if (chapterHighlights.length === 0) {
+            return (
+              <p key={i} className="text-reader-para">
+                {para}
+              </p>
+            );
+          }
+          const matching = chapterHighlights.find((h) => para.includes(h.text.trim()));
+          if (!matching) {
+            return (
+              <p key={i} className="text-reader-para">
+                {para}
+              </p>
+            );
+          }
+          const needle = matching.text.trim();
+          const idx = para.indexOf(needle);
+          return (
+            <p key={i} className="text-reader-para">
+              {para.slice(0, idx)}
+              <mark
+                className={`epub-user-hl epub-user-hl-${matching.color}`}
+                data-hl-id={matching.id}
+                title={matching.note.trim() || undefined}
+              >
+                {para.slice(idx, idx + needle.length)}
+              </mark>
+              {para.slice(idx + needle.length)}
+            </p>
+          );
+        })
       )}
 
       {!isPaginated && (
@@ -988,7 +1442,8 @@ export function TextReaderPane({
   return (
     <div
       ref={scrollRef}
-      className={`text-reader-scroll${layoutClass}${writingClass}${overrideClass}${dimClass}${isPaginated ? " epub-paginated" : ""}`}
+      className={`text-reader-scroll${layoutClass}${writingClass}${overrideClass}${dimClass}${customWidthClass}${isPaginated ? " epub-paginated" : ""}`}
+      style={scrollContainerStyle}
       onScroll={handleScroll}
       onClick={handleContentClick}
       onPointerDown={handlePointerDown}
@@ -1000,8 +1455,8 @@ export function TextReaderPane({
         <style>{`.text-reader-sheet { ${sanitizeCustomCss(typography.customCss)} }`}</style>
       )}
 
-      {/* Back/Forward history bar after following links */}
-      {(canGoBack || canGoForward) && (
+      {/* Back/Forward history bar (shown with HUD; dismissible) */}
+      {hudVisible && (canGoBack || canGoForward) && (
         <div className="epub-history-bar" onClick={(e) => e.stopPropagation()}>
           {canGoBack && (
             <button type="button" className="chip" onClick={onHistoryBack}>
@@ -1011,6 +1466,16 @@ export function TextReaderPane({
           {canGoForward && (
             <button type="button" className="chip" onClick={onHistoryForward}>
               Forward →
+            </button>
+          )}
+          {onClearHistory && (
+            <button
+              type="button"
+              className="chip"
+              aria-label="Dismiss navigation history"
+              onClick={onClearHistory}
+            >
+              ×
             </button>
           )}
         </div>
@@ -1081,6 +1546,15 @@ export function TextReaderPane({
                       style={{ left: `${k * metrics.pageStride}px` }}
                     />
                   ))}
+                  {metrics.columnsPerSpread === 2 &&
+                    Array.from({ length: totalSpreads }, (_, k) => (
+                      <div
+                        key={`spine-${k}`}
+                        className="epub-spine-rule"
+                        aria-hidden="true"
+                        style={{ left: `${k * metrics.pageStride + metrics.pageStride / 2}px` }}
+                      />
+                    ))}
                   <div
                     ref={columnsRef}
                     className={`epub-columns${metrics.columnsPerSpread === 2 ? " is-spread" : ""}`}
@@ -1090,9 +1564,6 @@ export function TextReaderPane({
                   </div>
                 </div>
               </div>
-              {metrics.columnsPerSpread === 2 && (
-                <div className="epub-spine-rule" aria-hidden="true" />
-              )}
             </div>
 
             <button
@@ -1181,14 +1652,31 @@ export function TextReaderPane({
         </div>
       )}
 
-      {/* Text selection popover: Highlights, Note, TTS, Dictionary lookup */}
+      {/* Text selection popover: starts above highlighted text, draggable */}
       {selectedText && (
         <div
-          className="epub-selection-bar"
+          ref={selectionBarRef}
+          className={`epub-selection-bar${isDraggingSelectionBar ? " is-dragging" : ""}`}
+          style={
+            selectionBarPos
+              ? { left: `${selectionBarPos.left}px`, top: `${selectionBarPos.top}px` }
+              : { visibility: "hidden", left: 0, top: 0 }
+          }
           role="toolbar"
           aria-label="Selection actions"
           onClick={(e) => e.stopPropagation()}
+          onPointerDown={handleSelectionBarPointerDown}
+          onPointerMove={handleSelectionBarPointerMove}
+          onPointerUp={handleSelectionBarPointerUp}
+          onPointerCancel={handleSelectionBarPointerUp}
         >
+          <span
+            className="epub-selection-drag-handle"
+            aria-label="Drag toolbar"
+            title="Drag to move"
+          >
+            ⋮⋮
+          </span>
           {(["yellow", "green", "blue", "pink"] as EpubHighlightColor[]).map((color) => (
             <button
               key={color}
@@ -1197,10 +1685,7 @@ export function TextReaderPane({
               aria-label={`Highlight ${color}`}
               onClick={() => {
                 onAddHighlight?.(selectedText, color, noteDraft);
-                setSelectedText("");
-                setNoteDraft("");
-                setShowNoteInput(false);
-                window.getSelection?.()?.removeAllRanges();
+                clearSelectionToolbar();
               }}
             >
               <span className={`epub-hl-dot epub-hl-${color}`} />
@@ -1220,16 +1705,6 @@ export function TextReaderPane({
           >
             Speak
           </button>
-          <button
-            type="button"
-            className="chip"
-            onClick={() => {
-              const q = encodeURIComponent(selectedText.slice(0, 80));
-              setExternalUrlPrompt(`https://en.wiktionary.org/wiki/${q}`);
-            }}
-          >
-            Define ↗
-          </button>
           {showNoteInput && (
             <div style={{ display: "flex", gap: "0.35rem", width: "100%", marginTop: "0.35rem" }}>
               <input
@@ -1245,10 +1720,7 @@ export function TextReaderPane({
                 className="chip active"
                 onClick={() => {
                   onAddHighlight?.(selectedText, "yellow", noteDraft);
-                  setSelectedText("");
-                  setNoteDraft("");
-                  setShowNoteInput(false);
-                  window.getSelection?.()?.removeAllRanges();
+                  clearSelectionToolbar();
                 }}
               >
                 Save

@@ -3,11 +3,9 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import type {
   AppSettings,
   EpubTheme,
-  FitMode,
   FolderRecord,
   PaperStockMode,
   ReaderLayout,
-  ReadingDirection,
   ReadingStatsRecord,
   TapZoneMode,
   ThemeName,
@@ -237,44 +235,6 @@ export function SettingsModal({
                 <option value="webtoon">
                   {translate(lang, "layoutWebtoon")}
                 </option>
-              </select>
-            </div>
-
-            <div className="field-row">
-              <label htmlFor="setting-fit">
-                {translate(lang, "defaultFitLabel")}
-              </label>
-              <select
-                id="setting-fit"
-                className="select-input"
-                value={settings.defaultFitMode}
-                onChange={(e) =>
-                  patch({ defaultFitMode: e.target.value as FitMode })
-                }
-              >
-                <option value="fit-screen">{translate(lang, "fitScreen")}</option>
-                <option value="fit-height">{translate(lang, "fitHeight")}</option>
-                <option value="fit-width">{translate(lang, "fitWidth")}</option>
-                <option value="original">{translate(lang, "fitOriginal")}</option>
-              </select>
-            </div>
-
-            <div className="field-row">
-              <label htmlFor="setting-direction">
-                {translate(lang, "defaultDirectionLabel")}
-              </label>
-              <select
-                id="setting-direction"
-                className="select-input"
-                value={settings.defaultReadingDirection}
-                onChange={(e) =>
-                  patch({
-                    defaultReadingDirection: e.target.value as ReadingDirection,
-                  })
-                }
-              >
-                <option value="ltr">{translate(lang, "directionLtr")}</option>
-                <option value="rtl">{translate(lang, "directionRtl")}</option>
               </select>
             </div>
 

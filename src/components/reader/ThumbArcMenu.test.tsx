@@ -7,13 +7,9 @@ function renderMenu(overrides: Partial<Parameters<typeof ThumbArcMenu>[0]> = {})
     lang: "en",
     hudVisible: true,
     layout: "single" as const,
-    fitMode: "fit-screen" as const,
-    direction: "ltr" as const,
     isBookmarked: false,
     isFullscreen: false,
     onCycleLayout: vi.fn(),
-    onCycleFit: vi.fn(),
-    onToggleDirection: vi.fn(),
     onToggleBookmark: vi.fn(),
     onToggleFullscreen: vi.fn(),
     onExit: vi.fn(),
@@ -41,11 +37,10 @@ describe("ThumbArcMenu", () => {
   });
 
   it("reflects state in its labels", () => {
-    renderMenu({ isBookmarked: true, isFullscreen: true, direction: "rtl" });
+    renderMenu({ isBookmarked: true, isFullscreen: true });
     fireEvent.click(screen.getByRole("button", { name: /thumb|menu/i }));
     expect(screen.getByRole("menuitem", { name: /★ BM/ })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: /EXIT FS/ })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "RTL" })).toBeTruthy();
   });
 
   it("every menu target is a keyboard-focusable button", () => {

@@ -1,18 +1,14 @@
 import { useEffect, useState } from "react";
-import type { FitMode, ReaderLayout, ReadingDirection } from "../../types/panel";
+import type { ReaderLayout } from "../../types/panel";
 import { translate } from "../../i18n";
 
 interface ThumbArcMenuProps {
   lang: string;
   hudVisible: boolean;
   layout: ReaderLayout;
-  fitMode: FitMode;
-  direction: ReadingDirection;
   isBookmarked: boolean;
   isFullscreen: boolean;
   onCycleLayout: () => void;
-  onCycleFit: () => void;
-  onToggleDirection: () => void;
   onToggleBookmark: () => void;
   onToggleFullscreen: () => void;
   onExit: () => void;
@@ -26,13 +22,9 @@ export function ThumbArcMenu({
   lang,
   hudVisible,
   layout,
-  fitMode,
-  direction,
   isBookmarked,
   isFullscreen,
   onCycleLayout,
-  onCycleFit,
-  onToggleDirection,
   onToggleBookmark,
   onToggleFullscreen,
   onExit,
@@ -52,20 +44,8 @@ export function ThumbArcMenu({
   }, [open]);
 
   const actions = [
-    { label: layout.toUpperCase(), onClick: onCycleLayout, angle: 95, radius: 132 },
-    {
-      label:
-        fitMode === "fit-screen" || fitMode === "fit-height"
-          ? "FIT"
-          : fitMode === "fit-width"
-            ? "FIT W"
-            : "100%",
-      onClick: onCycleFit,
-      angle: 120,
-      radius: 138,
-    },
-    { label: direction.toUpperCase(), onClick: onToggleDirection, angle: 145, radius: 138 },
-    { label: isBookmarked ? "★ BM" : "☆ BM", onClick: onToggleBookmark, angle: 168, radius: 132 },
+    { label: layout.toUpperCase(), onClick: onCycleLayout, angle: 105, radius: 132 },
+    { label: isBookmarked ? "★ BM" : "☆ BM", onClick: onToggleBookmark, angle: 160, radius: 132 },
     { label: isFullscreen ? "EXIT FS" : "FULL", onClick: onToggleFullscreen, angle: 105, radius: 74 },
     { label: "LIB", onClick: onExit, angle: 160, radius: 74 },
   ];

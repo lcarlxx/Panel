@@ -104,13 +104,15 @@ export function Filmstrip({
               className={`filmstrip-item${idx === currentPage ? " active" : ""}${isSplash ? " is-splash" : ""}`}
               onClick={() => onJumpToPage(idx)}
               title={
-                chTick
-                  ? `${chTick.title} · Page ${idx + 1}`
-                  : isSplash
-                    ? `Splash · Page ${idx + 1}`
-                    : `Page ${idx + 1}`
+                isTextDocument
+                  ? `Chapter ${idx + 1}`
+                  : chTick
+                    ? `${chTick.title} · Page ${idx + 1}`
+                    : isSplash
+                      ? `Splash · Page ${idx + 1}`
+                      : `Page ${idx + 1}`
               }
-              aria-label={`Jump to page ${idx + 1}`}
+              aria-label={isTextDocument ? `Jump to chapter ${idx + 1}` : `Jump to page ${idx + 1}`}
             >
               {isTextDocument ? (
                 <span>{idx + 1}</span>

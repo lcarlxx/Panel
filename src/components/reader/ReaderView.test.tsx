@@ -287,7 +287,7 @@ describe("ReaderView", () => {
       vi.useRealTimers();
     }
   });
-  it("cycles layout (single -> double -> webtoon) and toggles reading direction", () => {
+  it("cycles layout (single -> double -> webtoon)", () => {
     render(
       <ReaderView
         comic={sampleComic}
@@ -303,11 +303,6 @@ describe("ReaderView", () => {
     act(() => { fireEvent.click(layoutBtn); });
     act(() => { fireEvent.click(layoutBtn); });
     act(() => { fireEvent.click(layoutBtn); });
-
-    // Direction toggle flips ltr <-> rtl without crashing.
-    const dirBtn = screen.getByRole("button", { name: /LTR|RTL/ });
-    act(() => { fireEvent.click(dirBtn); });
-    act(() => { fireEvent.click(dirBtn); });
   });
 
   it("renders a webtoon scroller when layout is webtoon", () => {
@@ -426,11 +421,11 @@ describe("ReaderView", () => {
     expect(layoutBtn.textContent).toContain("Scroll");
   });
 
-  it("turns pages cleanly on rapid mouse edge clicks, small trackpad horizontal ticks, and preserves fit-width", () => {
+  it("turns pages cleanly on rapid mouse edge clicks and small trackpad horizontal ticks", () => {
     render(
       <ReaderView
         comic={sampleComic}
-        settings={{ ...DEFAULT_SETTINGS, defaultFitMode: "fit-width" }}
+        settings={DEFAULT_SETTINGS}
         onExit={() => {}}
         onProgressUpdated={() => {}}
         onNotify={() => {}}
@@ -459,8 +454,6 @@ describe("ReaderView", () => {
 
     expect(screen.getByText(/Page 5 \/ 10/)).toBeTruthy();
     expect(screen.getByText(/100%/)).toBeTruthy();
-    // Fit Width must NOT have been silently clobbered to Fit Screen
-    expect(screen.getByRole("button", { name: "Switch fit mode" }).textContent).toContain("Fit Width");
 
     // 2. Small 120Hz Precision Touchpad horizontal ticks (deltaX = 3) accumulate and turn to Page 6
     act(() => {
@@ -584,5 +577,106 @@ describe("ReaderView", () => {
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("menu", { name: "Page actions" })).toBeNull();
+  });
+
+  it("scales the double-page spread gutter with committed zoom and avoids stale-render pinch clobbering", () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <ReaderView
+          comic={{ ...sampleComic, currentPage: 1 }}
+          settings={{ ...DEFAULT_SETTINGS, defaultLayout: "double" }}
+          onExit={() => {}}
+          onProgressUpdated={() => {}}
+          onNotify={() => {}}
+        />,
+      );
+
+      const stage = screen.getByRole("region", { name: /Reading Watchmen #1/i });
+      stage.getBoundingClientRect = () =>
+        ({
+          left: 0,
+          top: 0,
+          width: 1000,
+          height: 800,
+          right: 1000,
+          bottom: 800,
+          x: 0,
+          y: 0,
+          toJSON: () => {},
+        }) as DOMRect;
+
+      const leftImg = screen.getByAltText("Page 2 of 10") as HTMLImageElement;
+      const rightImg = screen.getByAltText("Page 3 of 10") as HTMLImageElement;
+      for (const img of [leftImg, rightImg]) {
+        Object.defineProperty(img, "naturalWidth", { value: 1600, configurable: true });
+        Object.defineProperty(img, "naturalHeight", { value: 2400, configurable: true });
+        fireEvent.load(img);
+      }
+
+      const group = leftImg.closest(".reader-page-group") as HTMLElement;
+      expect(parseFloat(group.style.gap)).toBeCloseTo(8, 2);
+
+      // Dispatch rapid pinch ticks interleaved with an unrelated re-render (HUD toggle)
+      // before the 110ms settle timer commits committedZoom.
+      act(() => {
+        for (let i = 0; i < 4; i++) {
+          stage.dispatchEvent(
+            new WheelEvent("wheel", {
+              deltaY: -100,
+              ctrlKey: true,
+              clientX: 550,
+              clientY: 420,
+              cancelable: true,
+              bubbles: true,
+            }),
+          );
+        }
+      });
+      fireEvent.keyDown(window, { key: "h" });
+      act(() => {
+        stage.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaY: -100,
+            ctrlKey: true,
+            clientX: 550,
+            clientY: 420,
+            cancelable: true,
+            bubbles: true,
+          }),
+        );
+      });
+
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+
+      // 5 discrete 1.15x notches = 1.15^5 = 2.011357... -> gap matches 8 * committedZoom
+      const expectedZoom = Math.pow(1.15, 5);
+      expect(parseFloat(group.style.gap)).toBeCloseTo(8 * expectedZoom, 1);
+      expect(group.style.transform).not.toContain("scale(");
+
+      // Pressing '0' cancels pending pinch settle and resets zoom cleanly to 100%
+      act(() => {
+        stage.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaY: -100,
+            ctrlKey: true,
+            clientX: 550,
+            clientY: 420,
+            cancelable: true,
+            bubbles: true,
+          }),
+        );
+      });
+      fireEvent.keyDown(window, { key: "0" });
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(screen.getByText(/100%/)).toBeTruthy();
+      expect(parseFloat(group.style.gap)).toBeCloseTo(8, 2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
