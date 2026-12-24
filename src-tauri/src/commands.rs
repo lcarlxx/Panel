@@ -1247,6 +1247,45 @@ pub fn get_reading_stats(
 }
 
 #[tauri::command]
+pub fn get_series_display_preset(
+    series_key: String,
+    state: State<'_, AppState>,
+) -> Result<Option<crate::db::SeriesDisplayPresetRecord>, String> {
+    let trimmed = series_key.trim().to_lowercase();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    state
+        .db
+        .get_series_display_preset(&trimmed)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_series_display_preset(
+    series_key: String,
+    cleanup_preset: String,
+    cleanup_intensity: f64,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let key = series_key.trim().to_lowercase();
+    if key.is_empty() {
+        return Err("Series key cannot be empty.".to_string());
+    }
+    let preset = cleanup_preset.trim().to_ascii_lowercase();
+    if !matches!(preset.as_str(), "off" | "yellowed" | "faded" | "balanced") {
+        return Err(format!("Unknown scan cleanup preset: {cleanup_preset}"));
+    }
+    if !cleanup_intensity.is_finite() {
+        return Err("Cleanup intensity must be a finite number.".to_string());
+    }
+    state
+        .db
+        .set_series_display_preset(&key, &preset, cleanup_intensity.clamp(0.0, 1.0))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn preview_cbl_import(
     path: String,
     state: State<'_, AppState>,
@@ -1346,6 +1385,30 @@ mod tests {
         assert!(p_no_ext.exists());
 
         assert!(save_image_bytes_to_path(&png_bytes, "image/png", "   ").is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_page_bytes_unaffected_by_series_scan_cleanup_preset() {
+        let dir = std::env::temp_dir().join(format!("panel_cleanup_save_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = crate::db::LibraryDb::open_in_memory().expect("db");
+        db.set_series_display_preset("old newsprint", "yellowed", 0.9)
+            .expect("save preset");
+        let saved_preset = db
+            .get_series_display_preset("old newsprint")
+            .expect("get preset")
+            .expect("preset exists");
+        assert_eq!(saved_preset.cleanup_preset, "yellowed");
+        assert!((saved_preset.cleanup_intensity - 0.9).abs() < 1e-6);
+
+        let original_png = sample_rgba_png();
+        let out_path = dir.join("original.png");
+        save_image_bytes_to_path(&original_png, "image/png", &out_path.to_string_lossy())
+            .expect("save original");
+        let written = std::fs::read(&out_path).expect("read back");
+        assert_eq!(written, original_png);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

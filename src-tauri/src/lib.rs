@@ -477,6 +477,8 @@ pub fn run() {
             commands::export_library_backup,
             commands::import_library_backup,
             commands::get_reading_stats,
+            commands::get_series_display_preset,
+            commands::set_series_display_preset,
             commands::preview_cbl_import,
             commands::commit_cbl_import,
         ])

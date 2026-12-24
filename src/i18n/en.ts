@@ -253,6 +253,15 @@ onlineMetadataSectionHeader: "Online Metadata (ComicVine)",
   cblConfirmImport: "Create Reading Arc ({count})",
   cblNoSelection: "Select at least one matched issue to import.",
   cblImportSuccess: "Imported \"{name}\" ({count} issues).",
+  scanCleanupLabel: "Scan Cleanup",
+  scanCleanupOff: "Off",
+  scanCleanupYellowed: "De-yellow",
+  scanCleanupFaded: "Deep Blacks",
+  scanCleanupBalanced: "Balanced",
+  scanCleanupIntensity: "Intensity",
+  scanCleanupBefore: "Before",
+  scanCleanupAfter: "After",
+  scanCleanupSavedHint: "Saved per series. Save Page always exports the original image.",
 } as const;
 
 export type TranslationKey = keyof typeof en;

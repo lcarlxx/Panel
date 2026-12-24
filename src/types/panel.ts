@@ -4,6 +4,24 @@ export type ReaderLayout = "single" | "double" | "webtoon";
 export type FitMode = "fit-screen" | "fit-width" | "fit-height" | "original" | "custom";
 export type ReadingDirection = "ltr" | "rtl";
 export type PaperStockMode = "raw" | "newsprint" | "glossy";
+export type ScanCleanupPreset = "off" | "yellowed" | "faded" | "balanced";
+
+export interface ScanCleanupConfig {
+  preset: ScanCleanupPreset;
+  intensity: number; // 0..1
+}
+
+export const DEFAULT_SCAN_CLEANUP: ScanCleanupConfig = {
+  preset: "off",
+  intensity: 0,
+};
+
+export interface SeriesDisplayPresetRecord {
+  seriesKey: string;
+  cleanupPreset: ScanCleanupPreset;
+  cleanupIntensity: number;
+  updatedAt: number;
+}
 
 export interface ImageAdjustments {
   brightness: number; // 50..150 (100 default)

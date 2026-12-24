@@ -503,6 +503,24 @@ export async function handleCommand(
     case "pause_text_index_job":
     case "get_text_index_status":
       return ocrStatus(num("comicId"));
+    case "get_series_display_preset": {
+      const key = str("seriesKey").toLowerCase();
+      return (mockState as unknown as { seriesPresets?: Record<string, unknown> }).seriesPresets?.[key] ?? null;
+    }
+    case "set_series_display_preset": {
+      const store = mockState as unknown as {
+        seriesPresets?: Record<string, { seriesKey: string; cleanupPreset: string; cleanupIntensity: number; updatedAt: number }>;
+      };
+      if (!store.seriesPresets) store.seriesPresets = {};
+      const key = str("seriesKey").toLowerCase();
+      store.seriesPresets[key] = {
+        seriesKey: key,
+        cleanupPreset: str("cleanupPreset"),
+        cleanupIntensity: num("cleanupIntensity"),
+        updatedAt: Date.now(),
+      };
+      return null;
+    }
 
     // ── Updater plugin commands ───────────────────────────────────────────
     case "plugin:updater|check":

@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   DEFAULT_IMAGE_ADJUSTMENTS,
+  DEFAULT_SCAN_CLEANUP,
   type AppSettings,
   type BookmarkRecord,
   type ComicRecord,
@@ -21,6 +22,8 @@ import {
   type PaperStockMode,
   type ReaderLayout,
   type ReadingDirection,
+  type ScanCleanupConfig,
+  type ScanCleanupPreset,
   type TextChapterDto,
 } from "../../types/panel";
 import {
@@ -31,6 +34,7 @@ import {
   getEpubBookInfo,
   getPageCropMargins,
   getPagePanels,
+  getSeriesDisplayPreset,
   getTextChapter,
   getWindowFullscreen,
   isTauriRuntime,
@@ -44,6 +48,7 @@ import {
   savePageAsImage,
   savePagePanels,
   setComicSpreadOffset,
+  setSeriesDisplayPreset,
   setWindowFullscreen,
   updateReadingProgress,
   upsertEpubHighlightDb,
@@ -55,7 +60,9 @@ import {
 } from "../../lib/panelGuide";
 import {
   buildImageFilterCss,
+  buildScanCleanupMatrix,
   resolveEffectiveSpotColor,
+  seriesCleanupKey,
 } from "../../lib/imageEffects";
 import { DisplayEffectsPopover } from "./DisplayEffectsPopover";
 import { GuidedPanelOverlay } from "./GuidedPanelOverlay";
@@ -267,6 +274,61 @@ export function ReaderView({
   const [adjustments, setAdjustments] = useState<ImageAdjustments>({
     ...DEFAULT_IMAGE_ADJUSTMENTS,
   });
+  const [scanCleanup, setScanCleanup] = useState<ScanCleanupConfig>({
+    ...DEFAULT_SCAN_CLEANUP,
+  });
+  const [showCleanupOriginal, setShowCleanupOriginal] = useState(false);
+
+  const cleanupSeriesKey = useMemo(
+    () => seriesCleanupKey(comic),
+    [comic.id, comic.series],
+  );
+
+  useEffect(() => {
+    setShowCleanupOriginal(false);
+    if (isTextDoc || !isTauriRuntime()) {
+      setScanCleanup({ ...DEFAULT_SCAN_CLEANUP });
+      return;
+    }
+    let active = true;
+    getSeriesDisplayPreset(cleanupSeriesKey)
+      .then((rec) => {
+        if (!active) return;
+        if (rec) {
+          const validPreset: ScanCleanupPreset =
+            rec.cleanupPreset === "yellowed" ||
+            rec.cleanupPreset === "faded" ||
+            rec.cleanupPreset === "balanced"
+              ? rec.cleanupPreset
+              : "off";
+          setScanCleanup({
+            preset: validPreset,
+            intensity: Math.max(0, Math.min(1, rec.cleanupIntensity)),
+          });
+        } else {
+          setScanCleanup({ ...DEFAULT_SCAN_CLEANUP });
+        }
+      })
+      .catch(() => {
+        if (active) setScanCleanup({ ...DEFAULT_SCAN_CLEANUP });
+      });
+    return () => {
+      active = false;
+    };
+  }, [cleanupSeriesKey, isTextDoc]);
+
+  const handleChangeScanCleanup = useCallback(
+    (next: ScanCleanupConfig) => {
+      setScanCleanup(next);
+      setShowCleanupOriginal(false);
+      if (isTauriRuntime()) {
+        void setSeriesDisplayPreset(cleanupSeriesKey, next.preset, next.intensity).catch(
+          (err) => console.error("Failed to save scan cleanup preset:", err),
+        );
+      }
+    },
+    [cleanupSeriesKey],
+  );
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [pageTicks, setPageTicks] = useState<PageTickRecord[]>([]);
   const [widePages, setWidePages] = useState<Set<number>>(() => new Set());
@@ -1935,9 +1997,14 @@ export function ReaderView({
   const spotStyle = effectiveSpot
     ? ({ "--spot-color": effectiveSpot } as CSSProperties)
     : undefined;
+  const cleanupMatrix = useMemo(
+    () => (showCleanupOriginal ? null : buildScanCleanupMatrix(scanCleanup)),
+    [scanCleanup, showCleanupOriginal],
+  );
+  const cleanupFilterId = cleanupMatrix ? "panel-scan-cleanup" : null;
   const pageFilterCss = useMemo(
-    () => buildImageFilterCss(paperStock, adjustments),
-    [paperStock, adjustments],
+    () => buildImageFilterCss(paperStock, adjustments, cleanupFilterId),
+    [paperStock, adjustments, cleanupFilterId],
   );
   const imgFilterStyle: CSSProperties | undefined =
     pageFilterCss !== "none" ? { filter: pageFilterCss } : undefined;
@@ -2839,9 +2906,13 @@ export function ReaderView({
           lang={lang}
           paperStock={paperStock}
           adjustments={adjustments}
+          scanCleanup={scanCleanup}
+          showCleanupOriginal={showCleanupOriginal}
           autoCrop={autoCrop}
           onChangePaperStock={setPaperStock}
           onChangeAdjustments={setAdjustments}
+          onChangeScanCleanup={handleChangeScanCleanup}
+          onToggleCleanupOriginal={() => setShowCleanupOriginal((v) => !v)}
           onToggleAutoCrop={() => setAutoCrop((v) => !v)}
           onClose={() => setShowEffects(false)}
         />
@@ -2969,6 +3040,21 @@ export function ReaderView({
           customKeymap={settings.customKeymap}
           onClose={() => setShowShortcuts(false)}
         />
+      )}
+      {cleanupMatrix && (
+        <svg
+          width="0"
+          height="0"
+          aria-hidden="true"
+          focusable="false"
+          style={{ position: "absolute", width: 0, height: 0, overflow: "hidden", pointerEvents: "none" }}
+        >
+          <defs>
+            <filter id="panel-scan-cleanup" colorInterpolationFilters="sRGB">
+              <feColorMatrix type="matrix" values={cleanupMatrix} />
+            </filter>
+          </defs>
+        </svg>
       )}
     </div>
   );

@@ -1,14 +1,23 @@
-import type { ImageAdjustments, PaperStockMode } from "../../types/panel";
-import { DEFAULT_IMAGE_ADJUSTMENTS } from "../../types/panel";
+import type {
+  ImageAdjustments,
+  PaperStockMode,
+  ScanCleanupConfig,
+  ScanCleanupPreset,
+} from "../../types/panel";
+import { DEFAULT_IMAGE_ADJUSTMENTS, DEFAULT_SCAN_CLEANUP } from "../../types/panel";
 import { translate } from "../../i18n";
 
 interface DisplayEffectsPopoverProps {
   lang: string;
   paperStock: PaperStockMode;
   adjustments: ImageAdjustments;
+  scanCleanup?: ScanCleanupConfig;
+  showCleanupOriginal?: boolean;
   autoCrop?: boolean;
   onChangePaperStock: (mode: PaperStockMode) => void;
   onChangeAdjustments: (next: ImageAdjustments) => void;
+  onChangeScanCleanup?: (next: ScanCleanupConfig) => void;
+  onToggleCleanupOriginal?: () => void;
   onToggleAutoCrop?: () => void;
   onClose: () => void;
 }
@@ -17,14 +26,25 @@ export function DisplayEffectsPopover({
   lang,
   paperStock,
   adjustments,
+  scanCleanup = DEFAULT_SCAN_CLEANUP,
+  showCleanupOriginal = false,
   autoCrop = false,
   onChangePaperStock,
   onChangeAdjustments,
+  onChangeScanCleanup,
+  onToggleCleanupOriginal,
   onToggleAutoCrop,
   onClose,
 }: DisplayEffectsPopoverProps) {
   const patch = (partial: Partial<ImageAdjustments>) =>
     onChangeAdjustments({ ...adjustments, ...partial });
+
+  const selectCleanupPreset = (preset: ScanCleanupPreset) => {
+    if (!onChangeScanCleanup) return;
+    const intensity =
+      preset === "off" ? 0 : scanCleanup.intensity > 0.01 ? scanCleanup.intensity : 0.65;
+    onChangeScanCleanup({ preset, intensity });
+  };
 
   return (
     <aside
@@ -64,6 +84,72 @@ export function DisplayEffectsPopover({
           ))}
         </div>
       </div>
+
+      {/* Scan Cleanup presets (per series, off by default) */}
+      {onChangeScanCleanup && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span className="meta-filter-label">{translate(lang, "scanCleanupLabel")}</span>
+            {scanCleanup.preset !== "off" && onToggleCleanupOriginal && (
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={showCleanupOriginal}
+                onClick={onToggleCleanupOriginal}
+              >
+                {showCleanupOriginal
+                  ? translate(lang, "scanCleanupAfter")
+                  : translate(lang, "scanCleanupBefore")}
+              </button>
+            )}
+          </div>
+          <div className="chip-row" role="group" aria-label={translate(lang, "scanCleanupLabel")}>
+            {(
+              [
+                { value: "off", label: translate(lang, "scanCleanupOff") },
+                { value: "yellowed", label: translate(lang, "scanCleanupYellowed") },
+                { value: "faded", label: translate(lang, "scanCleanupFaded") },
+                { value: "balanced", label: translate(lang, "scanCleanupBalanced") },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className="chip"
+                aria-pressed={scanCleanup.preset === opt.value}
+                onClick={() => selectCleanupPreset(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          {scanCleanup.preset !== "off" && (
+            <div className="field-row">
+              <label htmlFor="adj-cleanup-intensity">
+                {translate(lang, "scanCleanupIntensity")} ({Math.round(scanCleanup.intensity * 100)}%)
+              </label>
+              <input
+                id="adj-cleanup-intensity"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={Math.round(scanCleanup.intensity * 100)}
+                onChange={(e) =>
+                  onChangeScanCleanup({
+                    preset: scanCleanup.preset,
+                    intensity: Number(e.target.value) / 100,
+                  })
+                }
+                style={{ width: "160px", accentColor: "var(--spot-color, var(--accent))" }}
+              />
+            </div>
+          )}
+          <span className="comic-submeta" style={{ fontSize: "0.74rem" }}>
+            {translate(lang, "scanCleanupSavedHint")}
+          </span>
+        </div>
+      )}
 
       {/* Image adjustments */}
       <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
@@ -134,6 +220,7 @@ export function DisplayEffectsPopover({
             onClick={() => {
               onChangePaperStock("raw");
               onChangeAdjustments({ ...DEFAULT_IMAGE_ADJUSTMENTS });
+              if (onChangeScanCleanup) onChangeScanCleanup({ ...DEFAULT_SCAN_CLEANUP });
               if (autoCrop && onToggleAutoCrop) onToggleAutoCrop();
             }}
           >

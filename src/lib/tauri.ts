@@ -23,6 +23,7 @@ import type {
   ReadingArcRecord,
   ReadingStatsRecord,
   ScanReport,
+  SeriesDisplayPresetRecord,
   TagRecord,
   TextChapterDto,
   TextSearchHit,
@@ -544,6 +545,24 @@ export async function importLibraryBackup(json: string): Promise<number> {
 
 export async function getReadingStats(): Promise<ReadingStatsRecord> {
   return invoke("get_reading_stats");
+}
+
+export async function getSeriesDisplayPreset(
+  seriesKey: string,
+): Promise<SeriesDisplayPresetRecord | null> {
+  return invoke("get_series_display_preset", { seriesKey });
+}
+
+export async function setSeriesDisplayPreset(
+  seriesKey: string,
+  cleanupPreset: string,
+  cleanupIntensity: number,
+): Promise<void> {
+  return invoke("set_series_display_preset", {
+    seriesKey,
+    cleanupPreset,
+    cleanupIntensity,
+  });
 }
 
 export async function pickOpenCblPath(): Promise<string | null> {
