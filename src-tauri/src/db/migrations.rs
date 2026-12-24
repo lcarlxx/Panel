@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 3;
+pub const CURRENT_SCHEMA_VERSION: i32 = 4;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS folders (
@@ -146,6 +146,48 @@ ALTER TABLE page_text_index ADD COLUMN file_size INTEGER;
 ALTER TABLE page_text_index ADD COLUMN modified_time INTEGER;
 "#;
 
+const MIGRATION_V4: &str = r#"
+ALTER TABLE comics ADD COLUMN spread_offset INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS epub_highlights (
+    id TEXT PRIMARY KEY,
+    comic_id INTEGER NOT NULL REFERENCES comics(id) ON DELETE CASCADE,
+    chapter_index INTEGER NOT NULL,
+    chapter_title TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT 'yellow',
+    note TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_epub_highlights_comic ON epub_highlights(comic_id, chapter_index);
+
+CREATE TABLE IF NOT EXISTS epub_presets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    settings_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reader_prefs (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reading_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    comic_id INTEGER NOT NULL REFERENCES comics(id) ON DELETE CASCADE,
+    pages_read INTEGER NOT NULL DEFAULT 0,
+    completed INTEGER NOT NULL DEFAULT 0,
+    day_key TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE(comic_id, day_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reading_sessions_day ON reading_sessions(day_key);
+"#;
+
 pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     let mut version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -170,6 +212,14 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         let tx = conn.transaction()?;
         tx.execute_batch(MIGRATION_V3)?;
         tx.pragma_update(None, "user_version", 3)?;
+        tx.commit()?;
+        version = 3;
+    }
+
+    if version < 4 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V4)?;
+        tx.pragma_update(None, "user_version", 4)?;
         tx.commit()?;
     }
 

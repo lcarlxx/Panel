@@ -1,6 +1,7 @@
 pub mod migrations;
 pub mod models;
 pub mod phase2;
+pub mod v4;
 
 use chrono::Utc;
 use parking_lot::Mutex;
@@ -72,6 +73,19 @@ pub(crate) fn parse_settings_resilient(json: &str) -> AppSettings {
     }
     if let Some(v) = map.get("epubTheme").and_then(|v| v.as_str()) {
         out.epub_theme = v.to_string();
+    }
+    if let Some(v) = map.get("readComicInfoXml").and_then(|v| v.as_bool()) {
+        out.read_comic_info_xml = v;
+    }
+    if let Some(v) = map.get("tapZoneMode").and_then(|v| v.as_str()) {
+        out.tap_zone_mode = v.to_string();
+    }
+    if let Some(serde_json::Value::Object(km)) = map.get("customKeymap") {
+        for (k, val) in km {
+            if let Some(s) = val.as_str() {
+                out.custom_keymap.insert(k.clone(), s.to_string());
+            }
+        }
     }
     out
 }
@@ -623,10 +637,10 @@ impl LibraryDb {
         let conn = self.conn.lock();
         let now = Utc::now().timestamp();
 
-        let existing_count: i64 = conn.query_row(
-            "SELECT page_count FROM comics WHERE id = ?1",
+        let (existing_count, prev_page, prev_status): (i64, i64, String) = conn.query_row(
+            "SELECT page_count, current_page, read_status FROM comics WHERE id = ?1",
             params![comic_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
         let effective_count = page_count.unwrap_or(existing_count).max(0);
         let clamped_page = if effective_count > 0 {
@@ -653,6 +667,21 @@ impl LibraryDb {
             WHERE id = ?5"#,
             params![clamped_page, effective_count, status, now, comic_id],
         )?;
+
+        let delta = (clamped_page - prev_page).max(0);
+        let became_completed = status == "completed" && prev_status != "completed";
+        if delta > 0 || became_completed {
+            let day_key = chrono::Local::now().format("%Y-%m-%d").to_string();
+            let _ = conn.execute(
+                "INSERT INTO reading_sessions (comic_id, pages_read, completed, day_key, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(comic_id, day_key) DO UPDATE SET
+                     pages_read = reading_sessions.pages_read + excluded.pages_read,
+                     completed = MAX(reading_sessions.completed, excluded.completed),
+                     updated_at = excluded.updated_at",
+                params![comic_id, delta, i64::from(became_completed), day_key, Utc::now().timestamp_millis()],
+            );
+        }
 
         let record = conn.query_row(
             &format!("{SELECT_COMIC} WHERE id = ?1"),
@@ -857,7 +886,7 @@ pub(crate) const SELECT_COMIC: &str = r#"SELECT
     comics.series, comics.issue_number, comics.year, comics.writer, comics.penciller,
     comics.summary, comics.page_count, comics.current_page, comics.read_status,
     comics.reading_direction, comics.is_missing, comics.error_message,
-    comics.cover_accent, comics.added_at, comics.last_read_at
+    comics.cover_accent, comics.added_at, comics.last_read_at, comics.spread_offset
 FROM comics"#;
 
 fn map_folder(row: &Row<'_>) -> Result<FolderRecord, rusqlite::Error> {
@@ -895,6 +924,7 @@ pub(crate) fn map_comic(row: &Row<'_>) -> Result<ComicRecord, rusqlite::Error> {
         cover_accent: row.get(21)?,
         added_at: row.get(22)?,
         last_read_at: row.get(23)?,
+        spread_offset: row.get::<_, i64>(24).unwrap_or(0) != 0,
     })
 }
 
@@ -931,7 +961,7 @@ mod tests {
     #[test]
     fn runs_migrations_and_persists_progress_across_moves() {
         let db = LibraryDb::open_in_memory().expect("open memory db");
-        assert_eq!(db.schema_version().expect("version"), 3);
+        assert_eq!(db.schema_version().expect("version"), 4);
 
         let folder = db.add_folder(r"C:\Comics").expect("add folder");
         let comic = db

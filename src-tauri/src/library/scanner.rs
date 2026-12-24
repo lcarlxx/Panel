@@ -78,6 +78,42 @@ pub fn scan_single_file(
     };
 
     let mut merged = parse_from_filename(&file_name);
+    let read_comic_info = db
+        .get_settings()
+        .map(|s| s.read_comic_info_xml)
+        .unwrap_or(false);
+    if read_comic_info
+        && error_message.is_none()
+        && format != ComicFormat::Epub
+        && format != ComicFormat::Txt
+    {
+        if let Some(ci) = crate::metadata::comic_info::read_comic_info_for_file(&normalized) {
+            if let Some(s) = ci.series {
+                merged.series = Some(s);
+            }
+            if let Some(n) = ci.issue_number {
+                merged.issue_number = Some(n);
+            }
+            if let Some(t) = ci.title {
+                merged.title = t;
+            }
+            if let Some(y) = ci.year {
+                merged.year = Some(y);
+            }
+            if let Some(w) = ci.writer {
+                merged.writer = Some(w);
+            }
+            if let Some(p) = ci.penciller {
+                merged.penciller = Some(p);
+            }
+            if let Some(s) = ci.summary {
+                merged.summary = Some(s);
+            }
+            if let Some(d) = ci.reading_direction {
+                merged.reading_direction = d;
+            }
+        }
+    }
     if format == ComicFormat::Epub && error_message.is_none() {
         if let Ok(epub_meta) = formats::epub::extract_metadata(&normalized) {
             if let Some(title) = epub_meta.title {

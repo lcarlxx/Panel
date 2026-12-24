@@ -84,6 +84,9 @@ pub struct MediaCache {
     pdfium_dirs: Vec<PathBuf>,
     ram: Mutex<MemoryLru>,
     inflight_preloads: Mutex<HashSet<String>>,
+    /// Dedicated background thread pool for disk writes and lookahead preloads so
+    /// live interactive `panel://page` requests are never starved (`PERF-02`).
+    bg_pool: Arc<rayon::ThreadPool>,
 }
 
 impl MediaCache {
@@ -94,6 +97,14 @@ impl MediaCache {
         fs::create_dir_all(&thumbs_dir)?;
         fs::create_dir_all(&filmstrip_dir)?;
         fs::create_dir_all(&pages_dir)?;
+        let bg_threads = std::thread::available_parallelism()
+            .map(|n| (n.get() / 2).clamp(2, 4))
+            .unwrap_or(2);
+        let bg_pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(bg_threads)
+            .thread_name(|i| format!("panel-bg-{i}"))
+            .build()
+            .map_err(std::io::Error::other)?;
         Ok(Self {
             root_dir,
             thumbs_dir,
@@ -102,6 +113,7 @@ impl MediaCache {
             pdfium_dirs,
             ram: Mutex::new(MemoryLru::new()),
             inflight_preloads: Mutex::new(HashSet::new()),
+            bg_pool: Arc::new(bg_pool),
         })
     }
 
@@ -264,7 +276,7 @@ impl MediaCache {
                 let shared_bytes = Arc::new(bytes);
                 if let Some(p) = pdf_disk_path {
                     let bytes_for_disk = Arc::clone(&shared_bytes);
-                    rayon::spawn(move || {
+                    self.bg_pool.spawn(move || {
                         let _ = write_atomic(&p, &bytes_for_disk);
                     });
                 }
@@ -326,7 +338,7 @@ impl MediaCache {
 
             let cache = Arc::clone(self);
             let comic_clone = comic.clone();
-            rayon::spawn(move || {
+            self.bg_pool.spawn(move || {
                 let _ = cache.get_or_decode_image_page(&comic_clone, idx, target_width);
                 cache.inflight_preloads.lock().remove(&preload_key);
             });

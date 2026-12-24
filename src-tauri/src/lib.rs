@@ -440,6 +440,22 @@ pub fn run() {
             commands::start_text_index_job,
             commands::pause_text_index_job,
             commands::get_text_index_status,
+            commands::set_comic_spread_offset,
+            commands::get_page_crop_margins,
+            commands::auto_detect_page_panels,
+            commands::apply_series_metadata,
+            commands::list_epub_highlights,
+            commands::upsert_epub_highlight,
+            commands::delete_epub_highlight,
+            commands::list_epub_presets,
+            commands::upsert_epub_preset,
+            commands::delete_epub_preset,
+            commands::get_reader_pref,
+            commands::set_reader_pref,
+            commands::save_text_file,
+            commands::export_library_backup,
+            commands::import_library_backup,
+            commands::get_reading_stats,
         ])
         .build(tauri::generate_context!());
 

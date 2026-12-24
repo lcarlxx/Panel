@@ -31,6 +31,8 @@ pub struct ComicRecord {
     pub current_page: i64,
     pub read_status: String,
     pub reading_direction: String,
+    #[serde(default)]
+    pub spread_offset: bool,
     pub is_missing: bool,
     pub error_message: Option<String>,
     pub cover_accent: Option<String>,
@@ -180,6 +182,12 @@ pub struct AppSettings {
     pub show_format_badge: bool,
     #[serde(default = "default_epub_theme")]
     pub epub_theme: String,
+    #[serde(default)]
+    pub read_comic_info_xml: bool,
+    #[serde(default = "default_tap_zone_mode")]
+    pub tap_zone_mode: String,
+    #[serde(default)]
+    pub custom_keymap: std::collections::HashMap<String, String>,
 }
 
 fn default_true() -> bool {
@@ -188,6 +196,10 @@ fn default_true() -> bool {
 
 fn default_epub_theme() -> String {
     "dark".to_string()
+}
+
+fn default_tap_zone_mode() -> String {
+    "standard".to_string()
 }
 
 impl Default for AppSettings {
@@ -206,6 +218,51 @@ impl Default for AppSettings {
             comicvine_api_key: String::new(),
             show_format_badge: true,
             epub_theme: "dark".to_string(),
+            read_comic_info_xml: false,
+            tap_zone_mode: "standard".to_string(),
+            custom_keymap: std::collections::HashMap::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpubHighlightRecord {
+    pub id: String,
+    pub comic_id: i64,
+    pub chapter_index: i64,
+    pub chapter_title: String,
+    pub text: String,
+    pub color: String,
+    pub note: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpubPresetRecord {
+    pub id: String,
+    pub name: String,
+    pub settings_json: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingStatsRecord {
+    pub total_comics: i64,
+    pub completed_comics: i64,
+    pub reading_comics: i64,
+    pub total_pages_read: i64,
+    pub pages_today: i64,
+    pub current_streak_days: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CropMarginsDto {
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub left: f64,
 }

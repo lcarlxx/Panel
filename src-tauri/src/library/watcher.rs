@@ -85,8 +85,7 @@ impl LibraryWatcher {
                         pending.remove(&path);
                         let normalized = normalize_fs_path(&path);
                         // Invalidate archive handle/index caches whenever a file changes or disappears
-                        formats::cbz::clear_index_cache();
-                        formats::cbr::clear_index_cache();
+                        formats::clear_archive_caches();
                         if normalized.exists() {
                             // Prefer the longest (most specific) matching watched folder for nested/overlapping roots
                             let folder_id = folders_snapshot

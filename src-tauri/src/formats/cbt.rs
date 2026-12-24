@@ -4,9 +4,55 @@ use crate::formats::security::{
 };
 use crate::formats::{ComicFormat, DocumentSummary, FormatError, PageContent};
 use crate::metadata::natural_sort::{is_supported_image_entry, natural_cmp};
+use std::collections::HashMap;
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 use tar::Archive;
+
+type ArchiveStamp = (u64, Option<SystemTime>);
+type CbtIndexMap = HashMap<PathBuf, (ArchiveStamp, Arc<Vec<String>>)>;
+const MAX_CACHED_CBT_INDEXES: usize = 8;
+
+fn cbt_index_cache() -> &'static Mutex<CbtIndexMap> {
+    static CACHE: OnceLock<Mutex<CbtIndexMap>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn clear_index_cache() {
+    if let Ok(mut c) = cbt_index_cache().lock() {
+        c.clear();
+    }
+}
+
+fn cached_cbt_entries(path: &Path) -> Result<Arc<Vec<String>>, FormatError> {
+    let stamp = std::fs::metadata(path)
+        .ok()
+        .map(|m| (m.len(), m.modified().ok()));
+    let key = path.to_path_buf();
+    if let Some(s) = stamp {
+        if let Ok(cache) = cbt_index_cache().lock() {
+            if let Some((cs, idx)) = cache.get(&key) {
+                if *cs == s {
+                    return Ok(Arc::clone(idx));
+                }
+            }
+        }
+    }
+    let fresh = Arc::new(list_cbt_entries(path)?);
+    if let Some(s) = stamp {
+        if let Ok(mut cache) = cbt_index_cache().lock() {
+            if cache.len() >= MAX_CACHED_CBT_INDEXES && !cache.contains_key(&key) {
+                if let Some(evict) = cache.keys().next().cloned() {
+                    cache.remove(&evict);
+                }
+            }
+            cache.insert(key, (s, Arc::clone(&fresh)));
+        }
+    }
+    Ok(fresh)
+}
 
 fn list_cbt_entries(path: &Path) -> Result<Vec<String>, FormatError> {
     let file = File::open(path)?;
@@ -59,7 +105,7 @@ fn list_cbt_entries(path: &Path) -> Result<Vec<String>, FormatError> {
 }
 
 pub fn inspect(path: &Path) -> Result<DocumentSummary, FormatError> {
-    let images = list_cbt_entries(path)?;
+    let images = cached_cbt_entries(path)?;
     if images.is_empty() {
         return Err(FormatError::EmptyDocument);
     }
@@ -71,7 +117,7 @@ pub fn inspect(path: &Path) -> Result<DocumentSummary, FormatError> {
 }
 
 pub fn read_page(path: &Path, page_index: usize) -> Result<PageContent, FormatError> {
-    let images = list_cbt_entries(path)?;
+    let images = cached_cbt_entries(path)?;
     let target = images.get(page_index).ok_or(FormatError::PageOutOfRange)?;
 
     let file = File::open(path)?;

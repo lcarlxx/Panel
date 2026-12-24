@@ -5,9 +5,19 @@ pub mod cbt;
 pub mod cbz;
 pub mod epub;
 pub mod epub_rich;
+pub mod panel_detect;
 pub mod pdf;
 pub mod security;
 pub mod txt;
+
+/// Clears all in-memory archive/document index caches (called when watched files change).
+pub fn clear_archive_caches() {
+    cbz::clear_index_cache();
+    cbr::clear_index_cache();
+    cb7::clear_index_cache();
+    cbt::clear_index_cache();
+    pdf::clear_document_cache();
+}
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

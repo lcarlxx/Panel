@@ -5,7 +5,30 @@ use crate::formats::security::{
 use crate::formats::{ComicFormat, DocumentSummary, FormatError, PageContent};
 use crate::metadata::natural_sort::{is_supported_image_entry, natural_cmp};
 use sevenz_rust2::{ArchiveReader, Password};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
+
+type ArchiveStamp = (u64, Option<SystemTime>);
+type Cb7IndexMap = HashMap<PathBuf, (ArchiveStamp, Arc<Cb7Index>)>;
+const MAX_CACHED_CB7_INDEXES: usize = 8;
+
+fn cb7_index_cache() -> &'static Mutex<Cb7IndexMap> {
+    static CACHE: OnceLock<Mutex<Cb7IndexMap>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn clear_index_cache() {
+    if let Ok(mut c) = cb7_index_cache().lock() {
+        c.clear();
+    }
+}
+
+fn cb7_stamp(path: &Path) -> Option<ArchiveStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
 
 fn map_7z_err(err: sevenz_rust2::Error) -> FormatError {
     let msg = err.to_string();
@@ -59,23 +82,77 @@ fn index_cb7(reader: &ArchiveReader<std::fs::File>) -> Result<Cb7Index, FormatEr
 }
 
 pub fn inspect(path: &Path) -> Result<DocumentSummary, FormatError> {
+    let stamp = cb7_stamp(path);
+    let key = path.to_path_buf();
+    if let Some(s) = stamp {
+        if let Ok(cache) = cb7_index_cache().lock() {
+            if let Some((cached_s, idx)) = cache.get(&key) {
+                if *cached_s == s {
+                    return Ok(DocumentSummary {
+                        format: ComicFormat::Cb7,
+                        page_count: idx.images.len(),
+                        is_text_document: false,
+                    });
+                }
+            }
+        }
+    }
+
     let reader = ArchiveReader::open(path, Password::empty()).map_err(map_7z_err)?;
-    let index = index_cb7(&reader)?;
+    let index = Arc::new(index_cb7(&reader)?);
 
     if index.images.is_empty() {
         return Err(FormatError::EmptyDocument);
     }
+    let page_count = index.images.len();
+    if let Some(s) = stamp {
+        if let Ok(mut cache) = cb7_index_cache().lock() {
+            if cache.len() >= MAX_CACHED_CB7_INDEXES && !cache.contains_key(&key) {
+                if let Some(evict) = cache.keys().next().cloned() {
+                    cache.remove(&evict);
+                }
+            }
+            cache.insert(key, (s, index));
+        }
+    }
 
     Ok(DocumentSummary {
         format: ComicFormat::Cb7,
-        page_count: index.images.len(),
+        page_count,
         is_text_document: false,
     })
 }
 
 pub fn read_page(path: &Path, page_index: usize) -> Result<PageContent, FormatError> {
     let mut reader = ArchiveReader::open(path, Password::empty()).map_err(map_7z_err)?;
-    let index = index_cb7(&reader)?;
+    let index = {
+        let stamp = cb7_stamp(path);
+        let key = path.to_path_buf();
+        let cached = stamp.and_then(|s| {
+            cb7_index_cache()
+                .lock()
+                .ok()?
+                .get(&key)
+                .filter(|(cs, _)| *cs == s)
+                .map(|(_, idx)| Arc::clone(idx))
+        });
+        if let Some(hit) = cached {
+            hit
+        } else {
+            let fresh = Arc::new(index_cb7(&reader)?);
+            if let Some(s) = stamp {
+                if let Ok(mut cache) = cb7_index_cache().lock() {
+                    if cache.len() >= MAX_CACHED_CB7_INDEXES && !cache.contains_key(&key) {
+                        if let Some(evict) = cache.keys().next().cloned() {
+                            cache.remove(&evict);
+                        }
+                    }
+                    cache.insert(key, (s, Arc::clone(&fresh)));
+                }
+            }
+            fresh
+        }
+    };
 
     let (target_name, declared_size) = index
         .images

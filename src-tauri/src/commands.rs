@@ -930,6 +930,200 @@ pub fn get_text_index_status(
     Ok(state.ocr_jobs.get_status(&state.db, &comic))
 }
 
+#[tauri::command]
+pub fn set_comic_spread_offset(
+    comic_id: i64,
+    offset: bool,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .db
+        .set_comic_spread_offset(comic_id, offset)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_page_crop_margins(
+    comic_id: i64,
+    page_index: usize,
+    state: State<'_, AppState>,
+) -> Result<crate::db::CropMarginsDto, String> {
+    let comic = state
+        .db
+        .get_comic(comic_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Comic not found.".to_string())?;
+    if comic.format == "epub" || comic.format == "txt" {
+        return Ok(crate::db::CropMarginsDto {
+            top: 0.0,
+            right: 0.0,
+            bottom: 0.0,
+            left: 0.0,
+        });
+    }
+    let page = state
+        .cache
+        .get_or_decode_image_page(&comic, page_index, Some(800))
+        .map_err(|e| e.to_string())?;
+    Ok(crate::formats::panel_detect::detect_crop_margins(
+        &page.bytes,
+    ))
+}
+
+#[tauri::command]
+pub fn auto_detect_page_panels(
+    comic_id: i64,
+    page_index: usize,
+    direction: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<PanelRectRecord>, String> {
+    let comic = state
+        .db
+        .get_comic(comic_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Comic not found.".to_string())?;
+    let page = state
+        .cache
+        .get_or_decode_image_page(&comic, page_index, Some(800))
+        .map_err(|e| e.to_string())?;
+    let detected = crate::formats::panel_detect::detect_panels(&page.bytes, &direction);
+    state
+        .db
+        .save_page_panels(comic_id, page_index as i64, &detected)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn apply_series_metadata(
+    series_name: String,
+    writer: Option<String>,
+    penciller: Option<String>,
+    summary: Option<String>,
+    year: Option<i32>,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    state
+        .db
+        .apply_series_metadata(
+            &series_name,
+            writer.as_deref(),
+            penciller.as_deref(),
+            summary.as_deref(),
+            year,
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_epub_highlights(
+    comic_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::db::EpubHighlightRecord>, String> {
+    state
+        .db
+        .list_epub_highlights(comic_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn upsert_epub_highlight(
+    highlight: crate::db::EpubHighlightRecord,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .db
+        .upsert_epub_highlight(&highlight)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_epub_highlight(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    state
+        .db
+        .delete_epub_highlight(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_epub_presets(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::db::EpubPresetRecord>, String> {
+    state.db.list_epub_presets().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn upsert_epub_preset(
+    id: String,
+    name: String,
+    settings_json: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("Preset name cannot be empty.".to_string());
+    }
+    state
+        .db
+        .upsert_epub_preset(&id, &name, &settings_json)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_epub_preset(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    state.db.delete_epub_preset(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_reader_pref(key: String, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    state.db.get_reader_pref(&key).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_reader_pref(
+    key: String,
+    value_json: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .db
+        .set_reader_pref(&key, &value_json)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_text_file(dest_path: String, content: String) -> Result<(), String> {
+    let dest = PathBuf::from(&dest_path);
+    if dest.as_os_str().is_empty() {
+        return Err("Destination path cannot be empty.".to_string());
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&dest, content.as_bytes()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn export_library_backup(state: State<'_, AppState>) -> Result<String, String> {
+    state.db.export_backup_json().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn import_library_backup(json: String, state: State<'_, AppState>) -> Result<usize, String> {
+    if json.len() > 20 * 1024 * 1024 {
+        return Err("Backup file exceeds maximum size (20 MiB).".to_string());
+    }
+    state
+        .db
+        .import_backup_json(&json)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_reading_stats(
+    state: State<'_, AppState>,
+) -> Result<crate::db::ReadingStatsRecord, String> {
+    state.db.get_reading_stats().map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::validate_external_url;

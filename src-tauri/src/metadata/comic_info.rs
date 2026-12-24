@@ -129,9 +129,146 @@ pub fn parse_from_filename(file_name: &str) -> ParsedMetadata {
     }
 }
 
+/// Maximum size of a `ComicInfo.xml` payload read (256 KiB).
+const MAX_COMIC_INFO_BYTES: usize = 256 * 1024;
+
+#[derive(Debug, Clone, Default)]
+pub struct ComicInfoXml {
+    pub title: Option<String>,
+    pub series: Option<String>,
+    pub issue_number: Option<String>,
+    pub year: Option<i32>,
+    pub writer: Option<String>,
+    pub penciller: Option<String>,
+    pub summary: Option<String>,
+    pub reading_direction: Option<String>,
+}
+
+/// Parses read-only `ComicInfo.xml` safely with bounded size and zero DTD/entity expansion.
+pub fn parse_comic_info_xml(xml: &str) -> ComicInfoXml {
+    use quick_xml::events::Event;
+    use quick_xml::Reader;
+
+    let mut out = ComicInfoXml::default();
+    if xml.len() > MAX_COMIC_INFO_BYTES {
+        return out;
+    }
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut current_tag = String::new();
+    let mut buf = Vec::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                current_tag = e.name().as_ref().to_ascii_lowercase();
+            }
+            Ok(Event::End(_)) => {
+                current_tag.clear();
+            }
+            Ok(Event::Text(e)) if !current_tag.is_empty() => {
+                let text = e.as_ref().trim().to_string();
+                if text.is_empty() {
+                    continue;
+                }
+                match current_tag.as_str() {
+                    "title" if out.title.is_none() => out.title = Some(text),
+                    "series" if out.series.is_none() => out.series = Some(text),
+                    "number" if out.issue_number.is_none() => out.issue_number = Some(text),
+                    "year" if out.year.is_none() => {
+                        if let Ok(y) = text.parse::<i32>() {
+                            if (1900..=2100).contains(&y) {
+                                out.year = Some(y);
+                            }
+                        }
+                    }
+                    "writer" if out.writer.is_none() => out.writer = Some(text),
+                    "penciller" if out.penciller.is_none() => out.penciller = Some(text),
+                    "summary" if out.summary.is_none() => out.summary = Some(text),
+                    "manga" if out.reading_direction.is_none() => {
+                        let lower = text.to_ascii_lowercase();
+                        if lower == "yes" || lower == "yesandrighttoleft" {
+                            out.reading_direction = Some("rtl".to_string());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    out
+}
+
+/// Attempts a strictly read-only lookup of `ComicInfo.xml` either as a sidecar next to
+/// the file or inside a CBZ archive (bounded to 256 KiB).
+pub fn read_comic_info_for_file(path: &std::path::Path) -> Option<ComicInfoXml> {
+    if let Some(parent) = path.parent() {
+        let sidecar = parent.join("ComicInfo.xml");
+        if let Ok(meta) = std::fs::metadata(&sidecar) {
+            if meta.is_file() && meta.len() <= MAX_COMIC_INFO_BYTES as u64 {
+                if let Ok(raw) = std::fs::read_to_string(&sidecar) {
+                    return Some(parse_comic_info_xml(&raw));
+                }
+            }
+        }
+    }
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("cbz"))
+        .unwrap_or(false)
+    {
+        let file = std::fs::File::open(path).ok()?;
+        let mut archive = zip::ZipArchive::new(file).ok()?;
+        for i in 0..archive.len().min(1000) {
+            let entry = archive.by_index(i).ok()?;
+            let Ok(name) = entry.name() else {
+                continue;
+            };
+            if name.eq_ignore_ascii_case("comicinfo.xml")
+                || name.to_ascii_lowercase().ends_with("/comicinfo.xml")
+            {
+                if entry.size() > MAX_COMIC_INFO_BYTES as u64 {
+                    return None;
+                }
+                let bytes =
+                    crate::formats::security::read_bounded(entry, MAX_COMIC_INFO_BYTES).ok()?;
+                let raw = String::from_utf8_lossy(&bytes);
+                return Some(parse_comic_info_xml(&raw));
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_bounded_read_only_comic_info_xml() {
+        let xml = r#"
+        <ComicInfo>
+          <Series>Akira</Series>
+          <Number>1</Number>
+          <Title>Part One</Title>
+          <Year>1982</Year>
+          <Writer>Katsuhiro Otomo</Writer>
+          <Penciller>Katsuhiro Otomo</Penciller>
+          <Summary>Neo-Tokyo 2019.</Summary>
+          <Manga>YesAndRightToLeft</Manga>
+        </ComicInfo>"#;
+        let info = parse_comic_info_xml(xml);
+        assert_eq!(info.series.as_deref(), Some("Akira"));
+        assert_eq!(info.issue_number.as_deref(), Some("1"));
+        assert_eq!(info.title.as_deref(), Some("Part One"));
+        assert_eq!(info.year, Some(1982));
+        assert_eq!(info.writer.as_deref(), Some("Katsuhiro Otomo"));
+        assert_eq!(info.reading_direction.as_deref(), Some("rtl"));
+    }
 
     #[test]
     fn parses_metadata_from_filenames() {
