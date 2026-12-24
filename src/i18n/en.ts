@@ -242,6 +242,17 @@ onlineMetadataSectionHeader: "Online Metadata (ComicVine)",
   sectionDataBackup: "Data & Backup",
   customShortcutsTitle: "Custom Shortcuts",
   resetShortcuts: "Reset Defaults",
+  cblImportBtn: "Import .cbl",
+  cblImportTitle: "Import Reading List (.cbl)",
+  cblArcNameLabel: "Arc Name",
+  cblSummary: "{matched} matched · {uncertain} uncertain · {missing} missing",
+  cblStatusMatched: "Matched",
+  cblStatusUncertain: "Uncertain",
+  cblStatusMissing: "Missing",
+  cblSkipRow: "Skip",
+  cblConfirmImport: "Create Reading Arc ({count})",
+  cblNoSelection: "Select at least one matched issue to import.",
+  cblImportSuccess: "Imported \"{name}\" ({count} issues).",
 } as const;
 
 export type TranslationKey = keyof typeof en;

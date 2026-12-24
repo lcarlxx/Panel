@@ -8,6 +8,7 @@ interface ArcStripProps {
   allComics: ComicRecord[];
   lang: string;
   onCreateArc: (name: string) => void;
+  onImportCbl?: () => void;
   onDeleteArc: (arcId: number) => void;
   onUpdateArcComics: (arcId: number, comicIds: number[]) => void;
   onOpenComic: (comic: ComicRecord) => void;
@@ -18,6 +19,7 @@ export function ArcStrip({
   allComics,
   lang,
   onCreateArc,
+  onImportCbl,
   onDeleteArc,
   onUpdateArcComics,
   onOpenComic,
@@ -89,6 +91,11 @@ export function ArcStrip({
           <button type="button" className="chip" onClick={submitArc}>
             + {translate(lang, "createAction")}
           </button>
+          {onImportCbl && (
+            <button type="button" className="chip" onClick={onImportCbl}>
+              {translate(lang, "cblImportBtn")}
+            </button>
+          )}
         </div>
       </div>
 

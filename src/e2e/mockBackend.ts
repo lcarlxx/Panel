@@ -400,6 +400,65 @@ export async function handleCommand(
       return null;
     case "set_arc_comics":
       return null;
+    case "preview_cbl_import":
+      return {
+        name: "Mock Event Arc",
+        totalEntries: 2,
+        matchedCount: 1,
+        uncertainCount: 0,
+        missingCount: 1,
+        items: [
+          {
+            orderIndex: 0,
+            series: mockState.comics[0]?.series ?? "Mock Series",
+            number: mockState.comics[0]?.issueNumber ?? "1",
+            volume: null,
+            year: mockState.comics[0]?.year ?? 2024,
+            status: "matched",
+            matchedComicId: mockState.comics[0]?.id ?? null,
+            candidates: mockState.comics[0]
+              ? [
+                  {
+                    id: mockState.comics[0].id,
+                    title: mockState.comics[0].title,
+                    series: mockState.comics[0].series,
+                    issueNumber: mockState.comics[0].issueNumber,
+                    volume: null,
+                    year: mockState.comics[0].year,
+                    path: mockState.comics[0].path,
+                  },
+                ]
+              : [],
+          },
+          {
+            orderIndex: 1,
+            series: "Missing Issue",
+            number: "99",
+            volume: null,
+            year: 2025,
+            status: "missing",
+            matchedComicId: null,
+            candidates: [],
+          },
+        ],
+      };
+    case "commit_cbl_import": {
+      const ids = (args.comicIds as number[] | undefined) ?? [];
+      const comics = ids
+        .map((id) => mockState.comics.find((c) => c.id === id))
+        .filter((c): c is ComicRecord => Boolean(c));
+      const arc: ReadingArcRecord = {
+        id: 400 + mockState.arcs.length,
+        name: str("name"),
+        description: "Imported from .cbl reading list",
+        createdAt: Date.now(),
+        comics,
+        completedCount: comics.filter((c) => c.readStatus === "completed").length,
+        totalCount: comics.length,
+      };
+      mockState.arcs = [...mockState.arcs, arc];
+      return arc;
+    }
 
     // ── Panel guides & ticks ──────────────────────────────────────────────
     case "get_page_panels":

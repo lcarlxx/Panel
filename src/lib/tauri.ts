@@ -5,6 +5,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type {
   AppSettings,
   BookmarkRecord,
+  CblImportPreviewDto,
   CollectionRecord,
   ComicRecord,
   CropMarginsDto,
@@ -543,4 +544,25 @@ export async function importLibraryBackup(json: string): Promise<number> {
 
 export async function getReadingStats(): Promise<ReadingStatsRecord> {
   return invoke("get_reading_stats");
+}
+
+export async function pickOpenCblPath(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    multiple: false,
+    title: "Import Reading List (.cbl)",
+    filters: [{ name: "Comic Reading List (CBL)", extensions: ["cbl", "xml"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function previewCblImport(path: string): Promise<CblImportPreviewDto> {
+  return invoke("preview_cbl_import", { path });
+}
+
+export async function commitCblImport(
+  name: string,
+  comicIds: number[],
+): Promise<ReadingArcRecord> {
+  return invoke("commit_cbl_import", { name, comicIds });
 }

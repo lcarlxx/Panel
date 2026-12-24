@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
+  type CblImportPreviewDto,
   type CollectionRecord,
   type ComicRecord,
   type DuplicateGroup,
@@ -15,6 +16,7 @@ import {
 import {
   addComicToCollection,
   addFolder,
+  commitCblImport,
   createArc,
   createCollection,
   deleteArc,
@@ -33,6 +35,8 @@ import {
   listenThumbnailReady,
   openExternalPath,
   pickFolderDialog,
+  pickOpenCblPath,
+  previewCblImport,
   queueThumbnails,
   removeComicFromCollection,
   removeComicEntry,
@@ -48,6 +52,7 @@ import { LibraryView } from "./components/library/LibraryView";
 import { TitleBar } from "./components/TitleBar";
 import { LongboxView } from "./components/library/LongboxView";
 import { ArcStrip } from "./components/library/ArcStrip";
+import { CblImportModal } from "./components/library/CblImportModal";
 import { DuplicatesModal } from "./components/library/DuplicatesModal";
 import { InstantPeekModal } from "./components/library/InstantPeekModal";
 import { ReaderView } from "./components/reader/ReaderView";
@@ -76,6 +81,7 @@ export default function App() {
   const [peekComic, setPeekComic] = useState<ComicRecord | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showDuplicates, setShowDuplicates] = useState(false);
+  const [cblPreview, setCblPreview] = useState<CblImportPreviewDto | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -502,6 +508,37 @@ export default function App() {
     }
   };
 
+  const handleImportCblClick = async () => {
+    try {
+      if (!isTauriRuntime()) {
+        const preview = await previewCblImport("mock.cbl");
+        setCblPreview(preview);
+        return;
+      }
+      const path = await pickOpenCblPath();
+      if (!path) return;
+      const preview = await previewCblImport(path);
+      setCblPreview(preview);
+    } catch (err) {
+      notify(String(err));
+    }
+  };
+
+  const handleConfirmCblImport = async (arcName: string, orderedComicIds: number[]) => {
+    if (orderedComicIds.length === 0) {
+      notify(translate(lang, "cblNoSelection"));
+      return;
+    }
+    try {
+      await commitCblImport(arcName, orderedComicIds);
+      setCblPreview(null);
+      await refreshLibrary();
+      notify(translate(lang, "cblImportSuccess", { name: arcName, count: orderedComicIds.length }));
+    } catch (err) {
+      notify(String(err));
+    }
+  };
+
   const handleProgressUpdated = useCallback((updated: ComicRecord) => {
     setComics((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
     setActiveComic((prev) => (prev && prev.id === updated.id ? updated : prev));
@@ -569,6 +606,7 @@ export default function App() {
                 allComics={comics}
                 lang={lang}
                 onCreateArc={(name) => void handleCreateArc(name)}
+                onImportCbl={() => void handleImportCblClick()}
                 onDeleteArc={(id) => void handleDeleteArc(id)}
                 onUpdateArcComics={(arcId, ids) => void handleUpdateArcComics(arcId, ids)}
                 onOpenComic={(c) => handleOpenComic(c)}
@@ -620,6 +658,16 @@ export default function App() {
           lang={lang}
           onRemoveEntry={(id) => void handleRemoveDuplicateEntry(id)}
           onClose={() => setShowDuplicates(false)}
+        />
+      )}
+
+      {cblPreview && (
+        <CblImportModal
+          preview={cblPreview}
+          allComics={comics}
+          lang={lang}
+          onConfirm={(name, ids) => void handleConfirmCblImport(name, ids)}
+          onClose={() => setCblPreview(null)}
         />
       )}
 

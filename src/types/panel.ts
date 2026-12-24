@@ -255,6 +255,36 @@ export interface ReadingStatsRecord {
   currentStreakDays: number;
 }
 
+export interface CblCandidateDto {
+  id: number;
+  title: string;
+  series: string | null;
+  issueNumber: string | null;
+  volume: string | null;
+  year: number | null;
+  path: string;
+}
+
+export interface CblPreviewItemDto {
+  orderIndex: number;
+  series: string;
+  number: string | null;
+  volume: string | null;
+  year: number | null;
+  status: "matched" | "uncertain" | "missing";
+  matchedComicId: number | null;
+  candidates: CblCandidateDto[];
+}
+
+export interface CblImportPreviewDto {
+  name: string;
+  totalEntries: number;
+  matchedCount: number;
+  uncertainCount: number;
+  missingCount: number;
+  items: CblPreviewItemDto[];
+}
+
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "comic",
   textScale: 1.0,

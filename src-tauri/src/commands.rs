@@ -1246,6 +1246,54 @@ pub fn get_reading_stats(
     state.db.get_reading_stats().map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub fn preview_cbl_import(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<crate::metadata::reading_list::CblImportPreviewDto, String> {
+    let normalized = normalize_fs_path(Path::new(&path));
+    let parsed = crate::metadata::reading_list::parse_cbl_file(&normalized)?;
+    let comics = state
+        .db
+        .list_comics(&LibraryQuery::default())
+        .map_err(|e| e.to_string())?;
+    Ok(crate::metadata::reading_list::match_reading_list(
+        &parsed, &comics,
+    ))
+}
+
+#[tauri::command]
+pub fn commit_cbl_import(
+    name: String,
+    comic_ids: Vec<i64>,
+    state: State<'_, AppState>,
+) -> Result<ReadingArcRecord, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Arc name cannot be empty.".to_string());
+    }
+    let mut seen = HashSet::new();
+    let ordered_unique: Vec<i64> = comic_ids
+        .into_iter()
+        .filter(|id| seen.insert(*id))
+        .collect();
+    if ordered_unique.is_empty() {
+        return Err("No matched comics selected to import.".to_string());
+    }
+    let arc = state
+        .db
+        .create_arc(trimmed, Some("Imported from .cbl reading list"))
+        .map_err(|e| e.to_string())?;
+    state
+        .db
+        .set_arc_comics(arc.id, &ordered_unique)
+        .map_err(|e| e.to_string())?;
+    let arcs = state.db.list_arcs().map_err(|e| e.to_string())?;
+    arcs.into_iter()
+        .find(|a| a.id == arc.id)
+        .ok_or_else(|| "Imported arc not found.".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{save_image_bytes_to_path, save_text_file, validate_external_url};

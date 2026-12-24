@@ -8,6 +8,7 @@ pub struct ParsedMetadata {
     pub title: String,
     pub series: Option<String>,
     pub issue_number: Option<String>,
+    pub volume: Option<String>,
     pub year: Option<i32>,
     pub writer: Option<String>,
     pub penciller: Option<String>,
@@ -54,20 +55,33 @@ pub fn parse_from_filename(file_name: &str) -> ParsedMetadata {
 
     let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut issue_number: Option<String> = None;
+    let mut volume: Option<String> = None;
     let mut series_tokens: Vec<&str> = Vec::new();
 
     let tokens: Vec<&str> = collapsed.split_whitespace().collect();
-    for (idx, &tok) in tokens.iter().enumerate() {
-        let is_last_two = idx + 2 >= tokens.len();
+    let mut ti = 0;
+    while ti < tokens.len() {
+        let tok = tokens[ti];
+        let is_last_two = ti + 2 >= tokens.len();
+        let lower = tok.to_ascii_lowercase();
+        if volume.is_none()
+            && (lower == "vol" || lower == "vol." || lower == "volume")
+            && ti + 1 < tokens.len()
+            && tokens[ti + 1].chars().all(|c| c.is_ascii_digit())
+        {
+            volume = Some(tokens[ti + 1].to_string());
+            ti += 2;
+            continue;
+        }
         if issue_number.is_none() {
             if let Some(rest) = tok.strip_prefix('#') {
                 if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '.') {
                     issue_number = Some(rest.to_string());
+                    ti += 1;
                     continue;
                 }
             }
             if is_last_two {
-                let lower = tok.to_ascii_lowercase();
                 if let Some(rest) = lower
                     .strip_prefix("vol.")
                     .or_else(|| lower.strip_prefix("v"))
@@ -76,21 +90,24 @@ pub fn parse_from_filename(file_name: &str) -> ParsedMetadata {
                 {
                     if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '.') {
                         issue_number = Some(rest.to_string());
+                        ti += 1;
                         continue;
                     }
                 }
-                if idx > 0
-                    && idx + 1 == tokens.len()
+                if ti > 0
+                    && ti + 1 == tokens.len()
                     && tok.len() <= 5
                     && tok.chars().all(|c| c.is_ascii_digit() || c == '.')
                     && tok.chars().any(|c| c.is_ascii_digit())
                 {
                     issue_number = Some(tok.to_string());
+                    ti += 1;
                     continue;
                 }
             }
         }
         series_tokens.push(tok);
+        ti += 1;
     }
 
     let series_clean = series_tokens
@@ -121,6 +138,7 @@ pub fn parse_from_filename(file_name: &str) -> ParsedMetadata {
         title,
         series,
         issue_number,
+        volume,
         year,
         writer: None,
         penciller: None,
@@ -137,6 +155,7 @@ pub struct ComicInfoXml {
     pub title: Option<String>,
     pub series: Option<String>,
     pub issue_number: Option<String>,
+    pub volume: Option<String>,
     pub year: Option<i32>,
     pub writer: Option<String>,
     pub penciller: Option<String>,
@@ -175,6 +194,7 @@ pub fn parse_comic_info_xml(xml: &str) -> ComicInfoXml {
                     "title" if out.title.is_none() => out.title = Some(text),
                     "series" if out.series.is_none() => out.series = Some(text),
                     "number" if out.issue_number.is_none() => out.issue_number = Some(text),
+                    "volume" if out.volume.is_none() => out.volume = Some(text),
                     "year" if out.year.is_none() => {
                         if let Ok(y) = text.parse::<i32>() {
                             if (1900..=2100).contains(&y) {

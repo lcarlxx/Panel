@@ -103,6 +103,9 @@ pub fn scan_single_file(
             if let Some(n) = ci.issue_number {
                 merged.issue_number = Some(n);
             }
+            if let Some(v) = ci.volume {
+                merged.volume = Some(v);
+            }
             if let Some(t) = ci.title {
                 merged.title = t;
             }
@@ -157,7 +160,7 @@ pub fn scan_single_file(
         title: merged.title,
         series: merged.series,
         issue_number: merged.issue_number,
-        volume: None,
+        volume: merged.volume,
         year: merged.year,
         writer: merged.writer,
         penciller: merged.penciller,
