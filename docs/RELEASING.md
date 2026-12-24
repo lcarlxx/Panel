@@ -111,9 +111,9 @@ show a SmartScreen prompt on first install, while in-app updates remain verified
    - `latest.json` (the signed update manifest; NSIS is preferred via `updaterJsonPreferNsis: true`)
 6. Verifies `*.sig` files exist, and runs `signtool verify /pa` on each installer when signing is on.
 
-The release is created as a **draft** — review the assets, then publish it. The in-app updater only sees published releases (it polls `releases/latest/download/latest.json`).
+The release is **published directly** as the latest release (`releaseDraft: false`, `prerelease: false`). The in-app updater polls `releases/latest/download/latest.json` and immediately sees it.
 
-> Because the endpoint is `releases/latest/...`, a published release is immediately offered to every installed copy. Keep `releaseDraft: true` unless you intend to ship.
+> Because the endpoint is `releases/latest/...`, a published release is immediately offered to every installed copy. Set `releaseDraft: true` if you want manual review before publishing.
 
 ---
 

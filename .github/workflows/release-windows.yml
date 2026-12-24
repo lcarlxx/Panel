@@ -179,7 +179,7 @@ jobs:
             Settings -> Check for Updates, and never installs one without your approval.
 
             WebView2 is automatically bootstrapped if it is not already installed.
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
           uploadUpdaterJson: true
           uploadUpdaterSignatures: true
