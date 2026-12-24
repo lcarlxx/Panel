@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
 import type {
   AppSettings,
   BookmarkRecord,
@@ -107,14 +107,15 @@ export async function pickFolderDialog(): Promise<string | null> {
 }
 
 export async function pickSaveImagePath(defaultName: string): Promise<string | null> {
-  const selected = await save({
-    defaultPath: defaultName,
+  return invoke<string | null>("pick_save_file", {
+    title: "Save Page As",
+    defaultName,
+    defaultDir: null,
     filters: [
       { name: "PNG Image", extensions: ["png"] },
       { name: "JPEG Image", extensions: ["jpg", "jpeg"] },
     ],
   });
-  return typeof selected === "string" ? selected : null;
 }
 
 export async function addFolder(path: string): Promise<[FolderRecord, ScanReport]> {
@@ -498,11 +499,12 @@ export async function pickSaveTextPath(
   filterLabel: string,
 ): Promise<string | null> {
   if (!isTauriRuntime()) return null;
-  const selected = await save({
-    defaultPath: defaultName,
+  return invoke<string | null>("pick_save_file", {
+    title: "Save File As",
+    defaultName,
+    defaultDir: null,
     filters: [{ name: filterLabel, extensions: [ext] }],
   });
-  return typeof selected === "string" ? selected : null;
 }
 
 export async function saveTextFile(destPath: string, content: string): Promise<void> {

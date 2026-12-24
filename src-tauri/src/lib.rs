@@ -413,6 +413,7 @@ pub fn run() {
             commands::list_bookmarks,
             commands::add_bookmark,
             commands::remove_bookmark,
+            commands::pick_save_file,
             commands::save_page_as_image,
             commands::get_settings,
             commands::save_settings,

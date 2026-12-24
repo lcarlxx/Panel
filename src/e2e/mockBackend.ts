@@ -307,6 +307,8 @@ export async function handleCommand(
         writingMode: null,
       };
     }
+    case "pick_save_file":
+      return (args.defaultName as string | null) ?? "C:\\Comics\\saved-page.png";
     case "save_page_as_image":
       return null;
 

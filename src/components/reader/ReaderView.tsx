@@ -842,14 +842,19 @@ export function ReaderView({
   const handleSaveCurrentPage = useCallback(async () => {
     if (isTextDoc || !isTauriRuntime()) return;
     try {
-      const safeStem = comic.title.replace(/[^a-z0-9_-]+/gi, "_");
+      const safeStem =
+        comic.title
+          .replace(/[^a-z0-9_-]+/gi, "_")
+          .replace(/_+/g, "_")
+          .replace(/^_|_$/g, "")
+          .slice(0, 80) || "page";
       const defaultName = `${safeStem}_page_${String(currentPage + 1).padStart(3, "0")}.png`;
       const dest = await pickSaveImagePath(defaultName);
       if (!dest) return;
       await savePageAsImage(comic.id, currentPage, dest);
       onNotify(translate(lang, "savePageSuccess", { path: dest }));
     } catch (err) {
-      onNotify(String(err));
+      onNotify(`Save failed: ${String(err)}`);
     }
   }, [comic.id, comic.title, currentPage, isTextDoc, lang, onNotify]);
 
@@ -2847,7 +2852,7 @@ export function ReaderView({
 
       {nextIssue && onOpenNextIssue && totalPages > 1 && currentPage >= totalPages - 1 && (
         <div
-          className="next-issue-card"
+          className={`next-issue-card${hudVisible ? " hud-visible" : ""}`}
           role="region"
           aria-label={translate(lang, "nextIssueTitle")}
           onPointerDown={(e) => e.stopPropagation()}

@@ -3,6 +3,7 @@
 //! Keep all OS-specific code isolated here so Linux and macOS targets can be
 //! added cleanly in later releases.
 
+pub mod dialog;
 pub mod ocr;
 pub mod ocr_external;
 

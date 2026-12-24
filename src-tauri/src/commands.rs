@@ -9,6 +9,7 @@ use crate::library::ocr_jobs::{OcrJobManager, OcrJobStatus};
 use crate::library::scanner::{self, ScanReport};
 use crate::library::watcher::LibraryWatcher;
 use crate::logging;
+use crate::platform::dialog::SaveDialogFilter;
 use crate::platform::normalize_fs_path;
 use image::ImageFormat;
 use parking_lot::Mutex;
@@ -16,7 +17,7 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 pub struct AppState {
     pub db: Arc<LibraryDb>,
@@ -578,6 +579,120 @@ pub fn remove_bookmark(
         .map_err(|e| e.to_string())
 }
 
+/// Opens a native Save As dialog with explicit error reporting and logging.
+/// On Windows uses `IFileSaveDialog` directly so COM/Win32 errors are never silently dropped.
+#[tauri::command]
+pub async fn pick_save_file(
+    window: tauri::Window,
+    app: AppHandle,
+    title: Option<String>,
+    default_name: Option<String>,
+    default_dir: Option<String>,
+    filters: Vec<SaveDialogFilter>,
+) -> Result<Option<String>, String> {
+    let resolved_dir = default_dir
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .or_else(|| app.path().picture_dir().ok().filter(|p| p.is_dir()))
+        .or_else(|| app.path().download_dir().ok().filter(|p| p.is_dir()));
+
+    #[cfg(target_os = "windows")]
+    {
+        let parent_hwnd = window.hwnd().ok().map(|h| h.0 as isize);
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            crate::platform::dialog::pick_save_file(
+                parent_hwnd,
+                title,
+                default_name,
+                resolved_dir,
+                filters,
+            )
+        })
+        .await
+        .map_err(|e| format!("save dialog task failed: {e}"))??;
+
+        match picked {
+            Some(path) => {
+                let s = path.to_string_lossy().into_owned();
+                log::info!("Save dialog selected: {s}");
+                Ok(Some(s))
+            }
+            None => {
+                log::info!("Save dialog cancelled by user");
+                Ok(None)
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        let _ = window;
+        let mut builder = app.dialog().file().set_parent(&window);
+        if let Some(t) = title {
+            builder = builder.set_title(t);
+        }
+        if let Some(dir) = resolved_dir {
+            builder = builder.set_directory(dir);
+        }
+        if let Some(name) = default_name {
+            builder =
+                builder.set_file_name(crate::platform::dialog::sanitize_default_filename(&name));
+        }
+        for filter in filters {
+            let exts: Vec<&str> = filter.extensions.iter().map(String::as_str).collect();
+            builder = builder.add_filter(filter.name, &exts);
+        }
+        let path = tauri::async_runtime::spawn_blocking(move || builder.blocking_save_file())
+            .await
+            .map_err(|e| format!("save dialog task failed: {e}"))?;
+        Ok(path
+            .and_then(|fp| fp.into_path().ok())
+            .map(|p| normalize_fs_path(&p).to_string_lossy().into_owned()))
+    }
+}
+
+fn save_image_bytes_to_path(bytes: &[u8], mime_type: &str, dest_path: &str) -> Result<(), String> {
+    if dest_path.trim().is_empty() {
+        return Err("Destination path cannot be empty.".to_string());
+    }
+    let dest = normalize_fs_path(Path::new(dest_path));
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| format!("failed to create directory: {e}"))?;
+    }
+
+    let ext = dest
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_else(|| "png".to_string());
+
+    let target_format = match ext.as_str() {
+        "jpg" | "jpeg" => ImageFormat::Jpeg,
+        _ => ImageFormat::Png,
+    };
+
+    // Fast path: if raw bytes already match requested format, write directly
+    let already_matches = (target_format == ImageFormat::Png && mime_type == "image/png")
+        || (target_format == ImageFormat::Jpeg && mime_type == "image/jpeg");
+
+    if already_matches {
+        std::fs::write(&dest, bytes).map_err(|e| format!("failed to write image: {e}"))?;
+    } else {
+        let img = formats::security::decode_image_safely(bytes).map_err(|e| e.to_string())?;
+        match target_format {
+            ImageFormat::Jpeg => img
+                .to_rgb8()
+                .save_with_format(&dest, ImageFormat::Jpeg)
+                .map_err(|e| format!("failed to encode JPEG: {e}"))?,
+            _ => img
+                .save_with_format(&dest, ImageFormat::Png)
+                .map_err(|e| format!("failed to encode PNG: {e}"))?,
+        }
+    }
+    Ok(())
+}
+
 /// Saves the current comic/PDF page as PNG or JPEG to the user-chosen destination path.
 #[tauri::command]
 pub async fn save_page_as_image(
@@ -593,47 +708,26 @@ pub async fn save_page_as_image(
         .ok_or_else(|| "Comic not found.".to_string())?;
 
     let cache = Arc::clone(&state.cache);
-    let dest = PathBuf::from(&dest_path);
+    let dest_for_log = dest_path.clone();
 
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let page = cache
             .get_or_decode_image_page(&comic, page_index, Some(2400))
             .map_err(|e| e.to_string())?;
-
-        let ext = dest
-            .extension()
-            .and_then(|s| s.to_str())
-            .map(|s| s.to_ascii_lowercase())
-            .unwrap_or_else(|| "png".to_string());
-
-        let target_format = match ext.as_str() {
-            "jpg" | "jpeg" => ImageFormat::Jpeg,
-            _ => ImageFormat::Png,
-        };
-
-        // Fast path: if raw bytes already match requested format, write directly
-        let already_matches = (target_format == ImageFormat::Png && page.mime_type == "image/png")
-            || (target_format == ImageFormat::Jpeg && page.mime_type == "image/jpeg");
-
-        if already_matches {
-            std::fs::write(&dest, page.bytes.as_slice()).map_err(|e| e.to_string())?;
-        } else {
-            let img =
-                formats::security::decode_image_safely(&page.bytes).map_err(|e| e.to_string())?;
-            match target_format {
-                ImageFormat::Jpeg => img
-                    .to_rgb8()
-                    .save_with_format(&dest, ImageFormat::Jpeg)
-                    .map_err(|e| e.to_string())?,
-                _ => img
-                    .save_with_format(&dest, ImageFormat::Png)
-                    .map_err(|e| e.to_string())?,
-            }
-        }
-        Ok(())
+        save_image_bytes_to_path(page.bytes.as_slice(), &page.mime_type, &dest_path)
     })
     .await
-    .map_err(|e| format!("save worker failed: {e}"))?
+    .map_err(|e| format!("save worker failed: {e}"))?;
+
+    match &result {
+        Ok(()) => log::info!("Saved comic {comic_id} page {page_index} to {dest_for_log}"),
+        Err(err) => {
+            log::error!(
+                "Failed to save comic {comic_id} page {page_index} to {dest_for_log}: {err}"
+            )
+        }
+    }
+    result
 }
 
 #[tauri::command]
@@ -1091,14 +1185,20 @@ pub fn set_reader_pref(
 
 #[tauri::command]
 pub fn save_text_file(dest_path: String, content: String) -> Result<(), String> {
-    let dest = PathBuf::from(&dest_path);
-    if dest.as_os_str().is_empty() {
+    if dest_path.trim().is_empty() {
         return Err("Destination path cannot be empty.".to_string());
     }
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let dest = normalize_fs_path(Path::new(&dest_path));
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            log::error!("Failed to create parent dir {}: {e}", parent.display());
+            e.to_string()
+        })?;
     }
-    std::fs::write(&dest, content.as_bytes()).map_err(|e| e.to_string())
+    std::fs::write(&dest, content.as_bytes()).map_err(|e| {
+        log::error!("Failed to write text file {}: {e}", dest.display());
+        e.to_string()
+    })
 }
 
 #[tauri::command]
@@ -1126,7 +1226,71 @@ pub fn get_reading_stats(
 
 #[cfg(test)]
 mod tests {
-    use super::validate_external_url;
+    use super::{save_image_bytes_to_path, save_text_file, validate_external_url};
+    use image::{ImageFormat, Rgba, RgbaImage};
+    use std::io::Cursor;
+
+    fn sample_rgba_png() -> Vec<u8> {
+        let img = RgbaImage::from_pixel(16, 16, Rgba([220, 40, 60, 128]));
+        let mut out = Cursor::new(Vec::new());
+        img.write_to(&mut out, ImageFormat::Png)
+            .expect("encode png");
+        out.into_inner()
+    }
+
+    fn sample_rgb_jpeg() -> Vec<u8> {
+        let img = RgbaImage::from_pixel(16, 16, Rgba([40, 120, 220, 255]));
+        let mut out = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .to_rgb8()
+            .write_to(&mut out, ImageFormat::Jpeg)
+            .expect("encode jpeg");
+        out.into_inner()
+    }
+
+    #[test]
+    fn saves_and_converts_page_images() {
+        let dir = std::env::temp_dir().join(format!("panel_save_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let png_bytes = sample_rgba_png();
+        let jpg_bytes = sample_rgb_jpeg();
+
+        let p_png = dir.join("nested").join("out.png");
+        save_image_bytes_to_path(&png_bytes, "image/png", &p_png.to_string_lossy())
+            .expect("png->png");
+        assert!(p_png.exists());
+
+        let p_jpg = dir.join("out_from_rgba.jpg");
+        save_image_bytes_to_path(&png_bytes, "image/png", &p_jpg.to_string_lossy())
+            .expect("rgba png->jpg");
+        assert!(p_jpg.exists());
+
+        let p_png_from_jpg = dir.join("out_from_jpg.png");
+        save_image_bytes_to_path(&jpg_bytes, "image/jpeg", &p_png_from_jpg.to_string_lossy())
+            .expect("jpg->png");
+        assert!(p_png_from_jpg.exists());
+
+        let p_no_ext = dir.join("no_ext");
+        save_image_bytes_to_path(&jpg_bytes, "image/jpeg", &p_no_ext.to_string_lossy())
+            .expect("missing ext defaults to png");
+        assert!(p_no_ext.exists());
+
+        assert!(save_image_bytes_to_path(&png_bytes, "image/png", "   ").is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_text_file_handles_empty_parent_and_nested_dir() {
+        let dir = std::env::temp_dir().join(format!("panel_savetxt_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let nested = dir.join("sub").join("notes.md");
+        save_text_file(nested.to_string_lossy().into_owned(), "# Notes".into())
+            .expect("nested save_text_file");
+        assert_eq!(std::fs::read_to_string(&nested).expect("read"), "# Notes");
+        assert!(save_text_file("   ".into(), "x".into()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn validates_safe_https_urls() {
