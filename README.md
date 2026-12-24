@@ -156,12 +156,12 @@ See [`NOTICE`](./NOTICE) for a full list of every direct dependency and its lice
 
 ## Screenshots
 
-All screenshots below are captured directly from the **Panel v0.6.0** UI in the default **Print Comic (`#111111`)** theme.
+All screenshots below are captured directly from the live **Panel v0.5.0** Windows desktop app in the default **Print Comic (`#111111`)** theme.
 
 ### Library — Grid View
 ![Panel Library Grid View](./docs/screenshots/library-grid.png)
 
-- **Top bar:** Live search (`Search titles or series...`), **Grid / Longbox** view switcher, **+ Add Folder**, **Rescan**, **GetComics ↗** shortcut, and **Settings**.
+- **Top bar:** Title and item count, live search (`Search titles or series...`), **Grid / Longbox** view switcher, **+ Add Folder**, **Rescan**, optional **GetComics ↗** shortcut, and **Settings**.
 - **Filter & sort row:** Reading-status filters (`All`, `Unread`, `Reading`, `Completed`, `Errors`, `Missing`), sort selector (`Name`, etc.), and ascending/descending direction toggle.
 - **Collections & Reading Arcs strips:** Create or click custom collections (e.g., `Ben 10 (4)`) for instant filtering, and expand the collapsible **Reading Arcs** timeline strip to order issues across folders.
 - **Cover cards:** Display issue title, parsed issue number, year, page count or reading position (`15/30`, `102/144`), and inline reading-progress bars tinted with each cover's WCAG-safe spot color (or monochrome accent when no saturated color is present).
