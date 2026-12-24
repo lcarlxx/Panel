@@ -18,6 +18,21 @@ use std::sync::Arc;
 use tauri::http::{header, Response, StatusCode};
 use tauri::{Emitter, Manager};
 
+fn decode_cli_path_arg(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim().trim_matches('"');
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return None;
+    }
+    if let Ok(url) = reqwest::Url::parse(trimmed) {
+        if url.scheme() == "file" {
+            if let Ok(p) = url.to_file_path() {
+                return Some(platform::normalize_fs_path(&p));
+            }
+        }
+    }
+    Some(platform::normalize_fs_path(std::path::Path::new(trimmed)))
+}
+
 fn extract_openable_args<I, S>(args: I) -> Vec<String>
 where
     I: IntoIterator<Item = S>,
@@ -25,8 +40,11 @@ where
 {
     args.into_iter()
         .skip(1)
-        .map(|s| s.as_ref().to_string())
-        .filter(|arg| !arg.starts_with('-') && PathBuf::from(arg).exists())
+        .filter_map(|s| decode_cli_path_arg(s.as_ref()))
+        .filter(|path| {
+            path.exists() && (path.is_dir() || formats::ComicFormat::from_path(path).is_some())
+        })
+        .map(|path| path.to_string_lossy().into_owned())
         .collect()
 }
 
@@ -477,6 +495,68 @@ mod tests {
         let args = vec!["panel.exe", "--minimized", "-v", "nonexistent_file.cbz"];
         let found = extract_openable_args(args);
         assert!(found.is_empty());
+    }
+
+    #[test]
+    fn opens_spaces_unicode_and_ignores_zip_args() {
+        let dir = std::env::temp_dir().join(format!("panel_open_test_{}", std::process::id()));
+        let sub = dir.join("My Comics 日本語 Café");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&sub).expect("mkdir");
+
+        let cbz = sub.join("Issue #1 (Spécial).cbz");
+        std::fs::write(&cbz, b"stub").expect("write cbz");
+        let zip_file = sub.join("archive.zip");
+        std::fs::write(&zip_file, b"stub").expect("write zip");
+
+        let quoted = format!("\"{}\"", cbz.to_string_lossy());
+        let file_uri = reqwest::Url::from_file_path(&cbz)
+            .expect("file url")
+            .to_string();
+        let args = vec![
+            "panel.exe".to_string(),
+            "--flag".to_string(),
+            zip_file.to_string_lossy().into_owned(),
+            quoted,
+            file_uri,
+        ];
+        let found = extract_openable_args(args);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0], cbz.to_string_lossy().as_ref());
+        assert_eq!(found[1], cbz.to_string_lossy().as_ref());
+
+        // External file must be scannable with folder_id = None and retain progress
+        let db = crate::db::LibraryDb::open_in_memory().expect("db");
+        let rec = db
+            .upsert_comic_from_scan(&crate::db::ScannedComicInput {
+                folder_id: None,
+                path: cbz.to_string_lossy().into_owned(),
+                file_name: "Issue #1 (Spécial).cbz".into(),
+                format: "cbz".into(),
+                file_size: 4,
+                modified_time: 10,
+                content_hash: "ext_hash".into(),
+                title: "Issue #1".into(),
+                series: None,
+                issue_number: None,
+                volume: None,
+                year: None,
+                writer: None,
+                penciller: None,
+                summary: None,
+                page_count: 10,
+                reading_direction: "ltr".into(),
+                error_message: None,
+            })
+            .expect("insert ext");
+        assert!(rec.folder_id.is_none());
+        assert!(db.list_folders().expect("folders").is_empty());
+        let prog = db
+            .update_reading_progress(rec.id, 6, Some(10))
+            .expect("progress");
+        assert_eq!(prog.current_page, 6);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

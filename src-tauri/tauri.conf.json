@@ -70,12 +70,6 @@
         "mimeType": "application/x-cba"
       },
       {
-        "ext": ["pdf"],
-        "name": "PDF Document",
-        "description": "Portable Document Format",
-        "mimeType": "application/pdf"
-      },
-      {
         "ext": ["epub"],
         "name": "EPUB Book",
         "description": "Electronic Publication",
