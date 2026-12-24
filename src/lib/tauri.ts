@@ -162,6 +162,19 @@ export async function findDuplicates(): Promise<DuplicateGroup[]> {
   return invoke("find_duplicates");
 }
 
+export async function listAmbiguousRelinks(): Promise<
+  Array<{ contentHash: string; fileSize: number; newPath: string; candidates: ComicRecord[] }>
+> {
+  return invoke("list_ambiguous_relinks");
+}
+
+export async function resolveRelink(
+  missingComicId: number,
+  newComicId: number,
+): Promise<ComicRecord> {
+  return invoke("resolve_relink", { missingComicId, newComicId });
+}
+
 export async function queueThumbnails(comicIds: number[]): Promise<void> {
   if (comicIds.length === 0) return;
   return invoke("queue_thumbnails", { comicIds });

@@ -357,6 +357,28 @@ pub fn find_duplicates(state: State<'_, AppState>) -> Result<Vec<DuplicateGroup>
     state.db.find_duplicate_groups().map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub fn list_ambiguous_relinks(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::db::AmbiguousRelinkGroup>, String> {
+    state.db.list_ambiguous_relinks().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn resolve_relink(
+    missing_comic_id: i64,
+    new_comic_id: i64,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ComicRecord, String> {
+    let updated = state
+        .db
+        .resolve_relink(missing_comic_id, new_comic_id)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("panel://library-updated", ());
+    Ok(updated)
+}
+
 /// Queues progressive background thumbnail generation for the requested comic IDs.
 /// Emits `panel://thumbnail-ready` as each thumbnail finishes without blocking the UI.
 #[tauri::command]

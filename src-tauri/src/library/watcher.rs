@@ -81,28 +81,42 @@ impl LibraryWatcher {
                         .collect();
 
                     let mut changed = false;
+                    // Process removals BEFORE additions so live renames/moves inside watched
+                    // folders mark the old path missing first and relink by content_hash.
+                    let (mut missing_paths, mut existing_paths) = (Vec::new(), Vec::new());
                     for path in ready {
                         pending.remove(&path);
                         let normalized = normalize_fs_path(&path);
+                        if normalized.exists() {
+                            existing_paths.push(normalized);
+                        } else {
+                            missing_paths.push(normalized);
+                        }
+                    }
+
+                    if !missing_paths.is_empty() || !existing_paths.is_empty() {
                         // Invalidate archive handle/index caches whenever a file changes or disappears
                         formats::clear_archive_caches();
-                        if normalized.exists() {
-                            // Prefer the longest (most specific) matching watched folder for nested/overlapping roots
-                            let folder_id = folders_snapshot
-                                .iter()
-                                .filter(|(_, root)| normalized.starts_with(root))
-                                .max_by_key(|(_, root)| root.as_os_str().len())
-                                .map(|(id, _)| *id);
-                            if scanner::scan_single_file(&db, folder_id, &normalized, &pdfium_dirs)
-                                .is_ok()
-                            {
-                                changed = true;
-                            }
-                        } else {
-                            let path_str = normalized.to_string_lossy().into_owned();
-                            if db.mark_comic_missing_by_path(&path_str).is_ok() {
-                                changed = true;
-                            }
+                    }
+
+                    for normalized in missing_paths {
+                        let path_str = normalized.to_string_lossy().into_owned();
+                        if db.mark_comic_missing_by_path(&path_str).is_ok() {
+                            changed = true;
+                        }
+                    }
+
+                    for normalized in existing_paths {
+                        // Prefer the longest (most specific) matching watched folder for nested/overlapping roots
+                        let folder_id = folders_snapshot
+                            .iter()
+                            .filter(|(_, root)| normalized.starts_with(root))
+                            .max_by_key(|(_, root)| root.as_os_str().len())
+                            .map(|(id, _)| *id);
+                        if scanner::scan_single_file(&db, folder_id, &normalized, &pdfium_dirs)
+                            .is_ok()
+                        {
+                            changed = true;
                         }
                     }
 

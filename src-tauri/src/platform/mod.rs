@@ -27,6 +27,38 @@ pub fn normalize_fs_path(path: &std::path::Path) -> std::path::PathBuf {
     }
 }
 
+/// Win32 file attribute flags indicating an unhydrated cloud-only placeholder (e.g. OneDrive).
+pub const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
+pub const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
+pub const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+
+/// Returns `true` when the raw Windows file attribute mask represents a cloud-only stub
+/// whose contents should NOT be read/hashed (avoids triggering forced downloads).
+pub fn is_cloud_placeholder_attrs(attrs: u32) -> bool {
+    (attrs
+        & (FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))
+        != 0
+}
+
+/// Returns `true` if `path` is a cloud-only placeholder (e.g., OneDrive Files On-Demand).
+/// Uses metadata only and never reads file contents or triggers hydration.
+pub fn is_cloud_placeholder(path: &std::path::Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::MetadataExt;
+        std::fs::symlink_metadata(path)
+            .map(|m| is_cloud_placeholder_attrs(m.file_attributes()))
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// Apply OS-specific window defaults (e.g., Windows dark title bar / DPI readiness).
 pub fn configure_main_window(_app: &AppHandle) {
     // High-DPI awareness is enabled by default in Tauri 2 on Windows via the
@@ -35,8 +67,25 @@ pub fn configure_main_window(_app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_fs_path;
+    use super::{
+        is_cloud_placeholder_attrs, normalize_fs_path, FILE_ATTRIBUTE_OFFLINE,
+        FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    };
     use std::path::Path;
+
+    #[test]
+    fn detects_cloud_only_file_attributes() {
+        assert!(!is_cloud_placeholder_attrs(0));
+        assert!(!is_cloud_placeholder_attrs(0x20)); // FILE_ATTRIBUTE_ARCHIVE
+        assert!(is_cloud_placeholder_attrs(FILE_ATTRIBUTE_OFFLINE));
+        assert!(is_cloud_placeholder_attrs(FILE_ATTRIBUTE_RECALL_ON_OPEN));
+        assert!(is_cloud_placeholder_attrs(
+            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+        ));
+        assert!(is_cloud_placeholder_attrs(
+            0x20 | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+        ));
+    }
 
     #[test]
     fn preserves_unicode_paths() {

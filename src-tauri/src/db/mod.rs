@@ -243,16 +243,17 @@ impl LibraryDb {
                     title = CASE WHEN title_manual = 1 THEN title ELSE ?7 END,
                     series = CASE WHEN metadata_source = 'online' AND series IS NOT NULL THEN series ELSE ?8 END,
                     issue_number = CASE WHEN metadata_source = 'online' AND issue_number IS NOT NULL THEN issue_number ELSE ?9 END,
-                    year = CASE WHEN metadata_source = 'online' AND year IS NOT NULL THEN year ELSE ?10 END,
-                    writer = CASE WHEN metadata_source = 'online' AND writer IS NOT NULL THEN writer ELSE ?11 END,
-                    penciller = CASE WHEN metadata_source = 'online' AND penciller IS NOT NULL THEN penciller ELSE ?12 END,
-                    summary = CASE WHEN metadata_source = 'online' AND summary IS NOT NULL THEN summary ELSE ?13 END,
-                    page_count = CASE WHEN ?14 > 0 THEN ?14 ELSE page_count END,
-                    reading_direction = ?15,
+                    volume = COALESCE(?10, volume),
+                    year = CASE WHEN metadata_source = 'online' AND year IS NOT NULL THEN year ELSE ?11 END,
+                    writer = CASE WHEN metadata_source = 'online' AND writer IS NOT NULL THEN writer ELSE ?12 END,
+                    penciller = CASE WHEN metadata_source = 'online' AND penciller IS NOT NULL THEN penciller ELSE ?13 END,
+                    summary = CASE WHEN metadata_source = 'online' AND summary IS NOT NULL THEN summary ELSE ?14 END,
+                    page_count = CASE WHEN ?15 > 0 THEN ?15 ELSE page_count END,
+                    reading_direction = ?16,
                     is_missing = 0,
-                    error_message = ?16,
-                    updated_at = ?17
-                WHERE id = ?18"#,
+                    error_message = ?17,
+                    updated_at = ?18
+                WHERE id = ?19"#,
                 params![
                     input.folder_id,
                     input.file_name,
@@ -263,6 +264,7 @@ impl LibraryDb {
                     input.title,
                     input.series,
                     input.issue_number,
+                    input.volume,
                     input.year,
                     input.writer,
                     input.penciller,
@@ -276,14 +278,27 @@ impl LibraryDb {
             )?;
             id
         } else {
-            // 2. Check for a missing comic with identical content_hash to re-link
+            // 2. Check missing comics with identical content_hash AND file_size.
+            //    Auto-relink ONLY when there is a single unambiguous match (count == 1).
             let relink_id: Option<i64> = if !input.content_hash.is_empty() {
-                conn.query_row(
-                    "SELECT id FROM comics WHERE content_hash = ?1 AND is_missing = 1 ORDER BY updated_at DESC LIMIT 1",
-                    params![input.content_hash],
-                    |r| r.get(0),
-                )
-                .optional()?
+                let mut stmt = conn.prepare(
+                    "SELECT id FROM comics WHERE content_hash = ?1 AND file_size = ?2 AND is_missing = 1 ORDER BY updated_at DESC",
+                )?;
+                let matches: Vec<i64> = stmt
+                    .query_map(params![input.content_hash, input.file_size], |r| r.get(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                if matches.len() == 1 {
+                    Some(matches[0])
+                } else {
+                    if matches.len() > 1 {
+                        log::warn!(
+                            "Ambiguous relink for {} ({} missing comics share hash/size); leaving unlinked for manual choice",
+                            input.path,
+                            matches.len()
+                        );
+                    }
+                    None
+                }
             } else {
                 None
             };
@@ -300,15 +315,16 @@ impl LibraryDb {
                         title = CASE WHEN title_manual = 1 THEN title ELSE ?7 END,
                         series = CASE WHEN metadata_source = 'online' AND series IS NOT NULL THEN series ELSE ?8 END,
                         issue_number = CASE WHEN metadata_source = 'online' AND issue_number IS NOT NULL THEN issue_number ELSE ?9 END,
-                        year = CASE WHEN metadata_source = 'online' AND year IS NOT NULL THEN year ELSE ?10 END,
-                        writer = COALESCE(CASE WHEN metadata_source = 'online' THEN writer ELSE ?11 END, writer),
-                        penciller = COALESCE(CASE WHEN metadata_source = 'online' THEN penciller ELSE ?12 END, penciller),
-                        summary = COALESCE(CASE WHEN metadata_source = 'online' THEN summary ELSE ?13 END, summary),
-                        page_count = CASE WHEN ?14 > 0 THEN ?14 ELSE page_count END,
+                        volume = COALESCE(?10, volume),
+                        year = CASE WHEN metadata_source = 'online' AND year IS NOT NULL THEN year ELSE ?11 END,
+                        writer = COALESCE(CASE WHEN metadata_source = 'online' THEN writer ELSE ?12 END, writer),
+                        penciller = COALESCE(CASE WHEN metadata_source = 'online' THEN penciller ELSE ?13 END, penciller),
+                        summary = COALESCE(CASE WHEN metadata_source = 'online' THEN summary ELSE ?14 END, summary),
+                        page_count = CASE WHEN ?15 > 0 THEN ?15 ELSE page_count END,
                         is_missing = 0,
-                        error_message = ?15,
-                        updated_at = ?16
-                    WHERE id = ?17"#,
+                        error_message = ?16,
+                        updated_at = ?17
+                    WHERE id = ?18"#,
                     params![
                         input.folder_id,
                         input.path,
@@ -319,6 +335,7 @@ impl LibraryDb {
                         input.title,
                         input.series,
                         input.issue_number,
+                        input.volume,
                         input.year,
                         input.writer,
                         input.penciller,
@@ -334,16 +351,16 @@ impl LibraryDb {
                 conn.execute(
                     r#"INSERT INTO comics (
                         folder_id, path, file_name, format, file_size, modified_time,
-                        content_hash, title, series, issue_number, year,
+                        content_hash, title, series, issue_number, volume, year,
                         writer, penciller, summary, page_count,
                         current_page, read_status, reading_direction, is_missing,
                         error_message, added_at, updated_at
                     ) VALUES (
                         ?1, ?2, ?3, ?4, ?5, ?6,
-                        ?7, ?8, ?9, ?10, ?11,
-                        ?12, ?13, ?14, ?15,
-                        0, 'unread', ?16, 0,
-                        ?17, ?18, ?18
+                        ?7, ?8, ?9, ?10, ?11, ?12,
+                        ?13, ?14, ?15, ?16,
+                        0, 'unread', ?17, 0,
+                        ?18, ?19, ?19
                     )"#,
                     params![
                         input.folder_id,
@@ -356,6 +373,7 @@ impl LibraryDb {
                         input.title,
                         input.series,
                         input.issue_number,
+                        input.volume,
                         input.year,
                         input.writer,
                         input.penciller,
@@ -417,6 +435,111 @@ impl LibraryDb {
             params![now, path],
         )?;
         Ok(())
+    }
+
+    /// Returns groups where a present (non-missing) comic matches 2+ missing comics
+    /// by `(content_hash, file_size)`, so the user can manually choose which record to relink.
+    pub fn list_ambiguous_relinks(&self) -> Result<Vec<AmbiguousRelinkGroup>, DbError> {
+        let conn = self.conn.lock();
+        let mut present_stmt = conn.prepare(
+            "SELECT DISTINCT content_hash, file_size, path FROM comics
+             WHERE is_missing = 0 AND content_hash != ''",
+        )?;
+        let present: Vec<(String, i64, String)> = present_stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(present_stmt);
+
+        let mut out = Vec::new();
+        for (hash, size, new_path) in present {
+            let mut stmt = conn.prepare(&format!(
+                "{SELECT_COMIC} WHERE content_hash = ?1 AND file_size = ?2 AND is_missing = 1 ORDER BY updated_at DESC"
+            ))?;
+            let candidates: Vec<ComicRecord> = stmt
+                .query_map(params![hash, size], map_comic)?
+                .collect::<Result<Vec<_>, _>>()?;
+            if candidates.len() >= 2 {
+                out.push(AmbiguousRelinkGroup {
+                    content_hash: hash,
+                    file_size: size,
+                    new_path,
+                    candidates,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Manually relinks a missing comic record to a newly discovered file record
+    /// (preserving all progress, bookmarks, tags, collections, arcs, highlights, and settings).
+    pub fn resolve_relink(
+        &self,
+        missing_comic_id: i64,
+        new_comic_id: i64,
+    ) -> Result<ComicRecord, DbError> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        let (new_folder_id, new_path, new_file_name, new_format, new_size, new_mtime, new_hash): (
+            Option<i64>,
+            String,
+            String,
+            String,
+            i64,
+            i64,
+            String,
+        ) = tx.query_row(
+            "SELECT folder_id, path, file_name, format, file_size, modified_time, content_hash
+             FROM comics WHERE id = ?1",
+            params![new_comic_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )?;
+
+        if missing_comic_id != new_comic_id {
+            tx.execute("DELETE FROM comics WHERE id = ?1", params![new_comic_id])?;
+        }
+        let now = Utc::now().timestamp();
+        tx.execute(
+            "UPDATE comics SET
+                folder_id = COALESCE(?1, folder_id),
+                path = ?2,
+                file_name = ?3,
+                format = ?4,
+                file_size = ?5,
+                modified_time = ?6,
+                content_hash = ?7,
+                is_missing = 0,
+                error_message = NULL,
+                updated_at = ?8
+             WHERE id = ?9",
+            params![
+                new_folder_id,
+                new_path,
+                new_file_name,
+                new_format,
+                new_size,
+                new_mtime,
+                new_hash,
+                now,
+                missing_comic_id
+            ],
+        )?;
+        let updated = tx.query_row(
+            &format!("{SELECT_COMIC} WHERE id = ?1"),
+            params![missing_comic_id],
+            map_comic,
+        )?;
+        tx.commit()?;
+        Ok(updated)
     }
 
     /// Removes a comic record from the library database only (never deletes the file on disk).
@@ -846,6 +969,12 @@ impl LibraryDb {
 /// Computes a fast, collision-resistant content fingerprint (SHA-256 over file length
 /// plus head, middle, and tail 64 KiB windows, or full content for files <= 256 KiB).
 pub fn compute_fast_content_hash(path: &Path) -> Result<String, DbError> {
+    if crate::platform::is_cloud_placeholder(path) {
+        return Err(DbError::Io(std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            "cloud-only placeholder; skipping download",
+        )));
+    }
     const WINDOW: u64 = 64 * 1024;
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
@@ -886,7 +1015,7 @@ pub(crate) const SELECT_COMIC: &str = r#"SELECT
     comics.series, comics.issue_number, comics.year, comics.writer, comics.penciller,
     comics.summary, comics.page_count, comics.current_page, comics.read_status,
     comics.reading_direction, comics.is_missing, comics.error_message,
-    comics.cover_accent, comics.added_at, comics.last_read_at, comics.spread_offset
+    comics.cover_accent, comics.added_at, comics.last_read_at, comics.spread_offset, comics.volume
 FROM comics"#;
 
 fn map_folder(row: &Row<'_>) -> Result<FolderRecord, rusqlite::Error> {
@@ -925,6 +1054,7 @@ pub(crate) fn map_comic(row: &Row<'_>) -> Result<ComicRecord, rusqlite::Error> {
         added_at: row.get(22)?,
         last_read_at: row.get(23)?,
         spread_offset: row.get::<_, i64>(24).unwrap_or(0) != 0,
+        volume: row.get(25).unwrap_or(None),
     })
 }
 
@@ -948,6 +1078,7 @@ mod tests {
             title: title.to_string(),
             series: Some("Test Series".to_string()),
             issue_number: Some("1".to_string()),
+            volume: None,
             year: Some(2024),
             writer: None,
             penciller: None,
@@ -961,7 +1092,7 @@ mod tests {
     #[test]
     fn runs_migrations_and_persists_progress_across_moves() {
         let db = LibraryDb::open_in_memory().expect("open memory db");
-        assert_eq!(db.schema_version().expect("version"), 4);
+        assert_eq!(db.schema_version().expect("version"), 5);
 
         let folder = db.add_folder(r"C:\Comics").expect("add folder");
         let comic = db

@@ -620,6 +620,7 @@ mod tests {
             title: name.to_string(),
             series: Some("X-Men".to_string()),
             issue_number: Some("1".to_string()),
+            volume: None,
             year: Some(1980),
             writer: Some("Chris Claremont".to_string()),
             penciller: Some("John Byrne".to_string()),
@@ -635,7 +636,7 @@ mod tests {
     #[test]
     fn manages_tags_collections_arcs_panels_ticks_and_text_search() {
         let db = LibraryDb::open_in_memory().expect("db");
-        assert_eq!(db.schema_version().expect("v"), 4);
+        assert_eq!(db.schema_version().expect("v"), 5);
 
         let folder = db.add_folder(r"C:\Comics").expect("folder");
         let c1 = insert_sample(&db, folder.id, "issue1.cbz", "h1");

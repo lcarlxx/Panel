@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 4;
+pub const CURRENT_SCHEMA_VERSION: i32 = 5;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS folders (
@@ -188,6 +188,17 @@ CREATE TABLE IF NOT EXISTS reading_sessions (
 CREATE INDEX IF NOT EXISTS idx_reading_sessions_day ON reading_sessions(day_key);
 "#;
 
+const MIGRATION_V5: &str = r#"
+ALTER TABLE comics ADD COLUMN volume TEXT;
+
+CREATE TABLE IF NOT EXISTS series_display_presets (
+    series_key TEXT PRIMARY KEY,
+    cleanup_preset TEXT NOT NULL DEFAULT 'off',
+    cleanup_intensity REAL NOT NULL DEFAULT 0.0,
+    updated_at INTEGER NOT NULL
+);
+"#;
+
 pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     let mut version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -220,6 +231,14 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         let tx = conn.transaction()?;
         tx.execute_batch(MIGRATION_V4)?;
         tx.pragma_update(None, "user_version", 4)?;
+        tx.commit()?;
+        version = 4;
+    }
+
+    if version < 5 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V5)?;
+        tx.pragma_update(None, "user_version", 5)?;
         tx.commit()?;
     }
 

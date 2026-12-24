@@ -42,6 +42,7 @@ export interface ComicRecord {
   title: string;
   series: string | null;
   issueNumber: string | null;
+  volume?: string | null;
   year: number | null;
   writer: string | null;
   penciller: string | null;

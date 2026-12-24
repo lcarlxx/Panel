@@ -120,10 +120,10 @@ fn step3_schema_v2_to_v4_migration_and_reopen_idempotency() {
     let db_path = dir.join("panel.db");
     create_v2_database(&db_path);
 
-    // First open: migrates v2 -> v3 -> v4
+    // First open: migrates v2 -> v3 -> v4 -> v5
     {
-        let db = LibraryDb::open(&db_path).expect("open & migrate v2->v4");
-        assert_eq!(db.schema_version().expect("ver"), 4);
+        let db = LibraryDb::open(&db_path).expect("open & migrate v2->v5");
+        assert_eq!(db.schema_version().expect("ver"), 5);
 
         let comics = db.list_comics(&LibraryQuery::default()).expect("comics");
         assert_eq!(comics.len(), 1);
@@ -170,10 +170,10 @@ fn step3_schema_v2_to_v4_migration_and_reopen_idempotency() {
         .expect("insert epub highlight after migration");
     }
 
-    // Second open: must stay v4 with all records intact and zero duplicates
+    // Second open: must stay v5 with all records intact and zero duplicates
     {
-        let db = LibraryDb::open(&db_path).expect("reopen v4");
-        assert_eq!(db.schema_version().expect("ver"), 4);
+        let db = LibraryDb::open(&db_path).expect("reopen v5");
+        assert_eq!(db.schema_version().expect("ver"), 5);
         let comics = db.list_comics(&LibraryQuery::default()).expect("comics");
         assert_eq!(comics.len(), 1);
         assert_eq!(comics[0].current_page, 7);
@@ -206,6 +206,7 @@ fn step4_audit_backup_v1_export_and_restore() {
             title: "Book 1".into(),
             series: Some("Series A".into()),
             issue_number: Some("1".into()),
+            volume: Some("2".into()),
             year: Some(2025),
             writer: None,
             penciller: None,
@@ -245,22 +246,57 @@ fn step4_audit_backup_v1_export_and_restore() {
     src.save_settings(&s).expect("save settings");
 
     let exported = src.export_backup_json().expect("export");
-    println!(
-        "BACKUP_V1_CONTAINS_API_KEY={}",
-        exported.contains("SECRET_TEST_KEY_999")
-    );
-    println!("BACKUP_V1_HAS_TAGS={}", exported.contains("Classic"));
-    println!("BACKUP_V1_HAS_COLLECTIONS={}", exported.contains("Best"));
-    println!("BACKUP_V1_HAS_ARCS={}", exported.contains("Read Next"));
+    // Backup v2 must NOT expose API keys and MUST include tags/collections/arcs/progress/highlights
+    assert!(!exported.contains("SECRET_TEST_KEY_999"));
+    assert!(exported.contains("Classic"));
+    assert!(exported.contains("Best"));
+    assert!(exported.contains("Read Next"));
+    assert!(exported.contains("hash_book_1"));
 
-    // Import into empty DB
+    // Import into a DB that already has the matching comic file (different id/path) and its own API key
     let dst = LibraryDb::open_in_memory().expect("dst");
-    let restored1 = dst.import_backup_json(&exported).expect("import 1");
-    let restored2 = dst.import_backup_json(&exported).expect("import 2");
-    println!("BACKUP_V1_RESTORED_1={restored1} RESTORED_2={restored2}");
+    let mut dst_s = dst.get_settings().expect("dst settings init");
+    dst_s.comicvine_api_key = "KEEP_MY_LOCAL_KEY".into();
+    dst.save_settings(&dst_s).expect("save dst settings");
+    let dst_c = dst
+        .upsert_comic_from_scan(&ScannedComicInput {
+            folder_id: None,
+            path: r"D:\Moved\book_renamed.epub".into(),
+            file_name: "book_renamed.epub".into(),
+            format: "epub".into(),
+            file_size: 500,
+            modified_time: 99,
+            content_hash: "hash_book_1".into(),
+            title: "book_renamed".into(),
+            series: None,
+            issue_number: None,
+            volume: None,
+            year: None,
+            writer: None,
+            penciller: None,
+            summary: None,
+            page_count: 10,
+            reading_direction: "ltr".into(),
+            error_message: None,
+        })
+        .expect("insert dst comic");
 
-    // Settings, presets, prefs restored; no duplicate presets on second import
-    assert_eq!(dst.get_settings().expect("dst settings").theme, "light");
+    dst.import_backup_json(&exported).expect("import 1");
+    dst.import_backup_json(&exported).expect("import 2");
+
+    // Verify full state restored without duplicates AND local API key preserved
+    let reloaded_settings = dst.get_settings().expect("dst settings");
+    assert_eq!(reloaded_settings.theme, "light");
+    assert_eq!(reloaded_settings.comicvine_api_key, "KEEP_MY_LOCAL_KEY");
+    let reloaded_c = dst.get_comic(dst_c.id).expect("get").expect("exists");
+    assert_eq!(reloaded_c.current_page, 4);
+    assert_eq!(reloaded_c.read_status, "reading");
+    assert_eq!(reloaded_c.volume.as_deref(), Some("2"));
+    assert_eq!(dst.list_bookmarks(dst_c.id).expect("bm").len(), 1);
+    assert_eq!(dst.list_tags().expect("tags").len(), 1);
+    assert_eq!(dst.list_collections().expect("cols").len(), 1);
+    assert_eq!(dst.list_arcs().expect("arcs").len(), 1);
+    assert_eq!(dst.list_epub_highlights(dst_c.id).expect("hl").len(), 1);
     assert_eq!(dst.list_epub_presets().expect("presets").len(), 1);
     assert_eq!(
         dst.get_reader_pref("showProgressRing").expect("pref"),
@@ -269,8 +305,67 @@ fn step4_audit_backup_v1_export_and_restore() {
 
     // Malformed & truncated JSON must fail without wiping existing settings
     assert!(dst
-        .import_backup_json("{\"version\":1,\"settingsJson\":")
+        .import_backup_json("{\"version\":2,\"settingsJson\":")
         .is_err());
     assert!(dst.import_backup_json("not json").is_err());
     assert_eq!(dst.get_settings().expect("after bad import").theme, "light");
+}
+
+#[test]
+fn ambiguous_relink_never_auto_links_and_manual_resolve_preserves_state() {
+    let db = LibraryDb::open_in_memory().expect("db");
+    let folder = db.add_folder(r"C:\QA").expect("folder");
+    let mk = |path: &str, title: &str| ScannedComicInput {
+        folder_id: Some(folder.id),
+        path: path.into(),
+        file_name: path.rsplit('\\').next().unwrap_or("a.cbz").into(),
+        format: "cbz".into(),
+        file_size: 2048,
+        modified_time: 100,
+        content_hash: "identical_hash".into(),
+        title: title.into(),
+        series: Some("Twins".into()),
+        issue_number: Some("1".into()),
+        volume: None,
+        year: Some(2024),
+        writer: None,
+        penciller: None,
+        summary: None,
+        page_count: 20,
+        reading_direction: "ltr".into(),
+        error_message: None,
+    };
+    let c1 = db
+        .upsert_comic_from_scan(&mk(r"C:\QA\copy1.cbz", "Copy 1"))
+        .expect("c1");
+    let c2 = db
+        .upsert_comic_from_scan(&mk(r"C:\QA\copy2.cbz", "Copy 2"))
+        .expect("c2");
+    db.update_reading_progress(c1.id, 12, Some(20)).expect("p1");
+    db.add_bookmark(c1.id, 12, Some("Keep me")).expect("bm1");
+
+    // Both vanish -> marked missing (never deleted!)
+    db.mark_missing_comics_in_folder(folder.id, &std::collections::HashSet::new())
+        .expect("mark missing");
+    assert!(db.get_comic(c1.id).expect("g").expect("e").is_missing);
+    assert!(db.get_comic(c2.id).expect("g").expect("e").is_missing);
+
+    // One reappears at a new path -> must NOT silently auto-link either missing record
+    let new_rec = db
+        .upsert_comic_from_scan(&mk(r"C:\QA\moved.cbz", "Moved"))
+        .expect("moved");
+    assert_ne!(new_rec.id, c1.id);
+    assert_ne!(new_rec.id, c2.id);
+
+    let amb = db.list_ambiguous_relinks().expect("amb");
+    assert_eq!(amb.len(), 1);
+    assert_eq!(amb[0].candidates.len(), 2);
+
+    // User manually chooses c1 -> preserves c1's progress & bookmark and cleans up temp row
+    let resolved = db.resolve_relink(c1.id, new_rec.id).expect("resolve");
+    assert_eq!(resolved.id, c1.id);
+    assert!(!resolved.is_missing);
+    assert_eq!(resolved.current_page, 12);
+    assert_eq!(db.list_bookmarks(c1.id).expect("bms").len(), 1);
+    assert!(db.get_comic(new_rec.id).expect("gone").is_none());
 }

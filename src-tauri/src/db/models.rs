@@ -23,6 +23,8 @@ pub struct ComicRecord {
     pub title: String,
     pub series: Option<String>,
     pub issue_number: Option<String>,
+    #[serde(default)]
+    pub volume: Option<String>,
     pub year: Option<i32>,
     pub writer: Option<String>,
     pub penciller: Option<String>,
@@ -52,6 +54,7 @@ pub struct ScannedComicInput {
     pub title: String,
     pub series: Option<String>,
     pub issue_number: Option<String>,
+    pub volume: Option<String>,
     pub year: Option<i32>,
     pub writer: Option<String>,
     pub penciller: Option<String>,
@@ -265,4 +268,22 @@ pub struct CropMarginsDto {
     pub right: f64,
     pub bottom: f64,
     pub left: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesDisplayPresetRecord {
+    pub series_key: String,
+    pub cleanup_preset: String,
+    pub cleanup_intensity: f64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AmbiguousRelinkGroup {
+    pub content_hash: String,
+    pub file_size: i64,
+    pub new_path: String,
+    pub candidates: Vec<ComicRecord>,
 }

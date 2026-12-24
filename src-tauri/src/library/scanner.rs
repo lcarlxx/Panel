@@ -55,6 +55,15 @@ pub fn scan_single_file(
     let (file_size, modified_time) = file_size_and_mtime(&normalized)
         .ok_or_else(|| format!("File not accessible: {path_str}"))?;
 
+    // Never force cloud-only placeholders (e.g. OneDrive Files On-Demand) to download.
+    if crate::platform::is_cloud_placeholder(&normalized) {
+        if let Ok(Some(existing)) = db.get_comic_by_path(&path_str) {
+            log::info!("Skipping cloud-only placeholder (already indexed): {path_str}");
+            return Ok((existing, true));
+        }
+        return Err("Cloud-only placeholder (not downloaded locally)".to_string());
+    }
+
     // Fast path: unchanged file already indexed cleanly
     if let Ok(Some(existing)) = db.get_comic_by_path(&path_str) {
         if !existing.is_missing
@@ -148,6 +157,7 @@ pub fn scan_single_file(
         title: merged.title,
         series: merged.series,
         issue_number: merged.issue_number,
+        volume: None,
         year: merged.year,
         writer: merged.writer,
         penciller: merged.penciller,
@@ -182,7 +192,11 @@ pub fn scan_folder(
         return Ok(report);
     }
 
+    // Two-pass reconcile: discover all files first and mark vanished files missing BEFORE
+    // scanning new paths, so files moved/renamed inside the folder relink cleanly without
+    // creating duplicate rows.
     let mut seen_paths: HashSet<String> = HashSet::new();
+    let mut discovered: Vec<PathBuf> = Vec::new();
 
     for entry in WalkDir::new(folder_path)
         .follow_links(false)
@@ -197,10 +211,17 @@ pub fn scan_folder(
             continue;
         }
 
-        report.scanned_files += 1;
         let normalized = normalize_fs_path(path);
         seen_paths.insert(normalized.to_string_lossy().into_owned());
+        discovered.push(normalized);
+    }
 
+    report.marked_missing = db
+        .mark_missing_comics_in_folder(folder_id, &seen_paths)
+        .map_err(|e| e.to_string())?;
+
+    for normalized in discovered {
+        report.scanned_files += 1;
         match scan_single_file(db, Some(folder_id), &normalized, pdfium_dirs) {
             Ok((rec, skipped)) => {
                 if skipped {
@@ -219,9 +240,6 @@ pub fn scan_folder(
         }
     }
 
-    report.marked_missing = db
-        .mark_missing_comics_in_folder(folder_id, &seen_paths)
-        .map_err(|e| e.to_string())?;
     let _ = db.touch_folder_scanned(folder_id);
 
     Ok(report)

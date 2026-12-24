@@ -5,7 +5,10 @@
 //! - Offline reading statistics & streak tracking
 //! - Local single-file JSON backup/restore (non-destructive merge)
 
-use crate::db::{DbError, EpubHighlightRecord, EpubPresetRecord, LibraryDb, ReadingStatsRecord};
+use crate::db::{
+    DbError, EpubHighlightRecord, EpubPresetRecord, LibraryDb, ReadingStatsRecord,
+    SeriesDisplayPresetRecord,
+};
 use chrono::{Duration, Local, Utc};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -13,14 +16,88 @@ use std::collections::HashSet;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct BackupComicState {
+    content_hash: String,
+    file_size: i64,
+    current_page: i64,
+    read_status: String,
+    last_read_at: Option<i64>,
+    spread_offset: bool,
+    reading_direction: String,
+    #[serde(default)]
+    title_manual: bool,
+    title: Option<String>,
+    series: Option<String>,
+    issue_number: Option<String>,
+    volume: Option<String>,
+    year: Option<i32>,
+    writer: Option<String>,
+    penciller: Option<String>,
+    summary: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupHighlight {
+    id: String,
+    #[serde(default)]
+    comic_id: i64,
+    #[serde(default)]
+    content_hash: String,
+    chapter_index: i64,
+    chapter_title: String,
+    text: String,
+    color: String,
+    note: String,
+    created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupCollection {
+    name: String,
+    description: Option<String>,
+    comic_hashes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupArc {
+    name: String,
+    description: Option<String>,
+    ordered_comic_hashes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct BackupPayload {
     version: i32,
     exported_at: i64,
     settings_json: Option<String>,
-    epub_highlights: Vec<EpubHighlightRecord>,
+    #[serde(default)]
+    comic_states: Vec<BackupComicState>,
+    #[serde(default)]
+    tags: Vec<(String, Vec<String>)>,
+    #[serde(default)]
+    collections: Vec<BackupCollection>,
+    #[serde(default)]
+    reading_arcs: Vec<BackupArc>,
+    #[serde(default)]
+    epub_highlights: Vec<BackupHighlight>,
+    #[serde(default)]
     epub_presets: Vec<EpubPresetRecord>,
+    #[serde(default)]
     reader_prefs: Vec<(String, String)>,
+    #[serde(default)]
     bookmarks: Vec<(String, i64, Option<String>)>,
+    #[serde(default)]
+    series_display_presets: Vec<SeriesDisplayPresetRecord>,
+}
+
+fn redact_settings_api_key(raw_json: &str) -> Result<String, DbError> {
+    let mut parsed = crate::db::parse_settings_resilient(raw_json);
+    parsed.comicvine_api_key.clear();
+    Ok(serde_json::to_string(&parsed)?)
 }
 
 impl LibraryDb {
@@ -282,28 +359,129 @@ impl LibraryDb {
 
     pub fn export_backup_json(&self) -> Result<String, DbError> {
         let conn = self.conn.lock();
-        let settings_json: Option<String> = conn
+        let raw_settings: Option<String> = conn
             .query_row(
                 "SELECT value_json FROM settings WHERE key = 'app_settings'",
                 [],
                 |r| r.get(0),
             )
             .optional()?;
+        // Never expose API keys inside exported backup JSON.
+        let settings_json = match raw_settings {
+            Some(ref s) => Some(redact_settings_api_key(s)?),
+            None => None,
+        };
+
+        let mut cs_stmt = conn.prepare(
+            "SELECT content_hash, file_size, current_page, read_status, last_read_at,
+                    spread_offset, reading_direction, title_manual, title,
+                    series, issue_number, volume, year, writer, penciller, summary
+             FROM comics WHERE content_hash != ''",
+        )?;
+        let comic_states = cs_stmt
+            .query_map([], |row| {
+                let is_manual = row.get::<_, i64>(7).unwrap_or(0) != 0;
+                Ok(BackupComicState {
+                    content_hash: row.get(0)?,
+                    file_size: row.get(1)?,
+                    current_page: row.get(2)?,
+                    read_status: row.get(3)?,
+                    last_read_at: row.get(4)?,
+                    spread_offset: row.get::<_, i64>(5).unwrap_or(0) != 0,
+                    reading_direction: row.get(6)?,
+                    title_manual: is_manual,
+                    title: if is_manual { Some(row.get(8)?) } else { None },
+                    series: row.get(9)?,
+                    issue_number: row.get(10)?,
+                    volume: row.get(11).unwrap_or(None),
+                    year: row.get(12)?,
+                    writer: row.get(13)?,
+                    penciller: row.get(14)?,
+                    summary: row.get(15)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut tag_stmt = conn.prepare("SELECT id, name FROM tags ORDER BY name ASC")?;
+        let tag_rows: Vec<(i64, String)> = tag_stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut tags = Vec::with_capacity(tag_rows.len());
+        for (tid, tname) in tag_rows {
+            let mut h_stmt = conn.prepare(
+                "SELECT DISTINCT c.content_hash FROM comic_tags ct
+                 JOIN comics c ON c.id = ct.comic_id
+                 WHERE ct.tag_id = ?1 AND c.content_hash != ''",
+            )?;
+            let hashes = h_stmt
+                .query_map(params![tid], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            tags.push((tname, hashes));
+        }
+
+        let mut col_stmt =
+            conn.prepare("SELECT id, name, description FROM collections ORDER BY name ASC")?;
+        let col_rows: Vec<(i64, String, Option<String>)> = col_stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut collections = Vec::with_capacity(col_rows.len());
+        for (col_id, name, description) in col_rows {
+            let mut h_stmt = conn.prepare(
+                "SELECT DISTINCT c.content_hash FROM collection_comics cc
+                 JOIN comics c ON c.id = cc.comic_id
+                 WHERE cc.collection_id = ?1 AND c.content_hash != ''",
+            )?;
+            let comic_hashes = h_stmt
+                .query_map(params![col_id], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            collections.push(BackupCollection {
+                name,
+                description,
+                comic_hashes,
+            });
+        }
+
+        let mut arc_stmt =
+            conn.prepare("SELECT id, name, description FROM reading_arcs ORDER BY name ASC")?;
+        let arc_rows: Vec<(i64, String, Option<String>)> = arc_stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut reading_arcs = Vec::with_capacity(arc_rows.len());
+        for (arc_id, name, description) in arc_rows {
+            let mut h_stmt = conn.prepare(
+                "SELECT c.content_hash FROM arc_items ai
+                 JOIN comics c ON c.id = ai.comic_id
+                 WHERE ai.arc_id = ?1 AND c.content_hash != ''
+                 ORDER BY ai.position ASC",
+            )?;
+            let ordered_comic_hashes = h_stmt
+                .query_map(params![arc_id], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            reading_arcs.push(BackupArc {
+                name,
+                description,
+                ordered_comic_hashes,
+            });
+        }
 
         let mut hl_stmt = conn.prepare(
-            "SELECT id, comic_id, chapter_index, chapter_title, text, color, note, created_at FROM epub_highlights",
+            "SELECT h.id, h.comic_id, c.content_hash, h.chapter_index, h.chapter_title,
+                    h.text, h.color, h.note, h.created_at
+             FROM epub_highlights h
+             JOIN comics c ON c.id = h.comic_id",
         )?;
         let epub_highlights = hl_stmt
             .query_map([], |row| {
-                Ok(EpubHighlightRecord {
+                Ok(BackupHighlight {
                     id: row.get(0)?,
                     comic_id: row.get(1)?,
-                    chapter_index: row.get(2)?,
-                    chapter_title: row.get(3)?,
-                    text: row.get(4)?,
-                    color: row.get(5)?,
-                    note: row.get(6)?,
-                    created_at: row.get(7)?,
+                    content_hash: row.get(2)?,
+                    chapter_index: row.get(3)?,
+                    chapter_title: row.get(4)?,
+                    text: row.get(5)?,
+                    color: row.get(6)?,
+                    note: row.get(7)?,
+                    created_at: row.get(8)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -330,7 +508,8 @@ impl LibraryDb {
 
         let mut bm_stmt = conn.prepare(
             "SELECT c.content_hash, b.page_index, b.label
-             FROM bookmarks b JOIN comics c ON c.id = b.comic_id",
+             FROM bookmarks b JOIN comics c ON c.id = b.comic_id
+             WHERE c.content_hash != ''",
         )?;
         let bookmarks = bm_stmt
             .query_map([], |row| {
@@ -342,28 +521,71 @@ impl LibraryDb {
             })?
             .collect::<Result<Vec<_>, _>>()?;
 
+        let mut sp_stmt = conn.prepare(
+            "SELECT series_key, cleanup_preset, cleanup_intensity, updated_at
+             FROM series_display_presets",
+        )?;
+        let series_display_presets = sp_stmt
+            .query_map([], |row| {
+                Ok(SeriesDisplayPresetRecord {
+                    series_key: row.get(0)?,
+                    cleanup_preset: row.get(1)?,
+                    cleanup_intensity: row.get(2)?,
+                    updated_at: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
         let payload = BackupPayload {
-            version: 1,
+            version: 2,
             exported_at: Utc::now().timestamp_millis(),
             settings_json,
+            comic_states,
+            tags,
+            collections,
+            reading_arcs,
             epub_highlights,
             epub_presets,
             reader_prefs,
             bookmarks,
+            series_display_presets,
         };
         Ok(serde_json::to_string_pretty(&payload)?)
     }
 
     pub fn import_backup_json(&self, json: &str) -> Result<usize, DbError> {
         let payload: BackupPayload = serde_json::from_str(json)?;
+        if payload.version != 1 && payload.version != 2 {
+            return Err(DbError::Sql(rusqlite::Error::InvalidParameterName(
+                format!("Unsupported backup version: {}", payload.version),
+            )));
+        }
+
         let mut restored = 0usize;
         let now = Utc::now().timestamp_millis();
-        let conn = self.conn.lock();
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
 
         if let Some(settings_json) = payload.settings_json {
-            let parsed = crate::db::parse_settings_resilient(&settings_json);
+            let mut parsed = crate::db::parse_settings_resilient(&settings_json);
+            // Preserve the user's existing local API key when importing a redacted backup.
+            if parsed.comicvine_api_key.is_empty() {
+                if let Ok(Some(existing_raw)) = tx
+                    .query_row(
+                        "SELECT value_json FROM settings WHERE key = 'app_settings'",
+                        [],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                {
+                    let existing = crate::db::parse_settings_resilient(&existing_raw);
+                    if !existing.comicvine_api_key.is_empty() {
+                        parsed.comicvine_api_key = existing.comicvine_api_key;
+                    }
+                }
+            }
             let sanitized = serde_json::to_string(&parsed)?;
-            conn.execute(
+            tx.execute(
                 "INSERT INTO settings (key, value_json, updated_at)
                  VALUES ('app_settings', ?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
@@ -372,8 +594,184 @@ impl LibraryDb {
             restored += 1;
         }
 
+        for st in payload.comic_states {
+            let matched: Vec<i64> = {
+                let mut stmt =
+                    tx.prepare("SELECT id FROM comics WHERE content_hash = ?1 AND file_size = ?2")?;
+                let rows = stmt
+                    .query_map(params![st.content_hash, st.file_size], |r| r.get(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                rows
+            };
+            if matched.len() == 1 {
+                let cid = matched[0];
+                tx.execute(
+                    "UPDATE comics SET
+                        current_page = MAX(current_page, ?1),
+                        read_status = CASE
+                            WHEN read_status = 'completed' OR ?2 = 'completed' THEN 'completed'
+                            WHEN ?2 = 'reading' THEN 'reading'
+                            ELSE read_status
+                        END,
+                        last_read_at = COALESCE(MAX(COALESCE(last_read_at, 0), COALESCE(?3, 0)), last_read_at),
+                        spread_offset = ?4,
+                        reading_direction = ?5,
+                        title = CASE WHEN ?6 = 1 AND ?7 IS NOT NULL THEN ?7 ELSE title END,
+                        title_manual = CASE WHEN ?6 = 1 THEN 1 ELSE title_manual END,
+                        series = COALESCE(?8, series),
+                        issue_number = COALESCE(?9, issue_number),
+                        volume = COALESCE(?10, volume),
+                        year = COALESCE(?11, year),
+                        writer = COALESCE(?12, writer),
+                        penciller = COALESCE(?13, penciller),
+                        summary = COALESCE(?14, summary),
+                        updated_at = ?15
+                     WHERE id = ?16",
+                    params![
+                        st.current_page,
+                        st.read_status,
+                        st.last_read_at,
+                        i64::from(st.spread_offset),
+                        st.reading_direction,
+                        i64::from(st.title_manual),
+                        st.title,
+                        st.series,
+                        st.issue_number,
+                        st.volume,
+                        st.year,
+                        st.writer,
+                        st.penciller,
+                        st.summary,
+                        now,
+                        cid,
+                    ],
+                )?;
+                restored += 1;
+            }
+        }
+
+        for (tag_name, hashes) in payload.tags {
+            let trimmed = tag_name.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let existing_tag: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM tags WHERE LOWER(TRIM(name)) = LOWER(TRIM(?1)) LIMIT 1",
+                    params![trimmed],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let tag_id = match existing_tag {
+                Some(id) => id,
+                None => {
+                    tx.execute("INSERT INTO tags (name) VALUES (?1)", params![trimmed])?;
+                    tx.last_insert_rowid()
+                }
+            };
+            for hash in hashes {
+                let ids: Vec<i64> = {
+                    let mut stmt = tx.prepare("SELECT id FROM comics WHERE content_hash = ?1")?;
+                    let rows = stmt
+                        .query_map(params![hash], |r| r.get(0))?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    rows
+                };
+                if ids.len() == 1 {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO comic_tags (comic_id, tag_id) VALUES (?1, ?2)",
+                        params![ids[0], tag_id],
+                    )?;
+                    restored += 1;
+                }
+            }
+        }
+
+        for col in payload.collections {
+            let trimmed = col.name.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let existing_col: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM collections WHERE LOWER(TRIM(name)) = LOWER(TRIM(?1)) LIMIT 1",
+                    params![trimmed],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let col_id = match existing_col {
+                Some(id) => id,
+                None => {
+                    tx.execute(
+                        "INSERT INTO collections (name, description, created_at) VALUES (?1, ?2, ?3)",
+                        params![trimmed, col.description, now],
+                    )?;
+                    tx.last_insert_rowid()
+                }
+            };
+            for hash in col.comic_hashes {
+                let ids: Vec<i64> = {
+                    let mut stmt = tx.prepare("SELECT id FROM comics WHERE content_hash = ?1")?;
+                    let rows = stmt
+                        .query_map(params![hash], |r| r.get(0))?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    rows
+                };
+                if ids.len() == 1 {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO collection_comics (collection_id, comic_id, added_at) VALUES (?1, ?2, ?3)",
+                        params![col_id, ids[0], now],
+                    )?;
+                    restored += 1;
+                }
+            }
+        }
+
+        for arc in payload.reading_arcs {
+            let trimmed = arc.name.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let existing_arc: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM reading_arcs WHERE LOWER(TRIM(name)) = LOWER(TRIM(?1)) LIMIT 1",
+                    params![trimmed],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let arc_id = match existing_arc {
+                Some(id) => id,
+                None => {
+                    tx.execute(
+                        "INSERT INTO reading_arcs (name, description, created_at) VALUES (?1, ?2, ?3)",
+                        params![trimmed, arc.description, now],
+                    )?;
+                    tx.last_insert_rowid()
+                }
+            };
+            let mut pos = 0i64;
+            for hash in arc.ordered_comic_hashes {
+                let ids: Vec<i64> = {
+                    let mut stmt = tx.prepare("SELECT id FROM comics WHERE content_hash = ?1")?;
+                    let rows = stmt
+                        .query_map(params![hash], |r| r.get(0))?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    rows
+                };
+                if ids.len() == 1 {
+                    tx.execute(
+                        "INSERT INTO arc_items (arc_id, comic_id, position) VALUES (?1, ?2, ?3)
+                         ON CONFLICT(arc_id, comic_id) DO UPDATE SET position = excluded.position",
+                        params![arc_id, ids[0], pos],
+                    )?;
+                    pos += 1;
+                    restored += 1;
+                }
+            }
+        }
+
         for preset in payload.epub_presets {
-            conn.execute(
+            tx.execute(
                 "INSERT INTO epub_presets (id, name, settings_json, updated_at)
                  VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(id) DO UPDATE SET
@@ -391,7 +789,7 @@ impl LibraryDb {
         }
 
         for (k, v) in payload.reader_prefs {
-            conn.execute(
+            tx.execute(
                 "INSERT INTO reader_prefs (key, value_json, updated_at)
                  VALUES (?1, ?2, ?3)
                  ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
@@ -401,15 +799,29 @@ impl LibraryDb {
         }
 
         for hl in payload.epub_highlights {
-            let exists: Option<i64> = conn
-                .query_row(
+            let target_comic_id: Option<i64> = if !hl.content_hash.is_empty() {
+                let ids: Vec<i64> = {
+                    let mut stmt = tx.prepare("SELECT id FROM comics WHERE content_hash = ?1")?;
+                    let rows = stmt
+                        .query_map(params![hl.content_hash], |r| r.get(0))?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    rows
+                };
+                if ids.len() == 1 {
+                    Some(ids[0])
+                } else {
+                    None
+                }
+            } else {
+                tx.query_row(
                     "SELECT id FROM comics WHERE id = ?1",
                     params![hl.comic_id],
                     |r| r.get(0),
                 )
-                .optional()?;
-            if exists.is_some() {
-                conn.execute(
+                .optional()?
+            };
+            if let Some(comic_id) = target_comic_id {
+                tx.execute(
                     "INSERT INTO epub_highlights (id, comic_id, chapter_index, chapter_title, text, color, note, created_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                      ON CONFLICT(id) DO UPDATE SET
@@ -417,7 +829,7 @@ impl LibraryDb {
                          color = excluded.color",
                     params![
                         hl.id,
-                        hl.comic_id,
+                        comic_id,
                         hl.chapter_index,
                         hl.chapter_title,
                         hl.text,
@@ -431,25 +843,88 @@ impl LibraryDb {
         }
 
         for (hash, page_index, label) in payload.bookmarks {
-            if let Ok(Some(comic_id)) = conn
-                .query_row(
-                    "SELECT id FROM comics WHERE content_hash = ?1 LIMIT 1",
-                    params![hash],
-                    |r| r.get::<_, i64>(0),
-                )
-                .optional()
-            {
-                conn.execute(
+            let ids: Vec<i64> = {
+                let mut stmt = tx.prepare("SELECT id FROM comics WHERE content_hash = ?1")?;
+                let rows = stmt
+                    .query_map(params![hash], |r| r.get(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                rows
+            };
+            if ids.len() == 1 {
+                tx.execute(
                     "INSERT INTO bookmarks (comic_id, page_index, label, created_at)
                      VALUES (?1, ?2, ?3, ?4)
                      ON CONFLICT(comic_id, page_index) DO NOTHING",
-                    params![comic_id, page_index, label, now],
+                    params![ids[0], page_index, label, now],
                 )?;
                 restored += 1;
             }
         }
 
+        for sp in payload.series_display_presets {
+            tx.execute(
+                "INSERT INTO series_display_presets (series_key, cleanup_preset, cleanup_intensity, updated_at)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(series_key) DO UPDATE SET
+                     cleanup_preset = excluded.cleanup_preset,
+                     cleanup_intensity = excluded.cleanup_intensity,
+                     updated_at = excluded.updated_at",
+                params![
+                    sp.series_key,
+                    sp.cleanup_preset,
+                    sp.cleanup_intensity,
+                    sp.updated_at
+                ],
+            )?;
+            restored += 1;
+        }
+
+        tx.commit()?;
         Ok(restored)
+    }
+
+    pub fn get_series_display_preset(
+        &self,
+        series_key: &str,
+    ) -> Result<Option<SeriesDisplayPresetRecord>, DbError> {
+        let conn = self.conn.lock();
+        let rec = conn
+            .query_row(
+                "SELECT series_key, cleanup_preset, cleanup_intensity, updated_at
+                 FROM series_display_presets WHERE series_key = ?1",
+                params![series_key],
+                |row| {
+                    Ok(SeriesDisplayPresetRecord {
+                        series_key: row.get(0)?,
+                        cleanup_preset: row.get(1)?,
+                        cleanup_intensity: row.get(2)?,
+                        updated_at: row.get(3)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(rec)
+    }
+
+    pub fn set_series_display_preset(
+        &self,
+        series_key: &str,
+        cleanup_preset: &str,
+        cleanup_intensity: f64,
+    ) -> Result<(), DbError> {
+        let now = Utc::now().timestamp_millis();
+        let clamped = cleanup_intensity.clamp(0.0, 1.0);
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO series_display_presets (series_key, cleanup_preset, cleanup_intensity, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(series_key) DO UPDATE SET
+                 cleanup_preset = excluded.cleanup_preset,
+                 cleanup_intensity = excluded.cleanup_intensity,
+                 updated_at = excluded.updated_at",
+            params![series_key, cleanup_preset, clamped, now],
+        )?;
+        Ok(())
     }
 }
 
@@ -470,6 +945,7 @@ mod tests {
             title: title.into(),
             series: Some(series.into()),
             issue_number: Some("1".into()),
+            volume: None,
             year: Some(2025),
             writer: None,
             penciller: None,

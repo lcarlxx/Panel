@@ -404,6 +404,8 @@ pub fn run() {
             commands::get_comic,
             commands::remove_comic_entry,
             commands::find_duplicates,
+            commands::list_ambiguous_relinks,
+            commands::resolve_relink,
             commands::queue_thumbnails,
             commands::get_page_metadata,
             commands::get_text_chapter,
