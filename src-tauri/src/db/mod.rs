@@ -15,6 +15,21 @@ use thiserror::Error;
 
 pub use models::*;
 
+pub(crate) fn is_path_under_root(path: &str, root: &str) -> bool {
+    let norm_path = path.replace('\\', "/");
+    let norm_root = root.replace('\\', "/");
+    let root_trimmed = norm_root.trim_end_matches('/');
+    if root_trimmed.is_empty() {
+        return norm_path.starts_with('/');
+    }
+    if norm_path == root_trimmed {
+        return true;
+    }
+    norm_path
+        .strip_prefix(root_trimmed)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
 pub(crate) fn escape_like_pattern(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 4);
     for ch in raw.chars() {
@@ -170,10 +185,9 @@ impl LibraryDb {
         };
 
         for (comic_id, comic_path) in affected_comics {
-            let cpath = Path::new(&comic_path);
             let fallback = other_folders
                 .iter()
-                .filter(|(_, root)| cpath.starts_with(Path::new(root)))
+                .filter(|(_, root)| is_path_under_root(&comic_path, root))
                 .max_by_key(|(_, root)| root.len())
                 .map(|(id, _)| *id);
             if let Some(new_folder_id) = fallback {
@@ -1269,6 +1283,27 @@ mod tests {
         db.remove_folder(f1.id).expect("rm f1");
         let survivor = db.get_comic(c1.id).expect("get").expect("still exists");
         assert_eq!(survivor.folder_id, Some(f2.id));
+
+        assert!(is_path_under_root(
+            r"C:\QA\Comics\Sub\hero.cbz",
+            r"C:\QA\Comics\Sub"
+        ));
+        assert!(is_path_under_root(
+            r"C:\QA\Comics\Sub\hero.cbz",
+            r"C:\QA\Comics\Sub\"
+        ));
+        assert!(!is_path_under_root(
+            r"C:\QA\Comics2\hero.cbz",
+            r"C:\QA\Comics"
+        ));
+        assert!(is_path_under_root(
+            "/home/user/comics/a.cbz",
+            "/home/user/comics"
+        ));
+        assert!(!is_path_under_root(
+            "/home/user/comics2/a.cbz",
+            "/home/user/comics"
+        ));
     }
 
     #[test]

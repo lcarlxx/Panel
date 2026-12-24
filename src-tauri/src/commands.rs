@@ -649,7 +649,6 @@ pub async fn pick_save_file(
     #[cfg(not(target_os = "windows"))]
     {
         use tauri_plugin_dialog::DialogExt;
-        let _ = window;
         let mut builder = app.dialog().file().set_parent(&window);
         if let Some(t) = title {
             builder = builder.set_title(t);

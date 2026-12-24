@@ -153,7 +153,7 @@ fn redact_log_line(line: &str) -> String {
             }
             let seg = out[start..j].trim_end();
             let trimmed_len = seg.len();
-            if let Some(file_name) = Path::new(seg).file_name().and_then(|s| s.to_str()) {
+            if let Some(file_name) = seg.rsplit(['\\', '/']).find(|s| !s.is_empty()) {
                 result.push_str("<path>/");
                 result.push_str(file_name);
             } else {
@@ -181,7 +181,7 @@ fn redact_log_line(line: &str) -> String {
             }
             let seg = out[start..j].trim_end();
             let trimmed_len = seg.len();
-            if let Some(file_name) = Path::new(seg).file_name().and_then(|s| s.to_str()) {
+            if let Some(file_name) = seg.rsplit(['\\', '/']).find(|s| !s.is_empty()) {
                 result.push_str("<path>/");
                 result.push_str(file_name);
             } else {
