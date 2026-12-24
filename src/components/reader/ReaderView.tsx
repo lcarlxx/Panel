@@ -165,6 +165,7 @@ export function ReaderView({
   const [isPinching, setIsPinching] = useState(false);
 
   const [hudVisible, setHudVisible] = useState(false);
+  const [pageMenu, setPageMenu] = useState<{ x: number; y: number; pageIndex: number } | null>(null);
   const [showProgressRing, setShowProgressRing] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem("cbreader.showProgressRing") !== "false";
@@ -839,8 +840,9 @@ export function ReaderView({
     }
   }, [comic.id, currentPage, isCurrentBookmarked, onNotify]);
 
-  const handleSaveCurrentPage = useCallback(async () => {
+  const handleSaveCurrentPage = useCallback(async (pageOverride?: number) => {
     if (isTextDoc || !isTauriRuntime()) return;
+    const targetPage = pageOverride ?? currentPage;
     try {
       const safeStem =
         comic.title
@@ -848,15 +850,52 @@ export function ReaderView({
           .replace(/_+/g, "_")
           .replace(/^_|_$/g, "")
           .slice(0, 80) || "page";
-      const defaultName = `${safeStem}_page_${String(currentPage + 1).padStart(3, "0")}.png`;
+      const defaultName = `${safeStem}_page_${String(targetPage + 1).padStart(3, "0")}.png`;
       const dest = await pickSaveImagePath(defaultName);
       if (!dest) return;
-      await savePageAsImage(comic.id, currentPage, dest);
+      await savePageAsImage(comic.id, targetPage, dest);
       onNotify(translate(lang, "savePageSuccess", { path: dest }));
     } catch (err) {
       onNotify(`Save failed: ${String(err)}`);
     }
   }, [comic.id, comic.title, currentPage, isTextDoc, lang, onNotify]);
+
+  const openPageContextMenu = useCallback(
+    (e: React.MouseEvent, pageIndex: number) => {
+      if (isTextDoc) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const menuW = 200;
+      const menuH = 140;
+      const maxX = Math.max(8, window.innerWidth - menuW - 8);
+      const maxY = Math.max(8, window.innerHeight - menuH - 8);
+      setPageMenu({
+        x: Math.min(Math.max(8, e.clientX), maxX),
+        y: Math.min(Math.max(8, e.clientY), maxY),
+        pageIndex,
+      });
+    },
+    [isTextDoc],
+  );
+
+  useEffect(() => {
+    if (!pageMenu) return;
+    const closeMenu = () => setPageMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        closeMenu();
+      }
+    };
+    window.addEventListener("pointerdown", closeMenu);
+    window.addEventListener("resize", closeMenu);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", closeMenu);
+      window.removeEventListener("resize", closeMenu);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [pageMenu]);
 
   const cycleLayout = useCallback(() => {
     setLayout((prev) =>
@@ -2136,7 +2175,7 @@ export function ReaderView({
             <button
               type="button"
               className="icon-btn"
-              onClick={handleSaveCurrentPage}
+              onClick={() => void handleSaveCurrentPage()}
             >
               {translate(lang, "savePage")}
             </button>
@@ -2483,6 +2522,10 @@ export function ReaderView({
                     setCurrentPage(idx);
                     setHudVisible((v) => !v);
                   }}
+                  onContextMenu={(e) => {
+                    setCurrentPage(idx);
+                    openPageContextMenu(e, idx);
+                  }}
                 />
                 {paperStock !== "raw" && (
                   <div className={`paper-overlay paper-overlay-${paperStock}`} aria-hidden="true" />
@@ -2523,6 +2566,7 @@ export function ReaderView({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
+          onContextMenu={(e) => openPageContextMenu(e, currentPage)}
           role="region"
           aria-label={`Reading ${comic.title}, page ${currentPage + 1} of ${totalPages}`}
         >
@@ -2867,6 +2911,53 @@ export function ReaderView({
             onClick={() => onOpenNextIssue(nextIssue.comic)}
           >
             {translate(lang, "nextIssueBtn")}
+          </button>
+        </div>
+      )}
+
+      {pageMenu && !isTextDoc && (
+        <div
+          className="reader-context-menu"
+          role="menu"
+          aria-label="Page actions"
+          style={{ left: `${pageMenu.x}px`, top: `${pageMenu.y}px` }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="reader-context-item"
+            onClick={() => {
+              const target = pageMenu.pageIndex;
+              setPageMenu(null);
+              void handleSaveCurrentPage(target);
+            }}
+          >
+            {translate(lang, "savePage")}…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="reader-context-item"
+            onClick={() => {
+              setPageMenu(null);
+              void toggleBookmark();
+            }}
+          >
+            {isCurrentBookmarked
+              ? translate(lang, "bookmarkRemove")
+              : translate(lang, "bookmarkAdd")}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="reader-context-item"
+            onClick={() => {
+              setPageMenu(null);
+              setHudVisible((v) => !v);
+            }}
+          >
+            {hudVisible ? "Hide Controls" : "Show Controls"}
           </button>
         </div>
       )}

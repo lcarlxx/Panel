@@ -563,4 +563,26 @@ describe("ReaderView", () => {
       vi.useRealTimers();
     }
   });
+
+  it("opens custom right-click context menu on comic pages with Save Page and closes on Escape", () => {
+    render(
+      <ReaderView
+        comic={sampleComic}
+        settings={DEFAULT_SETTINGS}
+        onExit={() => {}}
+        onProgressUpdated={() => {}}
+        onNotify={() => {}}
+      />,
+    );
+
+    const stage = screen.getByRole("region", { name: /Reading Watchmen #1/i });
+    fireEvent.contextMenu(stage, { clientX: 200, clientY: 200 });
+
+    const menu = screen.getByRole("menu", { name: "Page actions" });
+    expect(menu).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Save Page/i })).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Page actions" })).toBeNull();
+  });
 });

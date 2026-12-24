@@ -1327,3 +1327,40 @@
   );
   mix-blend-mode: screen;
 }
+
+/* Custom right-click page menu (replaces WebView2 browser "Save as" HTML menu) */
+.reader-context-menu {
+  position: fixed;
+  z-index: 75;
+  min-width: 185px;
+  display: flex;
+  flex-direction: column;
+  padding: 0.25rem;
+  border: var(--border-width) solid var(--ink-border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 5px 5px 0 #000000;
+}
+
+.reader-context-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 0.45rem 0.7rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reader-context-item:hover,
+.reader-context-item:focus-visible {
+  background: var(--spot-color, var(--accent));
+  color: var(--accent-ink);
+  outline: none;
+}
