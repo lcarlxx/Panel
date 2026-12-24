@@ -25,13 +25,17 @@ import {
 } from "../../types/panel";
 import {
   addBookmark,
+  autoDetectPagePanels,
+  deleteEpubHighlightDb,
   deletePageTick,
   getEpubBookInfo,
+  getPageCropMargins,
   getPagePanels,
   getTextChapter,
   getWindowFullscreen,
   isTauriRuntime,
   listBookmarks,
+  listEpubHighlightsDb,
   listPageTicks,
   pageImageUrl,
   pickSaveImagePath,
@@ -39,8 +43,10 @@ import {
   removeBookmark,
   savePageAsImage,
   savePagePanels,
+  setComicSpreadOffset,
   setWindowFullscreen,
   updateReadingProgress,
+  upsertEpubHighlightDb,
   upsertPageTick,
 } from "../../lib/tauri";
 import {
@@ -92,6 +98,8 @@ import {
 interface ReaderViewProps {
   comic: ComicRecord;
   settings: AppSettings;
+  nextIssue?: { comic: ComicRecord; source: "arc" | "series" | "folder"; label: string } | null;
+  onOpenNextIssue?: (next: ComicRecord) => void;
   onExit: () => void;
   onProgressUpdated: (updated: ComicRecord) => void;
   onChangeSettings?: (next: AppSettings) => void;
@@ -125,6 +133,8 @@ function readInitialEpubTheme(comicId: number, fallback?: EpubTheme): EpubTheme 
 export function ReaderView({
   comic,
   settings,
+  nextIssue = null,
+  onOpenNextIssue,
   onExit,
   onProgressUpdated,
   onChangeSettings,
@@ -141,6 +151,11 @@ export function ReaderView({
   const [direction, setDirection] = useState<ReadingDirection>(
     comic.readingDirection === "rtl" ? "rtl" : settings.defaultReadingDirection,
   );
+  const [spreadOffset, setSpreadOffset] = useState<boolean>(Boolean(comic.spreadOffset));
+  const [autoCrop, setAutoCrop] = useState<boolean>(false);
+  const [cropMargins, setCropMargins] = useState<
+    Record<number, { top: number; right: number; bottom: number; left: number }>
+  >({});
   const [zoom, setZoom] = useState<number>(1);
   const [committedZoom, setCommittedZoom] = useState<number>(1);
   const [renderZoom, setRenderZoom] = useState<number>(1);
@@ -187,7 +202,33 @@ export function ReaderView({
     setPendingFragment(null);
     setEpubStartAtEnd(false);
     setActiveSearchHighlight("");
-  }, [comic.id, settings.epubTheme]);
+    if (isTextDoc && isTauriRuntime()) {
+      listEpubHighlightsDb(comic.id)
+        .then((rows) => {
+          if (rows.length > 0) {
+            setEpubHighlights(
+              rows.map((r) => ({
+                id: r.id,
+                comicId: r.comicId,
+                chapterIndex: r.chapterIndex,
+                chapterTitle: r.chapterTitle,
+                text: r.text,
+                color: (r.color as EpubHighlightColor) || "yellow",
+                note: r.note,
+                createdAt: r.createdAt,
+              })),
+            );
+          } else {
+            // One-time idempotent migration from localStorage to SQLite
+            const local = loadEpubHighlights(comic.id);
+            for (const h of local) {
+              void upsertEpubHighlightDb(h).catch(() => {});
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }, [comic.id, isTextDoc, settings.epubTheme]);
 
   useEffect(() => {
     if (comic.format !== "epub" || !isTauriRuntime()) {
@@ -504,9 +545,22 @@ export function ReaderView({
   }, [comic.id, currentPage, isTextDoc, retryCounter]);
 
   const visiblePages = useMemo(
-    () => computeVisiblePages(currentPage, totalPages, layout, direction, widePages),
-    [currentPage, totalPages, layout, direction, widePages],
+    () => computeVisiblePages(currentPage, totalPages, layout, direction, widePages, spreadOffset),
+    [currentPage, totalPages, layout, direction, widePages, spreadOffset],
   );
+
+  // Lazy-fetch conservative luminance-based crop margins when Auto-Crop is toggled on
+  useEffect(() => {
+    if (!autoCrop || isTextDoc || !isTauriRuntime()) return;
+    for (const idx of visiblePages) {
+      if (cropMargins[idx]) continue;
+      void getPageCropMargins(comic.id, idx)
+        .then((margins) => {
+          setCropMargins((prev) => ({ ...prev, [idx]: margins }));
+        })
+        .catch(() => {});
+    }
+  }, [autoCrop, comic.id, cropMargins, isTextDoc, visiblePages]);
 
   // Compute exact fitted box per visible page so every page opens 100% visible in viewport
   const fittedPages = useMemo(() => {
@@ -590,7 +644,7 @@ export function ReaderView({
         return;
       }
 
-      const next = stepPageIndex(currentPage, totalPages, delta, layout, widePages);
+      const next = stepPageIndex(currentPage, totalPages, delta, layout, widePages, spreadOffset);
       if (next !== currentPage) {
         goToPage(next);
       }
@@ -604,6 +658,7 @@ export function ReaderView({
       isTextDoc,
       layout,
       pagePanels.length,
+      spreadOffset,
       totalPages,
       widePages,
     ],
@@ -930,6 +985,10 @@ export function ReaderView({
       ];
       setEpubHighlights(next);
       saveEpubHighlights(comic.id, next);
+      if (isTauriRuntime()) {
+        const added = next[next.length - 1];
+        void upsertEpubHighlightDb(added).catch(() => {});
+      }
       onNotify("Saved highlight");
     },
     [comic.id, currentPage, epubHighlights, onNotify, textChapter?.title],
@@ -940,6 +999,9 @@ export function ReaderView({
       const next = epubHighlights.filter((h) => h.id !== id);
       setEpubHighlights(next);
       saveEpubHighlights(comic.id, next);
+      if (isTauriRuntime()) {
+        void deleteEpubHighlightDb(id).catch(() => {});
+      }
     },
     [comic.id, epubHighlights],
   );
@@ -949,6 +1011,10 @@ export function ReaderView({
       const next = epubHighlights.map((h) => (h.id === id ? { ...h, note } : h));
       setEpubHighlights(next);
       saveEpubHighlights(comic.id, next);
+      if (isTauriRuntime()) {
+        const updated = next.find((h) => h.id === id);
+        if (updated) void upsertEpubHighlightDb(updated).catch(() => {});
+      }
       onNotify("Updated highlight note");
     },
     [comic.id, epubHighlights, onNotify],
@@ -1001,6 +1067,42 @@ export function ReaderView({
       }
 
       if (showShortcuts) return;
+
+      // User-defined custom key bindings (checked before defaults; Escape stays reserved)
+      const km = settings.customKeymap;
+      if (km && Object.keys(km).length > 0) {
+        const match = (action: string) => {
+          const bound = km[action]?.trim();
+          return Boolean(bound && (e.key === bound || e.key.toLowerCase() === bound.toLowerCase()));
+        };
+        if (match("nextPage")) {
+          e.preventDefault();
+          if (isTextDoc) handleEpubStep(1);
+          else stepPage(1);
+          return;
+        }
+        if (match("prevPage")) {
+          e.preventDefault();
+          if (isTextDoc) handleEpubStep(-1);
+          else stepPage(-1);
+          return;
+        }
+        if (match("bookmark")) {
+          e.preventDefault();
+          void toggleBookmark();
+          return;
+        }
+        if (match("fullscreen")) {
+          e.preventDefault();
+          void toggleFullscreen();
+          return;
+        }
+        if (match("toggleHud")) {
+          e.preventDefault();
+          setHudVisible((v) => !v);
+          return;
+        }
+      }
 
       if (e.code === "NumpadAdd" && e.key !== "+") {
         e.preventDefault();
@@ -1459,7 +1561,7 @@ export function ReaderView({
     const rect = stageRef.current?.getBoundingClientRect();
     const localX = rect ? e.clientX - rect.left : e.clientX;
     const width = rect && rect.width > 0 ? rect.width : stageSize.width;
-    const zone = classifyTapZone(localX, width);
+    const zone = classifyTapZone(localX, width, settings.tapZoneMode ?? "standard");
 
     // Rapid mouse clicks on left/right edge zones should turn pages cleanly, even when zoomed in
     if (e.pointerType === "mouse" && zone !== "center") {
@@ -1990,6 +2092,26 @@ export function ReaderView({
                 : translate(lang, "directionLtr")}
             </button>
 
+            {layout === "double" && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-pressed={spreadOffset}
+                title={translate(lang, "spreadOffsetTitle")}
+                onClick={() => {
+                  const next = !spreadOffset;
+                  setSpreadOffset(next);
+                  if (isTauriRuntime()) {
+                    void setComicSpreadOffset(comic.id, next).catch(() => {});
+                  }
+                }}
+              >
+                {spreadOffset
+                  ? translate(lang, "spreadOffsetPair")
+                  : translate(lang, "spreadOffsetSolo")}
+              </button>
+            )}
+
             <button
               type="button"
               className="icon-btn"
@@ -2213,6 +2335,27 @@ export function ReaderView({
             onClick={() => void handleSaveGuidedPanels(buildGridPanelPreset(2, 3, direction))}
           >
             {translate(lang, "guidedPreset6")}
+          </button>
+          <button
+            type="button"
+            className="chip active"
+            onClick={() => {
+              if (!isTauriRuntime()) {
+                onNotify("Auto-detect requires the Panel desktop app.");
+                return;
+              }
+              void autoDetectPagePanels(comic.id, currentPage, direction)
+                .then((rows) => {
+                  setPagePanels(
+                    rows.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, source: r.source })),
+                  );
+                  setActivePanelIndex(0);
+                  onNotify(`Detected ${rows.length} panels.`);
+                })
+                .catch((err) => onNotify(String(err)));
+            }}
+          >
+            {translate(lang, "autoDetectPanels")}
           </button>
           {guidedEditMode && (
             <>
@@ -2494,9 +2637,24 @@ export function ReaderView({
                               width: "auto",
                               height: "auto",
                             };
+                    const crop = autoCrop ? cropMargins[idx] : undefined;
+                    const cropStyle: CSSProperties =
+                      crop && (crop.top > 0 || crop.right > 0 || crop.bottom > 0 || crop.left > 0)
+                        ? {
+                            clipPath: `inset(${(crop.top * 100).toFixed(2)}% ${(crop.right * 100).toFixed(2)}% ${(crop.bottom * 100).toFixed(2)}% ${(crop.left * 100).toFixed(2)}%)`,
+                            transform: `scale(${(
+                              1 /
+                              Math.max(
+                                0.76,
+                                Math.min(1 - crop.left - crop.right, 1 - crop.top - crop.bottom),
+                              )
+                            ).toFixed(3)})`,
+                          }
+                        : {};
                     const imgStyle: CSSProperties = {
                       ...(imgFilterStyle ?? {}),
                       ...fallbackSizeStyle,
+                      ...cropStyle,
                     };
                     const slotKey = `${comic.id}-slot-${slotIdx}-${retryCounter}`;
                     return (
@@ -2632,8 +2790,10 @@ export function ReaderView({
           lang={lang}
           paperStock={paperStock}
           adjustments={adjustments}
+          autoCrop={autoCrop}
           onChangePaperStock={setPaperStock}
           onChangeAdjustments={setAdjustments}
+          onToggleAutoCrop={() => setAutoCrop((v) => !v)}
           onClose={() => setShowEffects(false)}
         />
       )}
@@ -2685,10 +2845,32 @@ export function ReaderView({
         />
       )}
 
+      {nextIssue && onOpenNextIssue && totalPages > 1 && currentPage >= totalPages - 1 && (
+        <div
+          className="next-issue-card"
+          role="region"
+          aria-label={translate(lang, "nextIssueTitle")}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <span className="comic-submeta">
+            {translate(lang, "nextIssueTitle")} · {nextIssue.label}
+          </span>
+          <strong>{nextIssue.comic.title}</strong>
+          <button
+            type="button"
+            className="btn btn-accent"
+            onClick={() => onOpenNextIssue(nextIssue.comic)}
+          >
+            {translate(lang, "nextIssueBtn")}
+          </button>
+        </div>
+      )}
+
       {showShortcuts && (
         <ShortcutsModal
           lang={lang}
           isTextDoc={isTextDoc}
+          customKeymap={settings.customKeymap}
           onClose={() => setShowShortcuts(false)}
         />
       )}

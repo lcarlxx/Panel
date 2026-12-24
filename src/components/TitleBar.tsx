@@ -92,8 +92,8 @@ export function TitleBar({ lang }: TitleBarProps) {
             type="button"
             className="titlebar-btn"
             onClick={handleMinimize}
-            aria-label="Minimize"
-            title="Minimize"
+            aria-label={translate(lang, "windowMinimize")}
+            title={translate(lang, "windowMinimize")}
           >
             <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
               <path d="M2 6h8" stroke="currentColor" strokeWidth="1.2" />
@@ -103,8 +103,8 @@ export function TitleBar({ lang }: TitleBarProps) {
             type="button"
             className="titlebar-btn"
             onClick={handleToggleMaximize}
-            aria-label={isMaximized ? "Restore" : "Maximize"}
-            title={isMaximized ? "Restore" : "Maximize"}
+            aria-label={isMaximized ? translate(lang, "windowRestore") : translate(lang, "windowMaximize")}
+            title={isMaximized ? translate(lang, "windowRestore") : translate(lang, "windowMaximize")}
           >
             {isMaximized ? (
               <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -121,8 +121,8 @@ export function TitleBar({ lang }: TitleBarProps) {
             type="button"
             className="titlebar-btn titlebar-close-btn"
             onClick={handleClose}
-            aria-label="Close"
-            title="Close"
+            aria-label={translate(lang, "windowClose")}
+            title={translate(lang, "windowClose")}
           >
             <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
               <path d="M2.2 2.2l7.6 7.6M9.8 2.2L2.2 9.8" stroke="currentColor" strokeWidth="1.2" />

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import type {
   AppSettings,
@@ -8,10 +8,22 @@ import type {
   PaperStockMode,
   ReaderLayout,
   ReadingDirection,
+  ReadingStatsRecord,
+  TapZoneMode,
   ThemeName,
 } from "../../types/panel";
 import { AVAILABLE_LANGUAGES, translate } from "../../i18n";
-import { getRecentLogs, isTauriRuntime, openExternalUrl } from "../../lib/tauri";
+import {
+  exportLibraryBackup,
+  getReadingStats,
+  getRecentLogs,
+  importLibraryBackup,
+  isTauriRuntime,
+  openExternalUrl,
+  pickSaveTextPath,
+  saveTextFile,
+} from "../../lib/tauri";
+import { useFocusTrap } from "../../lib/useFocusTrap";
 
 interface SettingsModalProps {
   settings: AppSettings;
@@ -37,6 +49,18 @@ export function SettingsModal({
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [stats, setStats] = useState<ReadingStatsRecord | null>(null);
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
+  useFocusTrap(panelRef, true);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    getReadingStats()
+      .then(setStats)
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -113,7 +137,7 @@ export function SettingsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-panel">
+      <div className="modal-panel" ref={panelRef}>
         <div className="modal-header">
           <h2 id="settings-modal-title">{translate(lang, "settingsTitle")}</h2>
           <button type="button" className="btn" onClick={onClose}>
@@ -317,6 +341,150 @@ export function SettingsModal({
                 style={{ width: "180px", accentColor: "var(--accent)" }}
               />
             </div>
+
+            <div className="field-row">
+              <label htmlFor="setting-tap-zone">{translate(lang, "tapZoneLabel")}</label>
+              <select
+                id="setting-tap-zone"
+                className="select-input"
+                value={settings.tapZoneMode ?? "standard"}
+                onChange={(e) => patch({ tapZoneMode: e.target.value as TapZoneMode })}
+              >
+                <option value="standard">{translate(lang, "tapZoneStandard")}</option>
+                <option value="left-handed">{translate(lang, "tapZoneLeftHanded")}</option>
+                <option value="right-handed">{translate(lang, "tapZoneRightHanded")}</option>
+                <option value="wide">{translate(lang, "tapZoneWide")}</option>
+              </select>
+            </div>
+
+            <div className="field-row">
+              <label htmlFor="setting-read-comicinfo">{translate(lang, "readComicInfoLabel")}</label>
+              <input
+                id="setting-read-comicinfo"
+                type="checkbox"
+                checked={settings.readComicInfoXml ?? false}
+                onChange={(e) => patch({ readComicInfoXml: e.target.checked })}
+                style={{ width: "18px", height: "18px", accentColor: "var(--accent)" }}
+              />
+            </div>
+          </section>
+
+          {/* Customizable Keyboard Shortcuts */}
+          <section className="modal-section">
+            <div className="field-row">
+              <h3>{translate(lang, "customShortcutsTitle")}</h3>
+              <button
+                type="button"
+                className="chip"
+                onClick={() => patch({ customKeymap: {} })}
+              >
+                {translate(lang, "resetShortcuts")}
+              </button>
+            </div>
+            {(
+              [
+                { id: "nextPage", label: translate(lang, "shortcutNext"), def: "ArrowRight" },
+                { id: "prevPage", label: translate(lang, "shortcutPrev"), def: "ArrowLeft" },
+                { id: "bookmark", label: translate(lang, "shortcutBookmark"), def: "b" },
+                { id: "fullscreen", label: translate(lang, "shortcutFullscreen"), def: "f" },
+                { id: "toggleHud", label: translate(lang, "shortcutHud"), def: "h" },
+              ] as const
+            ).map((item) => (
+              <div key={item.id} className="field-row">
+                <label htmlFor={`keymap-${item.id}`}>{item.label}</label>
+                <input
+                  id={`keymap-${item.id}`}
+                  type="text"
+                  className="search-input"
+                  style={{ width: "120px", fontFamily: "var(--font-mono)", textAlign: "center" }}
+                  value={settings.customKeymap?.[item.id] ?? item.def}
+                  onChange={(e) => {
+                    const val = e.target.value.trim();
+                    if (val.toLowerCase() === "escape") return;
+                    patch({
+                      customKeymap: {
+                        ...(settings.customKeymap ?? {}),
+                        [item.id]: val,
+                      },
+                    });
+                  }}
+                />
+              </div>
+            ))}
+          </section>
+
+          {/* Local Offline Reading Stats */}
+          {stats && (
+            <section className="modal-section">
+              <h3>{translate(lang, "readingStatsTitle")}</h3>
+              <div className="stats-grid">
+                <div className="stat-box"><strong>{stats.completedComics}</strong><span>Completed</span></div>
+                <div className="stat-box"><strong>{stats.readingComics}</strong><span>Reading</span></div>
+                <div className="stat-box"><strong>{stats.totalPagesRead}</strong><span>Pages Read</span></div>
+                <div className="stat-box"><strong>{stats.pagesToday}</strong><span>Today</span></div>
+                <div className="stat-box"><strong>{stats.currentStreakDays}d</strong><span>Streak</span></div>
+              </div>
+            </section>
+          )}
+
+          {/* Offline Data & Backup */}
+          <section className="modal-section">
+            <h3>{translate(lang, "sectionDataBackup")}</h3>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.6rem" }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={async () => {
+                  if (!isTauriRuntime()) {
+                    setBackupStatus("Backup requires the Panel desktop app.");
+                    return;
+                  }
+                  try {
+                    const json = await exportLibraryBackup();
+                    const dest = await pickSaveTextPath("panel-backup.json", "json", "JSON Backup");
+                    if (!dest) return;
+                    await saveTextFile(dest, json);
+                    setBackupStatus(`Backup saved to ${dest}`);
+                  } catch (err) {
+                    setBackupStatus(String(err));
+                  }
+                }}
+              >
+                {translate(lang, "backupExport")}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => importInputRef.current?.click()}
+              >
+                {translate(lang, "backupImport")}
+              </button>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".json,application/json"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file || !isTauriRuntime()) return;
+                  void file.text().then(async (raw) => {
+                    try {
+                      const count = await importLibraryBackup(raw);
+                      setBackupStatus(`Restored ${count} item(s) from backup.`);
+                      onNotify(`Restored ${count} item(s) from backup.`);
+                    } catch (err) {
+                      setBackupStatus(String(err));
+                    }
+                  });
+                }}
+              />
+            </div>
+            {backupStatus && (
+              <p role="status" style={{ margin: "0.35rem 0 0", fontFamily: "var(--font-mono)", fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                {backupStatus}
+              </p>
+            )}
           </section>
 
           {/* Online Metadata (ComicVine) */}

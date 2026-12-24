@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { DuplicateGroup } from "../../types/panel";
 import { translate } from "../../i18n";
+import { useFocusTrap } from "../../lib/useFocusTrap";
 
 interface DuplicatesModalProps {
   groups: DuplicateGroup[];
@@ -15,6 +16,8 @@ export function DuplicatesModal({
   onRemoveEntry,
   onClose,
 }: DuplicatesModalProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(panelRef, true);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -36,7 +39,7 @@ export function DuplicatesModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-panel">
+      <div className="modal-panel" ref={panelRef}>
         <div className="modal-header">
           <h2 id="duplicates-modal-title">{translate(lang, "duplicatesTitle")}</h2>
           <button type="button" className="btn" onClick={onClose}>

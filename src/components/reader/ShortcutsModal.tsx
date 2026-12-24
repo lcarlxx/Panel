@@ -1,12 +1,24 @@
+import { useRef } from "react";
 import { translate } from "../../i18n";
+import { useFocusTrap } from "../../lib/useFocusTrap";
 
 interface ShortcutsModalProps {
   lang: string;
   isTextDoc?: boolean;
+  customKeymap?: Record<string, string>;
   onClose: () => void;
 }
 
-export function ShortcutsModal({ lang, isTextDoc = false, onClose }: ShortcutsModalProps) {
+export function ShortcutsModal({
+  lang,
+  isTextDoc = false,
+  customKeymap,
+  onClose,
+}: ShortcutsModalProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(panelRef, true);
+  const k = (action: string, fallback: string) =>
+    customKeymap?.[action]?.trim() || fallback;
   return (
     <div
       className="modal-backdrop"
@@ -17,7 +29,7 @@ export function ShortcutsModal({ lang, isTextDoc = false, onClose }: ShortcutsMo
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-panel">
+      <div className="modal-panel" ref={panelRef}>
         <div className="modal-header">
           <h2 id="shortcuts-modal-title">{translate(lang, "shortcutsTitle")}</h2>
           <button type="button" className="btn" onClick={onClose}>
@@ -28,10 +40,10 @@ export function ShortcutsModal({ lang, isTextDoc = false, onClose }: ShortcutsMo
           <div className="modal-section">
             <h3>Keyboard</h3>
             <div className="shortcut-grid">
-              <span className="kbd-tag">→ / PageDown / Space</span>
+              <span className="kbd-tag">{k("nextPage", "→")} / PageDown / Space</span>
               <span>{translate(lang, "shortcutNext")}</span>
 
-              <span className="kbd-tag">← / PageUp / Shift+Space</span>
+              <span className="kbd-tag">{k("prevPage", "←")} / PageUp / Shift+Space</span>
               <span>{translate(lang, "shortcutPrev")}</span>
 
               <span className="kbd-tag">Home / End</span>
@@ -60,13 +72,13 @@ export function ShortcutsModal({ lang, isTextDoc = false, onClose }: ShortcutsMo
               <span className="kbd-tag">+ / - / 0</span>
               <span>{translate(lang, "shortcutZoom")}</span>
 
-              <span className="kbd-tag">F</span>
+              <span className="kbd-tag">{k("fullscreen", "F")}</span>
               <span>{translate(lang, "shortcutFullscreen")}</span>
 
-              <span className="kbd-tag">B</span>
+              <span className="kbd-tag">{k("bookmark", "B")}</span>
               <span>{translate(lang, "shortcutBookmark")}</span>
 
-              <span className="kbd-tag">H</span>
+              <span className="kbd-tag">{k("toggleHud", "H")}</span>
               <span>{translate(lang, "shortcutHud")}</span>
 
               <span className="kbd-tag">Ctrl+F / /</span>

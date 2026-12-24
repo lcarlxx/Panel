@@ -6,8 +6,10 @@ interface DisplayEffectsPopoverProps {
   lang: string;
   paperStock: PaperStockMode;
   adjustments: ImageAdjustments;
+  autoCrop?: boolean;
   onChangePaperStock: (mode: PaperStockMode) => void;
   onChangeAdjustments: (next: ImageAdjustments) => void;
+  onToggleAutoCrop?: () => void;
   onClose: () => void;
 }
 
@@ -15,8 +17,10 @@ export function DisplayEffectsPopover({
   lang,
   paperStock,
   adjustments,
+  autoCrop = false,
   onChangePaperStock,
   onChangeAdjustments,
+  onToggleAutoCrop,
   onClose,
 }: DisplayEffectsPopoverProps) {
   const patch = (partial: Partial<ImageAdjustments>) =>
@@ -114,12 +118,23 @@ export function DisplayEffectsPopover({
           >
             {translate(lang, "invertLabel")}
           </button>
+          {onToggleAutoCrop && (
+            <button
+              type="button"
+              className="chip"
+              aria-pressed={autoCrop}
+              onClick={onToggleAutoCrop}
+            >
+              {translate(lang, "autoCropLabel")}
+            </button>
+          )}
           <button
             type="button"
             className="chip"
             onClick={() => {
               onChangePaperStock("raw");
               onChangeAdjustments({ ...DEFAULT_IMAGE_ADJUSTMENTS });
+              if (autoCrop && onToggleAutoCrop) onToggleAutoCrop();
             }}
           >
             {translate(lang, "resetAdjustments")}

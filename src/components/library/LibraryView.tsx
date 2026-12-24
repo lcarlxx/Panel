@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from "react";
 import type {
   CollectionRecord,
   ComicRecord,
@@ -8,8 +8,10 @@ import type {
   LibraryViewMode,
   TagRecord,
 } from "../../types/panel";
-import { isTauriRuntime, listComics, openExternalUrl } from "../../lib/tauri";
+import { coverThumbUrl, isTauriRuntime, listComics, openExternalUrl } from "../../lib/tauri";
 import { translate, type TranslationKey } from "../../i18n";
+import { groupComicsBySeries } from "../../lib/seriesGroup";
+import { useFocusTrap } from "../../lib/useFocusTrap";
 import { ComicCard } from "./ComicCard";
 
 interface LibraryViewProps {
@@ -50,6 +52,7 @@ interface LibraryViewProps {
   onOpenSettings: () => void;
   onOpenComic: (comic: ComicRecord) => void;
   onPeekComic: (comic: ComicRecord) => void;
+  onVisibleComicIds?: (ids: number[]) => void;
 }
 
 const FILTER_OPTIONS: { value: LibraryFilterStatus; labelKey: TranslationKey }[] = [
@@ -99,6 +102,7 @@ export function LibraryView({
   onOpenSettings,
   onOpenComic,
   onPeekComic,
+  onVisibleComicIds,
 }: LibraryViewProps) {
   const [newCollectionName, setNewCollectionName] = useState("");
   const [dragOverColId, setDragOverColId] = useState<number | null>(null);
@@ -106,7 +110,63 @@ export function LibraryView({
   const [pickerComics, setPickerComics] = useState<ComicRecord[]>([]);
   const [pickerMemberIds, setPickerMemberIds] = useState<Set<number>>(() => new Set());
   const [pickerSearch, setPickerSearch] = useState("");
+  const [groupBySeries, setGroupBySeries] = useState(false);
+  const [selectedSeriesKey, setSelectedSeriesKey] = useState<string | null>(null);
+  const [renderLimit, setRenderLimit] = useState(120);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const pickerPanelRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  useFocusTrap(pickerPanelRef, pickerOpen);
+
+  const seriesGroups = useMemo(
+    () => (groupBySeries ? groupComicsBySeries(comics) : []),
+    [comics, groupBySeries],
+  );
+  const activeSeriesGroup = useMemo(
+    () =>
+      groupBySeries && selectedSeriesKey
+        ? seriesGroups.find((g) => g.key === selectedSeriesKey) ?? null
+        : null,
+    [groupBySeries, selectedSeriesKey, seriesGroups],
+  );
+  const visibleIssues = activeSeriesGroup ? activeSeriesGroup.comics : comics;
+  const windowedIssues = useMemo(
+    () => visibleIssues.slice(0, renderLimit),
+    [visibleIssues, renderLimit],
+  );
+
+  // Reset pagination window when filters/list change
+  useEffect(() => {
+    setRenderLimit(120);
+  }, [search, filterStatus, selectedFolderId, selectedTagId, selectedCollectionId, groupBySeries, selectedSeriesKey]);
+
+  // Progressive infinite windowing via IntersectionObserver so 5,000+ comic libraries stay snappy
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setRenderLimit((prev) => (prev < visibleIssues.length ? prev + 120 : prev));
+        }
+      },
+      { rootMargin: "400px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [visibleIssues.length]);
+
+  // Feed viewport-bounded comic IDs up to App so background thumbnail generation covers scrolled items
+  useEffect(() => {
+    if (!onVisibleComicIds || viewMode !== "grid") return;
+    const ids = groupBySeries && !activeSeriesGroup
+      ? seriesGroups.slice(0, renderLimit).map((g) => g.coverComic.id)
+      : windowedIssues.map((c) => c.id);
+    if (ids.length > 0) {
+      onVisibleComicIds(ids);
+    }
+  }, [activeSeriesGroup, groupBySeries, onVisibleComicIds, renderLimit, seriesGroups, viewMode, windowedIssues]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -217,10 +277,25 @@ export function LibraryView({
           <button
             type="button"
             className="chip"
-            aria-pressed={viewMode === "grid"}
-            onClick={() => onViewModeChange("grid")}
+            aria-pressed={viewMode === "grid" && !groupBySeries}
+            onClick={() => {
+              onViewModeChange("grid");
+              setGroupBySeries(false);
+              setSelectedSeriesKey(null);
+            }}
           >
-            {translate(lang, "viewGrid")}
+            {translate(lang, "issuesView")}
+          </button>
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={viewMode === "grid" && groupBySeries}
+            onClick={() => {
+              onViewModeChange("grid");
+              setGroupBySeries(true);
+            }}
+          >
+            {translate(lang, "seriesView")}
           </button>
           <button
             type="button"
@@ -475,20 +550,95 @@ export function LibraryView({
           )
         ) : viewMode === "longbox" && longboxContent ? (
           longboxContent
-        ) : (
+        ) : groupBySeries && !activeSeriesGroup ? (
           <div className="cover-grid">
-            {comics.map((comic) => (
-              <ComicCard
-                key={comic.id}
-                comic={comic}
-                lang={lang}
-                thumbVersion={thumbVersions[comic.id] ?? 0}
-                showFormatBadge={showFormatBadge}
-                onOpen={onOpenComic}
-                onPeek={onPeekComic}
-              />
+            {seriesGroups.slice(0, renderLimit).map((group) => (
+              <article key={group.key} className="series-stack-card">
+                <button
+                  type="button"
+                  className="comic-card-main-btn"
+                  onClick={() => setSelectedSeriesKey(group.key)}
+                  aria-label={`${group.name} (${group.totalCount})`}
+                >
+                  <div className="cover-frame">
+                    <img
+                      className="cover-img loaded"
+                      src={coverThumbUrl(group.coverComic.id, thumbVersions[group.coverComic.id] ?? 0)}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <div className="cover-badge-row">
+                      <span className="format-tag">{group.totalCount}</span>
+                      {group.unreadCount > 0 && (
+                        <span className="status-tag">{group.unreadCount} NEW</span>
+                      )}
+                    </div>
+                    {group.progressPercent > 0 && (
+                      <div className="progress-strip" aria-hidden="true">
+                        <div className="progress-strip-fill" style={{ width: `${group.progressPercent}%` }} />
+                      </div>
+                    )}
+                  </div>
+                  <div className="comic-meta">
+                    <h3 className="comic-title">{group.name}</h3>
+                    <p className="comic-submeta">
+                      {translate(lang, "seriesIssuesCount", {
+                        count: group.totalCount,
+                        unread: group.unreadCount,
+                      })}
+                    </p>
+                  </div>
+                </button>
+                {group.nextUnread && (
+                  <button
+                    type="button"
+                    className="chip active series-continue-btn"
+                    onClick={() => onOpenComic(group.nextUnread!)}
+                  >
+                    {translate(lang, "continueSeries")} →
+                  </button>
+                )}
+              </article>
             ))}
+            {seriesGroups.length > renderLimit && <div ref={sentinelRef} style={{ height: "1px" }} />}
           </div>
+        ) : (
+          <>
+            {activeSeriesGroup && (
+              <div className="series-breadcrumb">
+                <button type="button" className="chip" onClick={() => setSelectedSeriesKey(null)}>
+                  ← {translate(lang, "allSeries")}
+                </button>
+                <strong style={{ fontFamily: "var(--font-display)", textTransform: "uppercase" }}>
+                  {activeSeriesGroup.name} ({activeSeriesGroup.totalCount})
+                </strong>
+                {activeSeriesGroup.nextUnread && (
+                  <button
+                    type="button"
+                    className="chip active"
+                    onClick={() => onOpenComic(activeSeriesGroup.nextUnread!)}
+                  >
+                    {translate(lang, "continueSeries")}: {activeSeriesGroup.nextUnread.title} →
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="cover-grid">
+              {windowedIssues.map((comic) => (
+                <ComicCard
+                  key={comic.id}
+                  comic={comic}
+                  lang={lang}
+                  thumbVersion={thumbVersions[comic.id] ?? 0}
+                  showFormatBadge={showFormatBadge}
+                  onOpen={onOpenComic}
+                  onPeek={onPeekComic}
+                />
+              ))}
+            </div>
+            {visibleIssues.length > renderLimit && <div ref={sentinelRef} style={{ height: "1px" }} />}
+          </>
         )}
       </main>
 
@@ -502,6 +652,7 @@ export function LibraryView({
         >
           <div
             className="modal-panel"
+            ref={pickerPanelRef}
             style={{ maxWidth: "560px" }}
             onClick={(e) => e.stopPropagation()}
           >

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CollectionRecord, ComicRecord, TagRecord } from "../../types/panel";
 import {
   addComicToCollection,
   addTagToComic,
+  applySeriesMetadata,
   coverThumbUrl,
   deleteTag,
   fetchOnlineMetadata,
@@ -17,6 +18,7 @@ import {
 } from "../../lib/tauri";
 import { formatComicSubmeta } from "../../lib/formatMeta";
 import { translate } from "../../i18n";
+import { useFocusTrap } from "../../lib/useFocusTrap";
 
 interface InstantPeekModalProps {
   comic: ComicRecord;
@@ -49,6 +51,8 @@ export function InstantPeekModal({
   const [memberCols, setMemberCols] = useState<Set<number>>(() => new Set());
   const [scrubIndex, setScrubIndex] = useState<number>(Math.max(0, comic.currentPage));
   const [coverFailed, setCoverFailed] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(panelRef, true);
 
   useEffect(() => {
     setLiveComic(comic);
@@ -209,7 +213,7 @@ export function InstantPeekModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-panel peek-modal">
+      <div className="modal-panel peek-modal" ref={panelRef}>
         <div className="modal-header" style={{ gap: "0.75rem" }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             {isRenaming ? (
@@ -343,15 +347,39 @@ export function InstantPeekModal({
                 <p className="peek-synopsis">
                   {liveComic.summary || translate(lang, "peekNoSynopsis")}
                 </p>
-                <div style={{ marginTop: "0.5rem" }}>
+                <div style={{ marginTop: "0.5rem", display: "flex", flexWrap: "wrap", gap: "0.45rem" }}>
                   <button
                     type="button"
                     className="btn"
                     disabled={fetchingMeta}
                     onClick={() => void handleFetchOnlineMeta()}
                   >
-                    {fetchingMeta ? "Searching ComicVine…" : "Fetch online metadata"}
+                    {fetchingMeta
+                      ? translate(lang, "searchingComicVine")
+                      : translate(lang, "fetchOnlineMetadataBtn")}
                   </button>
+                  {liveComic.series && (liveComic.writer || liveComic.penciller || liveComic.summary) && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        if (!isTauriRuntime() || !liveComic.series) return;
+                        void applySeriesMetadata(liveComic.series, {
+                          writer: liveComic.writer,
+                          penciller: liveComic.penciller,
+                          summary: liveComic.summary,
+                          year: liveComic.year,
+                        })
+                          .then((count) => {
+                            setMetaMessage(`Applied credits to ${count} issue(s) in "${liveComic.series}".`);
+                            onLibraryMutated();
+                          })
+                          .catch((err) => setMetaMessage(String(err)));
+                      }}
+                    >
+                      {translate(lang, "applyToSeriesBtn")}
+                    </button>
+                  )}
                 </div>
                 {metaMessage && (
                   <p style={{ margin: "0.35rem 0 0", fontSize: "0.82rem", color: "var(--text-secondary)" }}>

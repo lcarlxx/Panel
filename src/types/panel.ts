@@ -50,6 +50,7 @@ export interface ComicRecord {
   currentPage: number;
   readStatus: ReadStatus;
   readingDirection: ReadingDirection;
+  spreadOffset?: boolean;
   isMissing: boolean;
   errorMessage: string | null;
   coverAccent: string | null;
@@ -212,6 +213,45 @@ export interface AppSettings {
   comicvineApiKey?: string;
   showFormatBadge?: boolean;
   epubTheme?: EpubTheme;
+  readComicInfoXml?: boolean;
+  tapZoneMode?: TapZoneMode;
+  customKeymap?: Record<string, string>;
+}
+
+export type TapZoneMode = "standard" | "left-handed" | "right-handed" | "wide";
+
+export interface CropMarginsDto {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+export interface EpubHighlightRecord {
+  id: string;
+  comicId: number;
+  chapterIndex: number;
+  chapterTitle: string;
+  text: string;
+  color: string;
+  note: string;
+  createdAt: number;
+}
+
+export interface EpubPresetRecord {
+  id: string;
+  name: string;
+  settingsJson: string;
+  updatedAt: number;
+}
+
+export interface ReadingStatsRecord {
+  totalComics: number;
+  completedComics: number;
+  readingComics: number;
+  totalPagesRead: number;
+  pagesToday: number;
+  currentStreakDays: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -226,4 +266,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   language: "en",
   checkUpdatesPrompt: true,
   epubTheme: "dark",
+  readComicInfoXml: false,
+  tapZoneMode: "standard",
+  customKeymap: {},
 };

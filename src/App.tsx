@@ -43,6 +43,7 @@ import {
   takeLaunchFiles,
 } from "./lib/tauri";
 import { translate } from "./i18n";
+import { findNextIssue } from "./lib/seriesGroup";
 import { LibraryView } from "./components/library/LibraryView";
 import { TitleBar } from "./components/TitleBar";
 import { LongboxView } from "./components/library/LongboxView";
@@ -506,6 +507,13 @@ export default function App() {
     setActiveComic((prev) => (prev && prev.id === updated.id ? updated : prev));
   }, []);
 
+  const handleVisibleComicIds = useCallback((ids: number[]) => {
+    if (!isTauriRuntime() || ids.length === 0) return;
+    void queueThumbnails(ids);
+  }, []);
+
+  const nextIssue = activeComic ? findNextIssue(activeComic, comics, arcs) : null;
+
   return (
     <div className="app-shell">
       <TitleBar lang={lang} />
@@ -515,6 +523,8 @@ export default function App() {
           key={activeComic.id}
           comic={activeComic}
           settings={settings}
+          nextIssue={nextIssue}
+          onOpenNextIssue={(next) => handleOpenComic(next)}
           onExit={() => {
             setActiveComic(null);
             void refreshLibrary();
@@ -587,6 +597,7 @@ export default function App() {
           onOpenSettings={() => setShowSettings(true)}
           onOpenComic={(c) => handleOpenComic(c)}
           onPeekComic={(c) => setPeekComic(c)}
+          onVisibleComicIds={handleVisibleComicIds}
         />
         )}
       </div>

@@ -1381,3 +1381,82 @@
   gap: 0.4rem;
   flex-shrink: 0;
 }
+
+/* Stacked Series cards, Stats grid & Next-Issue card (Post-v0.6.0 Features) */
+.series-stack-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: var(--border-width) solid var(--ink-border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 4px 4px 0 #000000, 8px 8px 0 var(--bg-elevated), 9px 9px 0 var(--ink-subtle);
+  overflow: hidden;
+  transition: transform var(--motion-fast) var(--motion-step),
+    border-color var(--motion-fast) var(--motion-step);
+}
+
+.series-stack-card:hover {
+  transform: translate(-2px, -2px);
+  border-color: var(--accent);
+}
+
+.series-continue-btn {
+  margin: 0 0.65rem 0.65rem;
+  justify-content: center;
+}
+
+.series-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 0.55rem 0.85rem;
+  border: var(--border-width) solid var(--ink-border);
+  background: var(--bg-surface);
+  box-shadow: 3px 3px 0 #000000;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 0.5rem;
+}
+
+.stat-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.6rem 0.5rem;
+  border: var(--border-width) solid var(--ink-subtle);
+  background: var(--bg-canvas);
+}
+
+.stat-box strong {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+}
+
+.stat-box span {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+}
+
+.next-issue-card {
+  position: absolute;
+  right: 1rem;
+  bottom: 4.8rem;
+  z-index: 48;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  max-width: 280px;
+  padding: 0.8rem 0.95rem;
+  border: var(--border-width) solid var(--ink-border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 5px 5px 0 #000000;
+}

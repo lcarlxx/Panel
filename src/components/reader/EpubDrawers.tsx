@@ -1,5 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { TocEntry } from "../../types/panel";
+import {
+  deleteEpubPresetDb,
+  isTauriRuntime,
+  listEpubPresetsDb,
+  pickSaveTextPath,
+  saveTextFile,
+  upsertEpubPresetDb,
+} from "../../lib/tauri";
 import {
   BUILTIN_EPUB_PRESETS,
   DEFAULT_EPUB_TYPOGRAPHY,
@@ -132,6 +140,34 @@ export function EpubTypographyDrawer({
   const [customPresets, setCustomPresets] = useState(() => loadCustomPresets());
   const [presetName, setPresetName] = useState("");
   const patch = (p: Partial<EpubTypography>) => onChange({ ...typography, ...p });
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    listEpubPresetsDb()
+      .then((rows) => {
+        if (!active) return;
+        if (rows.length > 0) {
+          setCustomPresets(
+            rows.map((r) => ({
+              id: r.id,
+              name: r.name,
+              settings: JSON.parse(r.settingsJson) as Partial<EpubTypography>,
+            })),
+          );
+        } else {
+          // One-time idempotent migration from localStorage into SQLite
+          const local = loadCustomPresets();
+          for (const p of local) {
+            void upsertEpubPresetDb(p.id, p.name, JSON.stringify(p.settings)).catch(() => {});
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <aside
@@ -350,7 +386,12 @@ export function EpubTypographyDrawer({
                   className="chip"
                   aria-label={`Delete preset ${preset.name}`}
                   title={`Delete preset ${preset.name}`}
-                  onClick={() => setCustomPresets(deleteCustomPreset(preset.id))}
+                  onClick={() => {
+                    setCustomPresets(deleteCustomPreset(preset.id));
+                    if (isTauriRuntime()) {
+                      void deleteEpubPresetDb(preset.id).catch(() => {});
+                    }
+                  }}
                 >
                   ×
                 </button>
@@ -369,7 +410,16 @@ export function EpubTypographyDrawer({
               type="button"
               className="chip"
               onClick={() => {
-                setCustomPresets(saveCustomPreset(presetName, typography));
+                const updated = saveCustomPreset(presetName, typography);
+                setCustomPresets(updated);
+                if (isTauriRuntime()) {
+                  const saved = updated.find(
+                    (p) => p.name.toLowerCase() === presetName.trim().toLowerCase(),
+                  );
+                  if (saved) {
+                    void upsertEpubPresetDb(saved.id, saved.name, JSON.stringify(saved.settings)).catch(() => {});
+                  }
+                }
                 setPresetName("");
               }}
             >
@@ -428,13 +478,26 @@ export function EpubAnnotationsDrawer({
 }: EpubAnnotationsDrawerProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingNote, setEditingNote] = useState("");
-  const handleExport = (fmt: "txt" | "md" | "json") => {
+  const handleExport = async (fmt: "txt" | "md" | "json") => {
     const content = exportHighlights(bookTitle, comicId, highlights, fmt);
+    const defaultName = `${bookTitle.replace(/[^a-z0-9-_]+/gi, "_")}_notes.${fmt}`;
+    if (isTauriRuntime()) {
+      try {
+        const dest = await pickSaveTextPath(defaultName, fmt, `${fmt.toUpperCase()} File`);
+        if (!dest) return;
+        await saveTextFile(dest, content);
+        onNotify(`Exported ${highlights.length} annotations to ${dest}`);
+        return;
+      } catch (err) {
+        onNotify(String(err));
+        return;
+      }
+    }
     const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${bookTitle.replace(/[^a-z0-9-_]+/gi, "_")}_notes.${fmt}`;
+    a.download = defaultName;
     a.click();
     URL.revokeObjectURL(url);
     onNotify(`Exported ${highlights.length} annotations as .${fmt}`);

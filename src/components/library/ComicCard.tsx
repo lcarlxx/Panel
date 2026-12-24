@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useRef,
   useState,
@@ -21,7 +22,7 @@ interface ComicCardProps {
   showFormatBadge?: boolean;
 }
 
-export function ComicCard({
+export const ComicCard = memo(function ComicCard({
   comic,
   lang,
   thumbVersion,
@@ -181,4 +182,4 @@ export function ComicCard({
       )}
     </div>
   );
-}
+});

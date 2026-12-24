@@ -7,8 +7,11 @@ import type {
   BookmarkRecord,
   CollectionRecord,
   ComicRecord,
+  CropMarginsDto,
   DuplicateGroup,
   EpubBookInfo,
+  EpubHighlightRecord,
+  EpubPresetRecord,
   FolderRecord,
   LibraryQuery,
   OcrJobStatus,
@@ -17,6 +20,7 @@ import type {
   PanelRectInput,
   PanelRectRecord,
   ReadingArcRecord,
+  ReadingStatsRecord,
   ScanReport,
   TagRecord,
   TextChapterDto,
@@ -418,4 +422,110 @@ export async function listenOcrProgress(
   cb: (status: OcrJobStatus) => void,
 ): Promise<UnlistenFn> {
   return listen<OcrJobStatus>("panel://ocr-progress", (event) => cb(event.payload));
+}
+
+export async function setComicSpreadOffset(comicId: number, offset: boolean): Promise<void> {
+  return invoke("set_comic_spread_offset", { comicId, offset });
+}
+
+export async function getPageCropMargins(
+  comicId: number,
+  pageIndex: number,
+): Promise<CropMarginsDto> {
+  return invoke("get_page_crop_margins", { comicId, pageIndex });
+}
+
+export async function autoDetectPagePanels(
+  comicId: number,
+  pageIndex: number,
+  direction: string,
+): Promise<PanelRectRecord[]> {
+  return invoke("auto_detect_page_panels", { comicId, pageIndex, direction });
+}
+
+export async function applySeriesMetadata(
+  seriesName: string,
+  meta: { writer?: string | null; penciller?: string | null; summary?: string | null; year?: number | null },
+): Promise<number> {
+  return invoke("apply_series_metadata", {
+    seriesName,
+    writer: meta.writer ?? null,
+    penciller: meta.penciller ?? null,
+    summary: meta.summary ?? null,
+    year: meta.year ?? null,
+  });
+}
+
+export async function listEpubHighlightsDb(comicId: number): Promise<EpubHighlightRecord[]> {
+  return invoke("list_epub_highlights", { comicId });
+}
+
+export async function upsertEpubHighlightDb(highlight: EpubHighlightRecord): Promise<void> {
+  return invoke("upsert_epub_highlight", { highlight });
+}
+
+export async function deleteEpubHighlightDb(id: string): Promise<void> {
+  return invoke("delete_epub_highlight", { id });
+}
+
+export async function listEpubPresetsDb(): Promise<EpubPresetRecord[]> {
+  return invoke("list_epub_presets");
+}
+
+export async function upsertEpubPresetDb(
+  id: string,
+  name: string,
+  settingsJson: string,
+): Promise<void> {
+  return invoke("upsert_epub_preset", { id, name, settingsJson });
+}
+
+export async function deleteEpubPresetDb(id: string): Promise<void> {
+  return invoke("delete_epub_preset", { id });
+}
+
+export async function getReaderPref(key: string): Promise<string | null> {
+  return invoke("get_reader_pref", { key });
+}
+
+export async function setReaderPref(key: string, valueJson: string): Promise<void> {
+  return invoke("set_reader_pref", { key, valueJson });
+}
+
+export async function pickSaveTextPath(
+  defaultName: string,
+  ext: string,
+  filterLabel: string,
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await save({
+    defaultPath: defaultName,
+    filters: [{ name: filterLabel, extensions: [ext] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function saveTextFile(destPath: string, content: string): Promise<void> {
+  return invoke("save_text_file", { destPath, content });
+}
+
+export async function pickOpenBackupPath(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    multiple: false,
+    filters: [{ name: "Panel Backup (JSON)", extensions: ["json"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function exportLibraryBackup(): Promise<string> {
+  return invoke("export_library_backup");
+}
+
+export async function importLibraryBackup(json: string): Promise<number> {
+  return invoke("import_library_backup", { json });
+}
+
+export async function getReadingStats(): Promise<ReadingStatsRecord> {
+  return invoke("get_reading_stats");
 }

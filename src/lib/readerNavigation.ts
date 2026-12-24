@@ -11,6 +11,7 @@ export function computeVisiblePages(
   layout: ReaderLayout,
   direction: ReadingDirection,
   widePages: ReadonlySet<number>,
+  spreadOffset = false,
 ): number[] {
   if (totalPages <= 0) return [];
   const clamped = Math.max(0, Math.min(totalPages - 1, currentPage));
@@ -19,8 +20,8 @@ export function computeVisiblePages(
     return [clamped];
   }
 
-  // Show cover (index 0) solo, or any detected wide landscape spread solo
-  if (clamped === 0 || widePages.has(clamped)) {
+  // Standard pairing shows cover (index 0) solo unless `spreadOffset` shifts pairing to (0,1), (2,3)...
+  if ((!spreadOffset && clamped === 0) || widePages.has(clamped)) {
     return [clamped];
   }
 
@@ -39,6 +40,7 @@ export function stepPageIndex(
   delta: 1 | -1,
   layout: ReaderLayout,
   widePages: ReadonlySet<number>,
+  spreadOffset = false,
 ): number {
   if (totalPages <= 0) return 0;
   const clamped = Math.max(0, Math.min(totalPages - 1, currentPage));
@@ -48,7 +50,7 @@ export function stepPageIndex(
   }
 
   if (delta === 1) {
-    const visible = computeVisiblePages(clamped, totalPages, layout, "ltr", widePages);
+    const visible = computeVisiblePages(clamped, totalPages, layout, "ltr", widePages, spreadOffset);
     const step = visible.length;
     // Already displaying the last page inside the current spread — don't re-show it solo
     if (clamped + step >= totalPages) {
@@ -67,16 +69,37 @@ export function stepPageIndex(
 }
 
 export type TapZone = "left" | "center" | "right";
+export type TapZoneMode = "standard" | "left-handed" | "right-handed" | "wide";
 
 /**
- * Classifies horizontal tap position with generous 28% left/right thumb edge zones.
+ * Classifies horizontal tap position according to the chosen ergonomic tap zone preset.
  */
-export function classifyTapZone(clientX: number, containerWidth: number): TapZone {
+export function classifyTapZone(
+  clientX: number,
+  containerWidth: number,
+  mode: TapZoneMode = "standard",
+): TapZone {
   if (containerWidth <= 0) return "center";
   const ratio = clientX / containerWidth;
-  if (ratio < 0.28) return "left";
-  if (ratio > 0.72) return "right";
-  return "center";
+  switch (mode) {
+    case "left-handed":
+      if (ratio < 0.4) return "left";
+      if (ratio > 0.85) return "right";
+      return "center";
+    case "right-handed":
+      if (ratio < 0.15) return "left";
+      if (ratio > 0.6) return "right";
+      return "center";
+    case "wide":
+      if (ratio < 0.36) return "left";
+      if (ratio > 0.64) return "right";
+      return "center";
+    case "standard":
+    default:
+      if (ratio < 0.28) return "left";
+      if (ratio > 0.72) return "right";
+      return "center";
+  }
 }
 
 /**
