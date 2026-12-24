@@ -1839,20 +1839,24 @@ export function ReaderView({
     >
       {/* Top zero-chrome HUD */}
       <header className={`reader-hud-top${hudVisible ? "" : " hidden"}`}>
-        <button type="button" className="btn" onClick={onExit}>
-          ← {translate(lang, "backToLibrary")}
-        </button>
+        <div className="reader-hud-left">
+          <button type="button" className="btn" onClick={onExit}>
+            ← {translate(lang, "backToLibrary")}
+          </button>
 
-        <div className="reader-hud-title">
-          <h2>{comic.title}</h2>
-          <div className="reader-hud-meta">
-            {translate(lang, isTextDoc ? "chapterIndicator" : "pageIndicator", {
-              current: currentPage + 1,
-              total: totalPages,
-            })}
-            {!isTextDoc && ` · ${Math.round(zoom * 100)}%`}
+          <div className="reader-hud-title">
+            <h2>{comic.title}</h2>
+            <div className="reader-hud-meta">
+              {translate(lang, isTextDoc ? "chapterIndicator" : "pageIndicator", {
+                current: currentPage + 1,
+                total: totalPages,
+              })}
+              {!isTextDoc && ` · ${Math.round(zoom * 100)}%`}
+            </div>
           </div>
         </div>
+
+        <div className="reader-hud-controls">
 
         {isTextDoc && (
           <>
@@ -2121,6 +2125,7 @@ export function ReaderView({
         >
           ?
         </button>
+        </div>
       </header>
 
       {/* Bookmarks list popover */}
