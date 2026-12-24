@@ -82,7 +82,7 @@ Re-executed post-fix via standalone release-mode Rust harness `qa_runner` (`C:\U
 | RDR-01 | Unit tests: layouts, spread pairing, RTL, fit, zoom, navigation | Pass | All Vitest + E2E tests pass | PASS | `npm test` + E2E |
 | RDR-02 | Panel guide clamping | Save `(-1.0, 2.0, 5.0, -0.5)` | Clamped to `(0, 0.98, 1, 0.02)` | PASS | `qa_runner` §5 |
 | RDR-03 | Delete chapter/splash tick UI | Button calls `delete_page_tick` | Wired toggle/delete in `ReaderView.tsx` (fixed `BUG-13`) | PASS | `ReaderView.tsx` |
-| RDR-04 | `zoomHotkeysEnabled` conflict | `Ctrl++`/`Ctrl+-`/`Ctrl+0` zooms reader only | Set `"zoomHotkeysEnabled": false` in `tauri.conf.json` (fixed `BUG-09`) | PASS | `tauri.conf.json` |
+| RDR-04 | `zoomHotkeysEnabled` & trackpad pinch | Trackpad pinch zooms reader; `Ctrl++`/`Ctrl+-`/`Ctrl+0` don't zoom chrome | `"zoomHotkeysEnabled": true` kept for WebView2 DirectManipulation pinch; capture-phase `preventDefault()` in `App.tsx` blocks chrome zoom (`BUG-09`) | PASS | `tauri.conf.json`, `App.tsx`, `ReaderView.test.tsx` |
 | RDR-05 | Webtoon scroll progress & unmount | Smooth scroll, no jump | Deferred to v0.7.0 (`PERF-06`) | PARTIAL | Deferred (`PERF-06`) |
 | RDR-06 | Display scaling (100%–200%), multi-monitor drag, fullscreen, Save Page unwritable dest | Real desktop test | Documented in `TOUCH_TEST_CHECKLIST.md` | NEEDS HUMAN | Hardware/UI |
 

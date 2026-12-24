@@ -111,15 +111,19 @@ export default function App() {
       }
     };
     const preventBrowserZoomKeys = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && ["+", "=", "-", "_", "0"].includes(e.key)) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        (["+", "=", "-", "_", "0"].includes(e.key) ||
+          ["NumpadAdd", "NumpadSubtract", "Numpad0"].includes(e.code))
+      ) {
         e.preventDefault();
       }
     };
-    window.addEventListener("wheel", preventBrowserZoomWheel, { passive: false });
-    window.addEventListener("keydown", preventBrowserZoomKeys);
+    window.addEventListener("wheel", preventBrowserZoomWheel, { passive: false, capture: true });
+    window.addEventListener("keydown", preventBrowserZoomKeys, { capture: true });
     return () => {
-      window.removeEventListener("wheel", preventBrowserZoomWheel);
-      window.removeEventListener("keydown", preventBrowserZoomKeys);
+      window.removeEventListener("wheel", preventBrowserZoomWheel, { capture: true });
+      window.removeEventListener("keydown", preventBrowserZoomKeys, { capture: true });
     };
   }, []);
 
@@ -508,6 +512,7 @@ export default function App() {
       <div className="app-shell-body">
         {activeComic ? (
         <ReaderView
+          key={activeComic.id}
           comic={activeComic}
           settings={settings}
           onExit={() => {

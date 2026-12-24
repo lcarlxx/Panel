@@ -110,14 +110,6 @@ export function ComicCard({
         onPointerLeave={clearHold}
         title={translate(lang, "peekHint")}
         aria-label={translate(lang, "openComicLabel", { title: comic.title })}
-        style={{
-          all: "unset",
-          display: "flex",
-          flexDirection: "column",
-          width: "100%",
-          height: "100%",
-          cursor: "pointer",
-        }}
       >
         <div className="cover-frame">
           {comic.format === "txt" || hasError || comic.isMissing || imgFailed ? (

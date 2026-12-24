@@ -477,4 +477,90 @@ describe("ReaderView", () => {
     });
     expect(screen.getByText(/Page 6 \/ 10/)).toBeTruthy();
   });
+
+  it("cancels pending pinch settle timer on '0' reset and supports EPUB trackpad pinch and +/-/0 font sizing", () => {
+    vi.useFakeTimers();
+    try {
+      const { unmount } = render(
+        <ReaderView
+          comic={sampleComic}
+          settings={DEFAULT_SETTINGS}
+          onExit={() => {}}
+          onProgressUpdated={() => {}}
+          onNotify={() => {}}
+        />,
+      );
+
+      const stage = screen.getByRole("region", { name: /Reading Watchmen #1/i });
+      act(() => {
+        stage.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaY: -40,
+            ctrlKey: true,
+            clientX: 500,
+            clientY: 400,
+            cancelable: true,
+            bubbles: true,
+          }),
+        );
+      });
+      // Immediately press '0' before the 110ms settle timer fires — zoom must stay at 100%
+      fireEvent.keyDown(window, { key: "0" });
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(screen.getByText(/100%/)).toBeTruthy();
+
+      // Numpad zoom shortcuts work cleanly
+      fireEvent.keyDown(window, { key: "Add", code: "NumpadAdd" });
+      expect(screen.getAllByText(/120%/).length).toBeGreaterThan(0);
+      fireEvent.keyDown(window, { key: "0", code: "Numpad0" });
+      expect(screen.getAllByText(/100%/).length).toBeGreaterThan(0);
+      unmount();
+
+      // EPUB trackpad pinch (ctrlKey + wheel) and +/-/0 control font size instead of hidden image zoom
+      const epubComic: ComicRecord = {
+        ...sampleComic,
+        id: 99,
+        format: "epub",
+        title: "Dune",
+        pageCount: 5,
+        currentPage: 0,
+      };
+      window.localStorage.removeItem("panel.epub.typography.book.99");
+      render(
+        <ReaderView
+          comic={epubComic}
+          settings={DEFAULT_SETTINGS}
+          onExit={() => {}}
+          onProgressUpdated={() => {}}
+          onNotify={() => {}}
+        />,
+      );
+
+      const getFontSize = () =>
+        JSON.parse(window.localStorage.getItem("panel.epub.typography.book.99") || '{"fontSizePx":18}')
+          .fontSizePx;
+
+      act(() => {
+        window.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaY: -30,
+            ctrlKey: true,
+            cancelable: true,
+            bubbles: true,
+          }),
+        );
+      });
+      expect(getFontSize()).toBeGreaterThan(18);
+
+      const afterPinch = getFontSize();
+      fireEvent.keyDown(window, { key: "+" });
+      expect(getFontSize()).toBe(afterPinch + 2);
+      fireEvent.keyDown(window, { key: "0" });
+      expect(getFontSize()).toBe(18);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

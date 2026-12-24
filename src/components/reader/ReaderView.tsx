@@ -280,6 +280,7 @@ export function ReaderView({
   });
   const pendingTapTimerRef = useRef<number | null>(null);
   const wheelPinchSettleTimerRef = useRef<number | null>(null);
+  const epubPinchAccumRef = useRef<number>(0);
   const wheelSwipeAccumRef = useRef<number>(0);
   const wheelSwipeYAccumRef = useRef<number>(0);
   const lastWheelTimeRef = useRef<number>(0);
@@ -544,6 +545,12 @@ export function ReaderView({
   }, [fittedPages, stageSize.height, stageSize.width]);
 
   const resetTransform = useCallback(() => {
+    if (wheelPinchSettleTimerRef.current !== null) {
+      window.clearTimeout(wheelPinchSettleTimerRef.current);
+      wheelPinchSettleTimerRef.current = null;
+    }
+    wheelStateRef.current.zoom = 1;
+    wheelStateRef.current.pan = { x: 0, y: 0 };
     setZoom(1);
     setCommittedZoom(1);
     setPan({ x: 0, y: 0 });
@@ -656,6 +663,11 @@ export function ReaderView({
 
   const adjustZoom = useCallback(
     (factorOrValue: number, absolute = false, focusPoint?: { x: number; y: number }) => {
+      if (wheelPinchSettleTimerRef.current !== null) {
+        window.clearTimeout(wheelPinchSettleTimerRef.current);
+        wheelPinchSettleTimerRef.current = null;
+      }
+      setIsPinching(false);
       setFitMode("custom");
       const rect = stageRef.current?.getBoundingClientRect();
       const stageW = rect && rect.width > 0 ? rect.width : stageSize.width;
@@ -667,6 +679,9 @@ export function ReaderView({
       const targetZoom = Math.max(1.0, Math.min(5.0, Number(rawTarget.toFixed(2))));
 
       if (targetZoom <= 1.01) {
+        wheelStateRef.current.zoom = 1;
+        wheelStateRef.current.pan = { x: 0, y: 0 };
+        setFitMode("fit-screen");
         setZoom(1);
         setCommittedZoom(1);
         setPan({ x: 0, y: 0 });
@@ -688,23 +703,26 @@ export function ReaderView({
           stageW,
           stageH,
         );
+        wheelStateRef.current.zoom = res.zoom;
+        wheelStateRef.current.pan = res.pan;
         setZoom(res.zoom);
         setCommittedZoom(res.zoom);
         setPan(res.pan);
       } else {
+        const clampedPan = clampPanOffset(
+          pan.x,
+          pan.y,
+          contentBounds.width,
+          contentBounds.height,
+          stageW,
+          stageH,
+          targetZoom,
+        );
+        wheelStateRef.current.zoom = targetZoom;
+        wheelStateRef.current.pan = clampedPan;
         setZoom(targetZoom);
         setCommittedZoom(targetZoom);
-        setPan((prev) =>
-          clampPanOffset(
-            prev.x,
-            prev.y,
-            contentBounds.width,
-            contentBounds.height,
-            stageW,
-            stageH,
-            targetZoom,
-          ),
-        );
+        setPan(clampedPan);
       }
     },
     [contentBounds.height, contentBounds.width, pan.x, pan.y, stageSize.height, stageSize.width, zoom],
@@ -984,6 +1002,44 @@ export function ReaderView({
 
       if (showShortcuts) return;
 
+      if (e.code === "NumpadAdd" && e.key !== "+") {
+        e.preventDefault();
+        if (isTextDoc) {
+          updateEpubTypography({
+            ...epubTypography,
+            fontSizePx: Math.max(14, Math.min(32, epubTypography.fontSizePx + 2)),
+          });
+        } else {
+          adjustZoom(1.2);
+        }
+        return;
+      }
+      if (e.code === "NumpadSubtract" && e.key !== "-") {
+        e.preventDefault();
+        if (isTextDoc) {
+          updateEpubTypography({
+            ...epubTypography,
+            fontSizePx: Math.max(14, Math.min(32, epubTypography.fontSizePx - 2)),
+          });
+        } else {
+          adjustZoom(1 / 1.2);
+        }
+        return;
+      }
+      if (e.code === "Numpad0" && e.key !== "0") {
+        e.preventDefault();
+        if (isTextDoc) {
+          updateEpubTypography({
+            ...epubTypography,
+            fontSizePx: 18,
+          });
+        } else {
+          setFitMode("fit-screen");
+          resetTransform();
+        }
+        return;
+      }
+
       switch (e.key) {
         case "ArrowRight":
           e.preventDefault();
@@ -1068,17 +1124,38 @@ export function ReaderView({
         case "+":
         case "=":
           e.preventDefault();
-          adjustZoom(1.2);
+          if (isTextDoc) {
+            updateEpubTypography({
+              ...epubTypography,
+              fontSizePx: Math.max(14, Math.min(32, epubTypography.fontSizePx + 2)),
+            });
+          } else {
+            adjustZoom(1.2);
+          }
           break;
         case "-":
         case "_":
           e.preventDefault();
-          adjustZoom(1 / 1.2);
+          if (isTextDoc) {
+            updateEpubTypography({
+              ...epubTypography,
+              fontSizePx: Math.max(14, Math.min(32, epubTypography.fontSizePx - 2)),
+            });
+          } else {
+            adjustZoom(1 / 1.2);
+          }
           break;
         case "0":
           e.preventDefault();
-          setFitMode("fit-screen");
-          resetTransform();
+          if (isTextDoc) {
+            updateEpubTypography({
+              ...epubTypography,
+              fontSizePx: 18,
+            });
+          } else {
+            setFitMode("fit-screen");
+            resetTransform();
+          }
           break;
         case "f":
         case "F":
@@ -1114,8 +1191,7 @@ export function ReaderView({
     cycleEpubLayout,
     cycleEpubTheme,
     direction,
-    epubTypography.layout,
-    epubTypography.writingMode,
+    epubTypography,
     goToPage,
     handleEpubStep,
     isFullscreen,
@@ -1134,6 +1210,7 @@ export function ReaderView({
     toggleBookmark,
     toggleFullscreen,
     totalPages,
+    updateEpubTypography,
   ]);
 
   // Unified Pointer Events (touch + mouse share one non-conflicting gesture state machine)
@@ -1436,6 +1513,8 @@ export function ReaderView({
     pan,
     layout,
     isTextDoc,
+    epubTypography,
+    updateEpubTypography,
     direction,
     contentBounds,
     stageSize,
@@ -1446,6 +1525,8 @@ export function ReaderView({
     pan,
     layout,
     isTextDoc,
+    epubTypography,
+    updateEpubTypography,
     direction,
     contentBounds,
     stageSize,
@@ -1511,19 +1592,35 @@ export function ReaderView({
       const st = wheelStateRef.current;
       const targetEl = e.target instanceof Element ? e.target : null;
       const isOverModalOrDrawer = Boolean(
-        targetEl?.closest(".modal-backdrop, .search-drawer, .bookmarks-popover"),
+        targetEl?.closest(".modal-backdrop, .search-drawer, .bookmarks-popover, .epub-drawer"),
       );
       const isOverScrollableChrome = Boolean(
         targetEl?.closest(
-          ".app-titlebar, .modal-backdrop, .search-drawer, .bookmarks-popover, .reader-hud-bottom, .reader-hud-top, .guided-bar",
+          ".app-titlebar, .modal-backdrop, .search-drawer, .bookmarks-popover, .epub-drawer, .reader-hud-bottom, .reader-hud-top, .guided-bar",
         ),
       );
 
       // 1. Trackpad pinch-to-zoom & Mouse Ctrl+Wheel (capture on window so WebView2 never zooms UI chrome)
       if (e.ctrlKey) {
         e.preventDefault();
-        if (st.isTextDoc || isOverModalOrDrawer) return;
+        if (isOverModalOrDrawer) return;
         const primaryDelta = e.deltaY !== 0 ? e.deltaY : e.deltaZ;
+        if (st.isTextDoc) {
+          const pxDelta =
+            e.deltaMode === 1 ? primaryDelta * 32 : e.deltaMode === 2 ? primaryDelta * 400 : primaryDelta;
+          epubPinchAccumRef.current += pxDelta;
+          const threshold = 24;
+          if (Math.abs(epubPinchAccumRef.current) >= threshold) {
+            const steps = Math.trunc(epubPinchAccumRef.current / threshold);
+            epubPinchAccumRef.current -= steps * threshold;
+            const nextSize = Math.max(14, Math.min(32, st.epubTypography.fontSizePx - steps));
+            if (nextSize !== st.epubTypography.fontSizePx) {
+              st.epubTypography = { ...st.epubTypography, fontSizePx: nextSize };
+              st.updateEpubTypography(st.epubTypography);
+            }
+          }
+          return;
+        }
         const factor = computeWheelZoomFactor(primaryDelta, e.deltaMode);
         applyPinchFactor(factor, e.clientX, e.clientY);
         return;
