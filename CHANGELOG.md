@@ -4,6 +4,23 @@ All notable changes to **Panel** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-24
+
+### Added
+- **Schema v5, unambiguous relink & Backup v2 (`f28e48c`):** two-pass unambiguous file relinking preserving state on moves/renames, cloud-placeholder attribute guard so OneDrive/cloud-only files aren't accidentally triggered, and transactional backup v2 without storing API keys.
+- **Safe `.cbl` reading-list import (`2e78e61`):** XXE-safe bounded `.cbl` parser preserving reading order, matched/uncertain/missing classification, preview modal with manual override, and volume extraction from `ComicInfo.xml`/filenames.
+- **Per-series GPU scan cleanup presets (`113bfba`):** intensity slider and before/after toggle for scan cleanup applied per series without altering saved page bytes.
+- **Multi-match in-book & OCR text search (`7671ebd`):** returns up to 300 total / 50 per-page hits with `match_index`, chapter headings in `SearchDrawer`, and targeted match highlighting and scrolling.
+- **EPUB width & highlight toolbar (`7671ebd`):** configurable screen-width slider (`35%–100%` or `Auto`) in the typography drawer, inline chapter highlight rendering, and a draggable selection highlight toolbar.
+
+### Changed
+- **File associations & CLI/URI hardening (`5349b9d`):** dropped `.pdf` default file association (PDF reading remains supported in-app) and hardened Windows CLI, verbatim-prefix, URI, and Unicode path argument handling.
+- **Removed Guided Panel View UI (`7671ebd`):** removed `GuidedPanelOverlay`, `panelGuide` helpers, unused panel RPC bindings, and related reader/settings/i18n controls.
+- Updated `USER_AGENT` to `PanelComicReader/0.7`.
+
+### Fixed
+- **Webtoon zoom & scroll tracking (`5319428`, `7671ebd`):** anchored vertical and horizontal scroll position during webtoon zoom and pinch gestures, and added `computeWebtoonActivePage` with pending scroll alignment for continuous reading.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added
