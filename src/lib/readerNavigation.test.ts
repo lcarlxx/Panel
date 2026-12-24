@@ -7,6 +7,7 @@ import {
   computePointZoomTransform,
   computeTargetRenderWidth,
   computeVisiblePages,
+  computeWebtoonZoomScrollLeft,
   computeWheelZoomFactor,
   evaluateSwipeGesture,
   horizontalActionToStep,
@@ -133,5 +134,39 @@ describe("readerNavigation", () => {
       z = next.zoom;
     }
     expect(z).toBeGreaterThan(1.04);
+  });
+
+  it("keeps the horizontal anchor centered when zooming webtoon columns", () => {
+    // Centered 920px strip inside 1280px viewport, zoomed 2x around viewport center (relX=640)
+    const centered = computeWebtoonZoomScrollLeft({
+      clientWidth: 1280,
+      oldWidth: 920,
+      newWidth: 1840,
+      oldScrollLeft: 0,
+      relX: 640,
+    });
+    expect(centered).toBeCloseTo(280, 1);
+
+    // Zooming back to <= viewport width resets scrollLeft to 0
+    expect(
+      computeWebtoonZoomScrollLeft({
+        clientWidth: 1280,
+        oldWidth: 1840,
+        newWidth: 920,
+        oldScrollLeft: 280,
+        relX: 640,
+      }),
+    ).toBe(0);
+
+    // Right-edge anchor clamps to maxScrollLeft (1840 - 1280 = 560)
+    expect(
+      computeWebtoonZoomScrollLeft({
+        clientWidth: 1280,
+        oldWidth: 920,
+        newWidth: 1840,
+        oldScrollLeft: 0,
+        relX: 1200,
+      }),
+    ).toBe(560);
   });
 });

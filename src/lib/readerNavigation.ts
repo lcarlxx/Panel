@@ -376,3 +376,27 @@ export function computePointZoomTransform(
     viewportHeight,
   });
 }
+
+/**
+ * Computes the horizontal scrollLeft that keeps the pixel under `relX`
+ * (relative to the scroller's left edge) anchored when a centered webtoon column
+ * resizes from `oldWidth` to `newWidth` inside a container of width `clientWidth`.
+ */
+export function computeWebtoonZoomScrollLeft(input: {
+  clientWidth: number;
+  oldWidth: number;
+  newWidth: number;
+  oldScrollLeft: number;
+  relX: number;
+}): number {
+  const { clientWidth, oldWidth, newWidth, oldScrollLeft, relX } = input;
+  if (clientWidth <= 0 || oldWidth <= 0 || newWidth <= clientWidth) {
+    return 0;
+  }
+  const oldSlotLeft = Math.max(0, (clientWidth - oldWidth) / 2);
+  const contentX = oldScrollLeft + relX - oldSlotLeft;
+  const fracX = Math.max(0, Math.min(1, contentX / oldWidth));
+  const desired = fracX * newWidth - relX;
+  const maxScrollLeft = Math.max(0, newWidth - clientWidth);
+  return Math.max(0, Math.min(maxScrollLeft, desired));
+}

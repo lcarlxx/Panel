@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -75,6 +76,7 @@ import {
   computePointZoomTransform,
   computeTargetRenderWidth,
   computeVisiblePages,
+  computeWebtoonZoomScrollLeft,
   computeWheelZoomFactor,
   evaluateSwipeGesture,
   horizontalActionToStep,
@@ -393,6 +395,111 @@ export function ReaderView({
   const readerRootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const webtoonRef = useRef<HTMLDivElement>(null);
+  const webtoonZoomAnchorRef = useRef<{
+    pageIdx: number;
+    fracY: number;
+    relY: number;
+    oldZoom: number;
+    scrollLeft: number;
+  } | null>(null);
+  const webtoonZoomingTimerRef = useRef<number | null>(null);
+  const webtoonZoomingRef = useRef(false);
+
+  const captureWebtoonZoomAnchor = useCallback(
+    (oldZoom: number, newZoom: number, focusX?: number, focusY?: number) => {
+      const el = webtoonRef.current;
+      if (!el) return;
+      const pending = webtoonZoomAnchorRef.current;
+      const effectiveOldZoom = pending ? pending.oldZoom : oldZoom;
+      const rect = el.getBoundingClientRect();
+      const clientW = el.clientWidth || rect.width || window.innerWidth;
+      const clientH = el.clientHeight || rect.height || window.innerHeight;
+      const baseW = Math.min(920, clientW || 920);
+      const oldW = Math.max(1, baseW * effectiveOldZoom);
+      const newW = Math.max(1, baseW * newZoom);
+      const relX =
+        focusX !== undefined && focusX !== 0
+          ? focusX - rect.left
+          : clientW / 2;
+      const relY =
+        focusY !== undefined && focusY !== 0
+          ? focusY - rect.top
+          : clientH / 2;
+      const targetClientY = rect.top + relY;
+
+      const slots = el.querySelectorAll<HTMLElement>("[data-webtoon-page]");
+      let anchorSlot: HTMLElement | null = null;
+      let bestDist = Infinity;
+      slots.forEach((slot) => {
+        const sr = slot.getBoundingClientRect();
+        if (targetClientY >= sr.top && targetClientY <= sr.bottom) {
+          anchorSlot = slot;
+          bestDist = 0;
+        } else if (bestDist > 0) {
+          const d = Math.min(
+            Math.abs(targetClientY - sr.top),
+            Math.abs(targetClientY - sr.bottom),
+          );
+          if (d < bestDist) {
+            bestDist = d;
+            anchorSlot = slot;
+          }
+        }
+      });
+
+      const foundSlot = anchorSlot as HTMLElement | null;
+      const pageIdx = foundSlot
+        ? Number(foundSlot.getAttribute("data-webtoon-page"))
+        : currentPage;
+      const sr = foundSlot?.getBoundingClientRect();
+      const fracY =
+        sr && sr.height > 0 ? (targetClientY - sr.top) / sr.height : 0;
+
+      const scrollLeft = computeWebtoonZoomScrollLeft({
+        clientWidth: clientW,
+        oldWidth: oldW,
+        newWidth: newW,
+        oldScrollLeft: el.scrollLeft,
+        relX,
+      });
+
+      webtoonZoomAnchorRef.current = {
+        pageIdx: pending ? pending.pageIdx : Number.isFinite(pageIdx) ? pageIdx : currentPage,
+        fracY: pending ? pending.fracY : fracY,
+        relY,
+        oldZoom: effectiveOldZoom,
+        scrollLeft,
+      };
+      webtoonZoomingRef.current = true;
+      if (webtoonZoomingTimerRef.current !== null) {
+        window.clearTimeout(webtoonZoomingTimerRef.current);
+      }
+      webtoonZoomingTimerRef.current = window.setTimeout(() => {
+        webtoonZoomingRef.current = false;
+        webtoonZoomingTimerRef.current = null;
+      }, 160);
+    },
+    [currentPage],
+  );
+
+  // Restore exact vertical & horizontal anchor synchronously before paint when webtoon zooms
+  useLayoutEffect(() => {
+    if (layout !== "webtoon") return;
+    const anchor = webtoonZoomAnchorRef.current;
+    const el = webtoonRef.current;
+    if (!anchor || !el) return;
+    webtoonZoomAnchorRef.current = null;
+
+    const slot = el.querySelector<HTMLElement>(`[data-webtoon-page="${anchor.pageIdx}"]`);
+    if (slot) {
+      const containerRect = el.getBoundingClientRect();
+      const slotRect = slot.getBoundingClientRect();
+      const desiredTopInViewport = anchor.relY - anchor.fracY * slotRect.height;
+      const currentTopInViewport = slotRect.top - containerRect.top;
+      el.scrollTop = Math.max(0, el.scrollTop + (currentTopInViewport - desiredTopInViewport));
+    }
+    el.scrollLeft = anchor.scrollLeft;
+  }, [layout, zoom]);
 
   const totalPages = Math.max(1, comic.pageCount);
 
@@ -444,6 +551,9 @@ export function ReaderView({
       }
       if (wheelPinchSettleTimerRef.current !== null) {
         window.clearTimeout(wheelPinchSettleTimerRef.current);
+      }
+      if (webtoonZoomingTimerRef.current !== null) {
+        window.clearTimeout(webtoonZoomingTimerRef.current);
       }
     };
   }, []);
@@ -786,15 +896,25 @@ export function ReaderView({
         wheelPinchSettleTimerRef.current = null;
       }
       setIsPinching(false);
+      const rawTarget = absolute ? factorOrValue : zoom * factorOrValue;
+      const targetZoom = Math.max(1.0, Math.min(5.0, Number(rawTarget.toFixed(2))));
+
+      if (layout === "webtoon") {
+        captureWebtoonZoomAnchor(zoom, targetZoom, focusPoint?.x, focusPoint?.y);
+        wheelStateRef.current.zoom = targetZoom <= 1.01 ? 1 : targetZoom;
+        wheelStateRef.current.pan = { x: 0, y: 0 };
+        setZoom(targetZoom <= 1.01 ? 1 : targetZoom);
+        setCommittedZoom(targetZoom <= 1.01 ? 1 : targetZoom);
+        setPan({ x: 0, y: 0 });
+        return;
+      }
+
       setFitMode("custom");
       const rect = stageRef.current?.getBoundingClientRect();
       const stageW = rect && rect.width > 0 ? rect.width : stageSize.width;
       const stageH = rect && rect.height > 0 ? rect.height : stageSize.height;
       const centerX = rect ? rect.left + stageW / 2 : stageW / 2;
       const centerY = rect ? rect.top + stageH / 2 : stageH / 2;
-
-      const rawTarget = absolute ? factorOrValue : zoom * factorOrValue;
-      const targetZoom = Math.max(1.0, Math.min(5.0, Number(rawTarget.toFixed(2))));
 
       if (targetZoom <= 1.01) {
         wheelStateRef.current.zoom = 1;
@@ -843,7 +963,17 @@ export function ReaderView({
         setPan(clampedPan);
       }
     },
-    [contentBounds.height, contentBounds.width, pan.x, pan.y, stageSize.height, stageSize.width, zoom],
+    [
+      captureWebtoonZoomAnchor,
+      contentBounds.height,
+      contentBounds.width,
+      layout,
+      pan.x,
+      pan.y,
+      stageSize.height,
+      stageSize.width,
+      zoom,
+    ],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -1727,6 +1857,7 @@ export function ReaderView({
     contentBounds,
     stageSize,
     stepPage,
+    captureWebtoonZoomAnchor,
   });
   wheelStateRef.current = {
     zoom,
@@ -1739,12 +1870,43 @@ export function ReaderView({
     contentBounds,
     stageSize,
     stepPage,
+    captureWebtoonZoomAnchor,
   };
 
   useEffect(() => {
     const applyPinchFactor = (factor: number, clientX: number, clientY: number) => {
       const st = wheelStateRef.current;
       if (st.isTextDoc || factor === 1 || !Number.isFinite(factor)) return;
+
+      if (st.layout === "webtoon") {
+        const targetZoom = Math.max(1.0, Math.min(5.0, st.zoom * factor));
+        st.captureWebtoonZoomAnchor(st.zoom, targetZoom, clientX, clientY);
+        st.zoom = targetZoom;
+        st.pan = { x: 0, y: 0 };
+        setIsPinching(true);
+        setZoom(targetZoom);
+
+        if (wheelPinchSettleTimerRef.current !== null) {
+          window.clearTimeout(wheelPinchSettleTimerRef.current);
+        }
+        wheelPinchSettleTimerRef.current = window.setTimeout(() => {
+          wheelPinchSettleTimerRef.current = null;
+          const finalZoom = wheelStateRef.current.zoom < 1.01 ? 1 : wheelStateRef.current.zoom;
+          if (finalZoom === 1) {
+            wheelStateRef.current.captureWebtoonZoomAnchor(
+              wheelStateRef.current.zoom,
+              1,
+              clientX,
+              clientY,
+            );
+            wheelStateRef.current.zoom = 1;
+            setZoom(1);
+          }
+          setIsPinching(false);
+          setCommittedZoom(finalZoom);
+        }, 110);
+        return;
+      }
 
       const rect = stageRef.current?.getBoundingClientRect();
       const stageW = rect && rect.width > 0 ? rect.width : st.stageSize.width;
@@ -2539,6 +2701,7 @@ export function ReaderView({
           ref={webtoonRef}
           className="webtoon-scroller"
           onScroll={() => {
+            if (webtoonZoomingRef.current) return;
             const el = webtoonRef.current;
             if (!el) return;
             const slots = el.querySelectorAll<HTMLElement>("[data-webtoon-page]");
@@ -2568,7 +2731,7 @@ export function ReaderView({
               style={
                 zoom > 1.01
                   ? {
-                      width: `${Math.round(Math.min(920, stageSize.width || 920) * zoom)}px`,
+                      width: `${Math.round(Math.min(920, webtoonRef.current?.clientWidth || stageSize.width || 920) * zoom)}px`,
                       maxWidth: "none",
                     }
                   : undefined
