@@ -1,10 +1,10 @@
 # Panel v0.6.0 — Feature & Surface Inventory (Phase 1)
 
-- **Repository:** `lcarlxx/Panel` (`C:\Users\lcarl\OneDrive\Desktop\CBReader`)
+- **Repository:** `lcarlxx/Panel` (`<repo-root>`)
 - **HEAD commit:** `4d3e87b` (`fix(window): hide titlebar icon on Windows and capitalize title to PANEL`)
 - **Note on working tree:** 25 modified files and 1 untracked file (`src/components/TitleBar.tsx`) were already present before QA began and were left untouched.
 - **Target version:** `0.6.0` (Windows priority platform; `src-tauri/tauri.conf.json` reports `"0.6.0"`)
-- **App data safety:** Real database `C:\Users\lcarl\AppData\Roaming\dev.panel.reader\panel.db` was never touched (mtime verified unchanged: `2026-12-23 00:52:52`).
+- **App data safety:** Real database (`%APPDATA%\dev.panel.reader\panel.db`) was never touched (mtime verified unchanged: `2026-12-23 00:52:52`).
 
 ---
 

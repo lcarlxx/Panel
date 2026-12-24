@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.6.0] - 2026-12-24
 
 ### Added
+- **Schema v4 & Recommendations 1–10 (`6316dfb`, `e597202`):** added **Series** grouping toggle with stacked series cards and bulk **Apply credits to series**, two-page **spread offset** toggle, **Auto-Crop** margin detection, **Auto Detect** guided panels, `IntersectionObserver` library grid windowing, SQLite-synced EPUB highlights/presets/prefs, **Up Next** next-issue card, configurable **tap zones** and **custom keymap**, offline **reading stats**, **JSON backup/restore** (v1 — note: API-key redaction and full tag/collection/arc/progress export tracked for follow-up), modal **focus traps**, dedicated background thread pool, single-thread PDFium LRU actor cache, CB7/CBT bounded index caches, and optional read-only `ComicInfo.xml` parsing (off by default).
+- **Custom right-click page context menu (`34d3ded`):** replaced WebView2's browser `Save as` menu on comic/PDF pages with Panel's own menu (**Save Page…**, **Add/Remove Bookmark**, **Show/Hide Controls**).
+- **Native Windows `IFileSaveDialog` (`7cfc566`):** replaced silent `rfd 0.18.0` save dialog with explicit `HRESULT` logging and unowned retry for **Save Page**, **Export Highlights**, and **Export Backup**.
 - **EPUB horizontal pagination:** new *Single Page* and *2-Page Spread* layouts that turn pages horizontally instead of scrolling down. Navigate with arrow keys, PageUp/PageDown, Space, Home/End, edge buttons, a bottom Prev/Next bar, mouse wheel, or horizontal swipe. Press `L` or use the HUD button to cycle Scroll / Single Page / 2-Page Spread.
 - **New Panel logo:** applied to the app icon (exe, taskbar, installers), favicon, library header, and README.
 - **EPUB typography & annotation controls:** real hyphenation toggle (`Hyphenation`), inline highlight note editing, custom preset deletion, and TTS Pause/Resume.
@@ -27,7 +30,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **SQLite search & Unicode:** escaped `LIKE` wildcards (`%`, `_`, `\`) and added Unicode-safe case folding (`BUG-03`).
 - **Case-insensitive dedup:** tags, collections, and reading arcs now deduplicate case-insensitively (`BUG-04`).
 - **Overlapping folder deletion:** removing a parent folder now reassigns child comics to the longest remaining tracked folder instead of deleting them (`BUG-06`).
-- **EPUB keyboard & mouse input:** fixed `Space`/`PageUp`/`PageDown` when comic layout is `webtoon` (`BUG-07`), mouse Back/Forward now step EPUB spreads (`BUG-08`), and disabled `zoomHotkeysEnabled` (`BUG-09`).
+- **Trackpad pinch-to-zoom & EPUB zoom (`d8e285d`):** restored `"zoomHotkeysEnabled": true` so WebView2 forwards DirectManipulation `wheel + ctrlKey` pinch gestures on Windows while preventing chrome zoom via capture-phase JS listeners; added EPUB pinch and font-size zoom (`+`/`-`/`0`); fixed pinch settle race and `ComicCard` focus ring.
+- **Reader HUD layout (`68c2c73`, `b3791d5`, `7cfc566`):** aligned wrapped top HUD controls underneath `Single`, word-wrapped long HUD titles while keeping `← LIBRARY` on one line, and moved the **Up Next** card clear of both the bottom filmstrip and the `☰` Thumb-Arc button.
+- **File-writing safety (`7cfc566`):** hardened `save_page_as_image` with empty-path validation, parent directory creation, and logging; fixed `save_text_file` calling `create_dir_all("")` on bare filenames.
+- **EPUB keyboard & mouse input:** fixed `Space`/`PageUp`/`PageDown` when comic layout is `webtoon` (`BUG-07`), mouse Back/Forward now step EPUB spreads (`BUG-08`), and initial zoom-hotkey guard (`BUG-09`, refined in `d8e285d`).
 - **Cache, watcher & OCR reliability:** unique atomic temp names (`BUG-10`), cache invalidation and longest-folder matching in watcher (`BUG-11`), generation token/pruning/spawn error handling in `OcrJobManager` (`BUG-12`).
 - **EPUB search highlight & popups:** replaced regex HTML rewriting with safe DOM `TreeWalker` highlighting (`BUG-16`), closed popups/`ThumbArcMenu` on `Esc`, moved `goToPage` out of state updater, and attached `.catch()` handlers to `openExternalUrl` (`BUG-18`).
 - **Settings resilience:** partial-field JSON fallback preserves valid settings including API key (`BUG-19`).

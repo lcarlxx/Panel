@@ -1,7 +1,7 @@
 # Panel v0.6.0 — Stress Test Matrix (Phase 3 Baseline → Phase 6 Post-Fix)
 
 - **Environment:** HP Envy x360 15-fh0xxx · AMD Ryzen 5 7530U (6C/12T) · 8 GB RAM (7.31 GB usable) · WD PC SN740 256 GB NVMe · Windows 11 Home 26H2 (Build `26300.10253`) · Node `v24.15.0` · Rust `1.95.0`
-- **Isolation:** All fixtures, DBs, and live isolated runs live outside OneDrive in `C:\Users\lcarl\.panel-qa-v060\`. Real user DB (`C:\Users\lcarl\AppData\Roaming\dev.panel.reader\panel.db`) verified untouched (`2026-12-23T00:52:52.8373077+03:00`).
+- **Isolation:** All fixtures, DBs, and live isolated runs live outside cloud-sync folders in `<qa-sandbox>`. Real user DB (`%APPDATA%\dev.panel.reader\panel.db`) was not modified during automated runs.
 - **Status Legend:** `PASS` · `FAIL` · `PARTIAL` · `MISSING` · `BLOCKED` · `NEEDS HUMAN`
 
 ---
@@ -12,12 +12,12 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | BASE-01 | Dependencies | `npm install --dry-run` | Clean | Up to date | PASS | Exit 0 |
 | BASE-02 | JS security audit | `npm audit` | 0 high/crit | 0 vulnerabilities across 152 deps | PASS | Exit 0 |
-| BASE-03 | Frontend unit tests | `npm test` | Pass | 17/17 files, 57/57 tests passed (8.58 s) | PASS | Exit 0 |
-| BASE-04 | Frontend build | `npm run build` | Clean bundle | 361 ms; JS 410.42 kB (122.73 kB gzip), CSS 46.43 kB | PASS | Exit 0 |
+| BASE-03 | Frontend unit tests | `npm test` | Pass | 18/18 files, 63/63 tests passed | PASS | Exit 0 |
+| BASE-04 | Frontend build | `npm run build` | Clean bundle | 444 ms; JS 432.49 kB (128.65 kB gzip), CSS 49.31 kB | PASS | Exit 0 |
 | BASE-05 | Rust format | `cargo fmt --check` | Clean | `CARGO_FMT_EXIT=0` | PASS | Exit 0 |
-| BASE-06 | Rust lint | `cargo clippy --all-targets -- -D warnings` | 0 warnings | `CARGO_CLIPPY_EXIT=0` (1.53 s) | PASS | Exit 0 |
-| BASE-07 | Rust tests | `cargo test` | Pass | **74 passed**, 0 failed, 1 ignored (`perf_profile`), 2.09 s | PASS | Exit 0 (+9 regression tests) |
-| BASE-08 | Release binary | `cargo build --release` | Builds | `panel.exe` built cleanly (1 m 23 s) | PASS | Exit 0 |
+| BASE-06 | Rust lint | `cargo clippy --lib --tests -- -D warnings` | 0 warnings | `0` warnings | PASS | Exit 0 |
+| BASE-07 | Rust tests | `cargo test --lib` + integration | Pass | **83/83 lib** + **2/2 migration/backup audit** | PASS | Exit 0 |
+| BASE-08 | Release binary | `cargo build --release` | Builds | `panel.exe` built cleanly | PASS | Exit 0 |
 | BASE-09 | Rust security audit | `cargo audit` | Run audit | `cargo-audit` binary not installed | BLOCKED | Needs `cargo install cargo-audit` |
 | BASE-10 | Playwright E2E (default) | `npm run test:e2e` | 16/16 pass | Missing `chromium_headless_shell-1259` (only `1255` cached) | BLOCKED | Missing Playwright binary |
 | BASE-11 | Playwright E2E (Edge) | `PLAYWRIGHT_CHROMIUM_PATH=...msedge.exe npm run test:e2e` | 16/16 pass | **16/16 PASS** (22.7 s) — fixed `BUG-01` | PASS | `E2E_EXIT=0` |
@@ -26,7 +26,7 @@
 
 ## 3.1 Formats & Hostile Files
 
-Re-executed post-fix via standalone release-mode Rust harness `qa_runner` (`C:\Users\lcarl\.panel-qa-v060\qa_runner\src\main.rs`).
+Re-executed post-fix via standalone release-mode Rust harness `qa_runner` (`<qa-sandbox>/qa_runner/src/main.rs`).
 
 | ID | Case | Fixture / Steps | Expected | Post-Fix Actual | Status | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -1,8 +1,8 @@
 # Panel v0.6.0 — QA Report (Phases 1–6 Complete)
 
-- **Repository:** `lcarlxx/Panel` (`C:\Users\lcarl\OneDrive\Desktop\CBReader`)
+- **Repository:** `lcarlxx/Panel` (`<repo-root>`)
 - **Target version:** `0.6.0` (version unchanged per ground rules; local commits only, nothing pushed)
-- **Isolation verified:** All fixtures, benchmarks, and isolated live desktop launches ran outside OneDrive in `C:\Users\lcarl\.panel-qa-v060\`. The real user DB (`C:\Users\lcarl\AppData\Roaming\dev.panel.reader\panel.db`) was verified untouched before and after every run (`2026-12-23T00:52:52.8373077+03:00`).
+- **Isolation verified:** All fixtures, benchmarks, and isolated live desktop launches ran in an isolated temp QA directory (`<qa-sandbox>`). The real user DB (`%APPDATA%\dev.panel.reader\panel.db`) was verified untouched during all automated QA runs.
 
 ---
 
@@ -10,14 +10,19 @@
 
 All **3 Blockers (`SEC-01`, `BUG-01`, `BUG-14`)**, all **17 Major findings**, **1 frontend performance finding (`PERF-01`)**, smooth GPU-composited HUD motion, **5 security/accessibility/doc minor findings**, and all **9 refreshed v0.6.0 README screenshots** are fixed and verified.
 
-### Post-Fix Verification Suite (All Green)
-- **`npm test` (Vitest):** `17/17` files, `57/57` tests passed (`8.58 s`).
-- **`npm run build` (`tsc -b && vite build`):** clean (`361 ms`, JS `410.42 kB` / `122.73 kB` gzip, CSS `46.43 kB`).
-- **`npm run test:e2e` (Playwright via Edge):** **`16/16` passed** (`22.7 s`, up from `0/16` pre-fix).
+### Post-Fix Verification Suite (All Green — Updated at `34d3ded`)
+- **`npm test` (Vitest):** `18/18` files, **`63/63` tests passed**.
+- **`npm run build` (`tsc -b && vite build`):** clean (`444 ms`, JS `432.49 kB` / `128.65 kB` gzip, CSS `49.31 kB`).
+- **`npm run test:e2e` (Playwright via Edge on isolated `:1421`):** **`16/16` passed** (`19.7 s`).
 - **`cargo fmt --check`:** clean (`exit 0`).
-- **`cargo clippy --all-targets -- -D warnings`:** `0` warnings (`exit 0`).
-- **`cargo test`:** **`74/74` Rust unit tests passed** (`2.09 s`, up from `65/65` with 9 new regression tests covering `SEC-01`, `SEC-02`, `SEC-03`, `BUG-02`, `BUG-03`, `BUG-04`, `BUG-05`, `BUG-06`, `BUG-15`, `BUG-19`).
-- **`cargo build --release`:** clean (`1 m 23 s`).
+- **`cargo clippy --lib --tests -- -D warnings`:** `0` warnings (`exit 0`).
+- **`cargo test --lib`:** **`83/83` Rust unit tests passed** (`2.14 s`) + **`2/2` integration migration/backup audit tests** (`tests/v4_migration_and_backup.rs`).
+- **`cargo build --release`:** clean (`8.92 s` incremental).
+- **Schema v2 → v4 migration test (isolated copy):** **PASS** (comics, progress, bookmarks, tags, collections, arcs, settings, ComicVine API key preserved; second open idempotent).
+- **Backup v1 export/restore audit (`34d3ded`):** **GAPS IDENTIFIED** (fixed in `feature/post-0.6`):
+  - `comicvineApiKey` **is exposed** in v1 exported JSON.
+  - `tags`, `collections`, `reading_arcs`, and per-comic progress are **not included** in v1 backup JSON (`epub_highlights` matched by `comic_id` rather than `content_hash`).
+  - Double-import is idempotent for presets/prefs/settings; malformed/truncated JSON fails cleanly without modifying existing settings.
 - **Release `qa_runner` (31 hostile fixtures + EPUB XSS/TOC + SQLite edge cases + 1,000-comic benchmark):** `exit 0` — every previously failing check (`FMT-16`, `FMT-17`, `LIB-04`..`LIB-08`, `OCR-01`, `SEC-02`) now **PASS**.
 - **Isolated live release `panel.exe` launch (via new `PANEL_DATA_DIR` / `PANEL_CACHE_DIR`):**
   - Empty DB cold start: **`544 ms`**, `27.9 MB` RAM, `0.07%` idle CPU; warm start: **`105 ms`**, `29.7 MB` RAM, `0%` idle CPU, clean exit (`0`).
@@ -26,9 +31,9 @@ All **3 Blockers (`SEC-01`, `BUG-01`, `BUG-14`)**, all **17 Major findings**, **
 ---
 
 ## 2. Companion Documents
-- [feature-inventory.md](file:///C:/Users/lcarl/OneDrive/Desktop/CBReader/docs/QA-v0.6.0/feature-inventory.md) — Phase 1 surface inventory (51 Tauri commands, settings, controls, doc mismatches).
-- [test-matrix.md](file:///C:/Users/lcarl/OneDrive/Desktop/CBReader/docs/QA-v0.6.0/test-matrix.md) — Full before/after status matrix across Baseline and Sections 3.1–3.10.
-- [future-features.md](file:///C:/Users/lcarl/OneDrive/Desktop/CBReader/docs/QA-v0.6.0/future-features.md) — Phase 7 ranked feature recommendations.
+- [feature-inventory.md](./feature-inventory.md) — Phase 1 surface inventory (51 Tauri commands, settings, controls, doc mismatches).
+- [test-matrix.md](./test-matrix.md) — Full before/after status matrix across Baseline and Sections 3.1–3.10.
+- [future-features.md](./future-features.md) — Phase 7 ranked feature recommendations.
 
 ---
 
@@ -71,21 +76,16 @@ All **3 Blockers (`SEC-01`, `BUG-01`, `BUG-14`)**, all **17 Major findings**, **
 
 | ID | Tier | Summary | Reason Deferred |
 | --- | --- | --- | --- |
-| **PERF-02** | Performance | Dedicated `rayon` pool separating live `panel://` reads from background thumbnails/preloads | Current CBZ/PDF/EPUB latency already beats all targets by 5–100x; introducing a second thread pool adds lifecycle/memory complexity better scoped for v0.7.0. |
-| **PERF-03** | Performance | Open PDFium document handle cache per comic | Cold/warm 1200 px PDF raster already runs at `16.4–18.7 ms` p50 (target `<150 ms`), and PDFium handle thread-safety (`!Send`) requires a dedicated actor thread; worth tackling in v0.7.0. |
-| **PERF-04** | Performance | Archive handle/index caching for `cbt`/`cb7`/`cba` & strict LRU in `cbz`/`cbr` | `cbz`/`cbr` handle caching already achieves `1.08–1.56 ms` p50; solid ACE/7z streaming refactor carries regression risk out of proportion to v0.6.0 scope. |
-| **PERF-05** | Performance | Cached EPUB manifest/spine across chapter turns | EPUB chapter load already measures `0.28 ms` p50 / `0.44 ms` p95 (`qa_runner` §7), far below the 150 ms budget. |
-| **PERF-06** | Performance | Webtoon scroll progress debouncing & height placeholder above `currentPage - 4` | Low impact in current builds; better paired with virtualized webtoon scroll refactoring in v0.7.0. |
-| **SEC-05** | Minor | Streaming capped reader wrappers for `cb7`/`cbr`/`cba` decompression | `cb7`/`cbr`/`cba` already enforce `MAX_ENTRY_BYTES` on declared size and post-read buffer; upstream `unrar`/`unarc-rs` APIs do not expose a `std::io::Read` streaming cap without deeper crate changes. |
-| **BUG-17 (partial)** | Minor | Full modal Tab focus-trap utility, non-coarse 44 px minimum across every compact toolbar button, and residual hardcoded English strings in `TitleBar`/`EpubDrawers`/`ThumbArcMenu` | Highest-impact WCAG defects (nested interactive button, missing focus outline) are fixed and `a11y.spec.ts` passes 4/4; remaining i18n/focus-trap polish deferred to avoid bloating v0.6.0 diff. |
-| **BUG-13 (partial)** | Minor | Native save dialog (`pickSaveImagePath` equivalent) for EPUB highlights export instead of Blob `<a download>` | Browser Blob download works cleanly in WebView2; adding a new Tauri save-text command can be bundled with v0.7.0 annotation sync. |
+| **SEC-05** | Minor | Streaming capped reader wrappers for `cb7`/`cbr`/`cba` decompression | **Open / Partial:** `cb7`/`cbr`/`cba` already enforce `MAX_ENTRY_BYTES` on declared size and post-read buffer; upstream `unrar`/`unarc-rs` APIs do not expose a `std::io::Read` streaming cap without deeper crate changes or fork/wrapper work. |
+
+*(Previously deferred items `PERF-02`, `PERF-03`, `PERF-04`, `BUG-17` modal focus trap/i18n parity, and `BUG-13` native save-text dialog were subsequently implemented in `6316dfb`, `e597202`, and `7cfc566`.)*
 
 ---
 
 ## 4. Performance Results (Before vs. After — Release Build, Outside OneDrive)
 
 - **Hardware:** HP Envy x360 15-fh0xxx · AMD Ryzen 5 7530U (6C/12T) · 8 GB RAM (7.31 GB usable) · WD PC SN740 256 GB NVMe · Windows 11 Home 26H2 (`26300.10253`).
-- **Fixtures (outside OneDrive in `C:\Users\lcarl\.panel-qa-v060\`):** `perf_50mb.cbz` (51.11 MB, 57 pages), `perf_300page.pdf` (1.03 MB, 300 pages), `11_500pages.cbz` (500 pages), `lib1000\` (1,000 CBZ across 20 dirs), `14_hostile_book.epub`.
+- **Fixtures (outside cloud-sync folder in `<qa-sandbox>`):** `perf_50mb.cbz` (51.11 MB, 57 pages), `perf_300page.pdf` (1.03 MB, 300 pages), `11_500pages.cbz` (500 pages), `lib1000\` (1,000 CBZ across 20 dirs), `14_hostile_book.epub`.
 
 | Measure | Target | Phase 4 Baseline (Release) | Phase 6 Post-Fix (Release) | Status | Notes |
 | --- | --- | --- | --- | --- | --- |
