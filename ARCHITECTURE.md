@@ -1,6 +1,6 @@
 # Panel — Architecture
 
-> Read this file and `PROGRESS.md` first at the start of any session to orient quickly.
+> Read this file first at the start of any session to orient quickly.
 
 ## Overview
 **Panel** is an offline-first, open-source (MIT) desktop comic and document reader built with **Rust + Tauri 2** (backend) and **React + TypeScript + Vite** (frontend). Windows is the initial target; OS-specific hooks (including Windows OCR) are isolated in `src-tauri/src/platform/`.
@@ -54,7 +54,6 @@
 ├── test_fixtures/README.md     # Synthetic fixture docs (incl. local CBR creation steps)
 ├── ARCHITECTURE.md             # This file
 ├── PERFORMANCE.md              # Benchmark methodology + measured numbers
-├── PROGRESS.md                 # Current status, bugs, next tasks
 ├── TOUCH_TEST_CHECKLIST.md     # Manual touchscreen verification checklist
 ├── NOTICE                      # Third-party dependency licenses (incl. verbatim UnRAR license)
 ├── playwright.config.ts        # E2E config (Chromium, single worker, Windows UA)
