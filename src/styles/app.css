@@ -829,11 +829,23 @@
   padding-right: 0.25rem;
 }
 
+.peek-scrubber {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+  margin: 0.15rem 0 0.35rem;
+}
+
 .peek-strip {
   display: flex;
   gap: 0.5rem;
   overflow-x: auto;
-  padding-bottom: 0.35rem;
+  padding-bottom: 0.25rem;
+  scrollbar-width: none;
+}
+
+.peek-strip::-webkit-scrollbar {
+  display: none;
 }
 
 .peek-strip-tile {
@@ -1381,6 +1393,36 @@
   align-items: center;
   gap: 0.4rem;
   flex-shrink: 0;
+}
+
+/* Light-mode Cover Flow studio stage */
+[data-theme="light"] .coverflow-stage {
+  background: radial-gradient(ellipse at 50% 42%, #ffffff 0%, #f3efe6 68%, #e4ddce 100%);
+}
+
+[data-theme="light"] .coverflow-counter {
+  color: var(--text-secondary);
+}
+
+[data-theme="light"] .coverflow-nav-arrow {
+  border-color: rgba(17, 17, 17, 0.16);
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--text-primary);
+}
+
+[data-theme="light"] .coverflow-card {
+  background: var(--bg-surface);
+  border-color: rgba(17, 17, 17, 0.14);
+  box-shadow: 0 14px 32px rgba(17, 17, 17, 0.18);
+}
+
+[data-theme="light"] .coverflow-item.is-center .coverflow-card {
+  border-color: rgba(17, 17, 17, 0.3);
+  box-shadow: 0 20px 44px rgba(17, 17, 17, 0.24);
+}
+
+[data-theme="light"] .coverflow-reflection {
+  opacity: 0.22;
 }
 
 /* Stacked Series cards, Stats grid & Next-Issue card (Post-v0.6.0 Features) */

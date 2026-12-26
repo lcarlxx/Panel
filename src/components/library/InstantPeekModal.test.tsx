@@ -60,4 +60,32 @@ describe("InstantPeekModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Jump to page 1" }));
     expect(onOpenAtPage).toHaveBeenCalledWith(sampleComic, 0);
   });
+
+  it("keeps sampled tiles static while scrubbing and opens the exact scrubbed page", () => {
+    const onOpenAtPage = vi.fn();
+    render(
+      <InstantPeekModal
+        comic={{ ...sampleComic, pageCount: 171, currentPage: 0 }}
+        allCollections={[]}
+        lang="en"
+        onOpenAtPage={onOpenAtPage}
+        onLibraryMutated={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const beforeCount = screen.getAllByRole("button", { name: /^Jump to page / }).length;
+    const slider = screen.getByLabelText("Scrub interior pages");
+    fireEvent.change(slider, { target: { value: "19" } });
+
+    // Tile count must stay fixed (no injected intermediate tile shifting the strip)
+    expect(screen.getAllByRole("button", { name: /^Jump to page / }).length).toBe(beforeCount);
+    expect(screen.getByText("Page 20 / 171")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open page 20" }));
+    expect(onOpenAtPage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: sampleComic.id }),
+      19,
+    );
+  });
 });

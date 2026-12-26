@@ -2,7 +2,7 @@
 
 # Panel
 
-**Panel** is a free, open-source (MIT) offline desktop comic and document reader built with Rust and Tauri 2. Designed for speed, clean print-comic typography, and first-class touchscreen and mouse support on Windows, with CI-built Linux and macOS packages.
+**Panel** is a free, open-source (MIT), lightweight, offline desktop comic and document reader built with Rust and Tauri 2. Designed for speed, clean print-comic typography, and first-class touchscreen and mouse support on Windows, with CI-built Linux and macOS packages.
 
 - **No accounts, no sign-in, no telemetry, no ads, no paywalls.**
 - **Offline-first.** Network calls are strictly optional and user-triggered (update checks and optional ComicVine metadata lookup).

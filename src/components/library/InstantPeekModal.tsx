@@ -52,6 +52,7 @@ export function InstantPeekModal({
   const [scrubIndex, setScrubIndex] = useState<number>(Math.max(0, comic.currentPage));
   const [coverFailed, setCoverFailed] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
   useFocusTrap(panelRef, true);
 
   useEffect(() => {
@@ -120,7 +121,8 @@ export function InstantPeekModal({
       .catch(() => {});
   }, [comic.id]);
 
-  // Sample up to 16 interior pages evenly across the comic + nearby scrub pages
+  // Sample up to 16 evenly-spaced interior pages once per comic so scrubbing never
+  // shifts the strip or spams archive extractions for intermediate pages.
   const previewPages = useMemo(() => {
     const count = Math.max(0, comic.pageCount);
     if (count === 0) return [];
@@ -130,8 +132,32 @@ export function InstantPeekModal({
       const idx = Math.min(count - 1, Math.round((i * (count - 1)) / Math.max(1, maxTiles - 1)));
       set.add(idx);
     }
-    set.add(Math.min(count - 1, Math.max(0, scrubIndex)));
     return Array.from(set).sort((a, b) => a - b);
+  }, [comic.pageCount]);
+
+  // Closest sampled thumbnail index for visual highlight while scrubbing
+  const nearestPreviewIdx = useMemo(() => {
+    if (previewPages.length === 0) return -1;
+    let best = previewPages[0];
+    let bestDist = Math.abs(best - scrubIndex);
+    for (const idx of previewPages) {
+      const d = Math.abs(idx - scrubIndex);
+      if (d < bestDist) {
+        best = idx;
+        bestDist = d;
+      }
+    }
+    return best;
+  }, [previewPages, scrubIndex]);
+
+  // Keep the thumbnail strip scrolled proportionally to the scrubber position
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el || comic.pageCount <= 1) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    if (maxScroll <= 0) return;
+    const ratio = Math.min(1, Math.max(0, scrubIndex / (comic.pageCount - 1)));
+    el.scrollLeft = ratio * maxScroll;
   }, [comic.pageCount, scrubIndex]);
 
   const handleAddTag = async () => {
@@ -395,28 +421,41 @@ export function InstantPeekModal({
             <section className="modal-section">
               <div className="field-row">
                 <h3>{translate(lang, "peekInteriorPages")}</h3>
-                <span className="comic-submeta">
-                  Page {scrubIndex + 1} / {comic.pageCount}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                  <span className="comic-submeta">
+                    Page {scrubIndex + 1} / {comic.pageCount}
+                  </span>
+                  <button
+                    type="button"
+                    className="chip"
+                    onClick={() => {
+                      onClose();
+                      onOpenAtPage(liveComic, scrubIndex);
+                    }}
+                    aria-label={`Open page ${scrubIndex + 1}`}
+                  >
+                    Open p. {scrubIndex + 1} →
+                  </button>
+                </div>
               </div>
               <input
                 type="range"
+                className="peek-scrubber"
                 min={0}
                 max={Math.max(0, comic.pageCount - 1)}
                 value={scrubIndex}
                 onChange={(e) => setScrubIndex(Number(e.target.value))}
                 aria-label="Scrub interior pages"
-                style={{ width: "100%", accentColor: comic.coverAccent || "var(--accent)" }}
               />
-              <div className="peek-strip">
+              <div className="peek-strip" ref={stripRef}>
                 {previewPages.map((idx) => (
                   <button
                     key={idx}
                     type="button"
-                    className={`peek-strip-tile${idx === scrubIndex ? " active" : ""}`}
+                    className={`peek-strip-tile${idx === nearestPreviewIdx ? " active" : ""}`}
                     onClick={() => {
                       onClose();
-                      onOpenAtPage(comic, idx);
+                      onOpenAtPage(liveComic, idx);
                     }}
                     aria-label={`Jump to page ${idx + 1}`}
                   >
