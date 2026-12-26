@@ -86,6 +86,9 @@ pub(crate) fn parse_settings_resilient(json: &str) -> AppSettings {
     if let Some(v) = map.get("showFormatBadge").and_then(|v| v.as_bool()) {
         out.show_format_badge = v;
     }
+    if let Some(v) = map.get("showGetComicsButton").and_then(|v| v.as_bool()) {
+        out.show_get_comics_button = v;
+    }
     if let Some(v) = map.get("epubTheme").and_then(|v| v.as_str()) {
         out.epub_theme = v.to_string();
     }
@@ -1308,11 +1311,12 @@ mod tests {
 
     #[test]
     fn parses_partially_corrupt_settings_without_wiping_api_key() {
-        let json = r#"{"theme":"light","textScale":"BROKEN","comicvineApiKey":"KEEP_ME","epubTheme":"sepia"}"#;
+        let json = r#"{"theme":"light","textScale":"BROKEN","comicvineApiKey":"KEEP_ME","epubTheme":"sepia","showGetComicsButton":true}"#;
         let parsed = parse_settings_resilient(json);
         assert_eq!(parsed.theme, "light");
         assert_eq!(parsed.text_scale, AppSettings::default().text_scale);
         assert_eq!(parsed.comicvine_api_key, "KEEP_ME");
         assert_eq!(parsed.epub_theme, "sepia");
+        assert!(parsed.show_get_comics_button);
     }
 }

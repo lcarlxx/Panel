@@ -553,7 +553,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <TitleBar lang={lang} />
+      <TitleBar lang={lang} showFullscreen={Boolean(activeComic)} />
       <div className="app-shell-body">
         {activeComic ? (
         <ReaderView
@@ -589,6 +589,7 @@ export default function App() {
           duplicateCount={duplicates.length}
           thumbVersions={thumbVersions}
           showFormatBadge={settings.showFormatBadge ?? true}
+          showGetComicsButton={settings.showGetComicsButton ?? false}
           longboxContent={
             <LongboxView
               comics={comics}
@@ -678,6 +679,7 @@ export default function App() {
           onChangeSettings={handleChangeSettings}
           onAddFolder={() => void handleAddFolder()}
           onRemoveFolder={(id) => void handleRemoveFolder(id)}
+          onLibraryMutated={() => void refreshLibrary()}
           onNotify={notify}
           onClose={() => setShowSettings(false)}
         />

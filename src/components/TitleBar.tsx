@@ -5,9 +5,10 @@ import { translate } from "../i18n";
 
 interface TitleBarProps {
   lang: string;
+  showFullscreen?: boolean;
 }
 
-export function TitleBar({ lang }: TitleBarProps) {
+export function TitleBar({ lang, showFullscreen = false }: TitleBarProps) {
   const [isMaximized, setIsMaximized] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -58,6 +59,15 @@ export function TitleBar({ lang }: TitleBarProps) {
     return null;
   }
 
+  const handleToggleFullscreen = () => {
+    const next = !isFullscreen;
+    setIsFullscreen(next);
+    window.dispatchEvent(new CustomEvent("panel:fullscreen-change", { detail: next }));
+    if (isTauriRuntime()) {
+      void getCurrentWindow().setFullscreen(next).catch(() => {});
+    }
+  };
+
   const handleMinimize = () => {
     if (!isTauriRuntime()) return;
     void getCurrentWindow().minimize().catch(() => {});
@@ -87,6 +97,25 @@ export function TitleBar({ lang }: TitleBarProps) {
       />
 
       <div className="titlebar-actions">
+        {showFullscreen && (
+          <button
+            type="button"
+            className="titlebar-btn titlebar-fullscreen-btn"
+            onClick={handleToggleFullscreen}
+            aria-label={translate(lang, "fullscreen")}
+            title={translate(lang, "fullscreen")}
+          >
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path
+                d="M2.2 9.8L9.8 2.2M6 2.2h3.8V6M6 9.8H2.2V6"
+                stroke="currentColor"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        )}
         <div className="titlebar-window-controls">
           <button
             type="button"

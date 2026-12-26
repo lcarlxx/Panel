@@ -13,12 +13,15 @@ import type {
 import { AVAILABLE_LANGUAGES, translate } from "../../i18n";
 import {
   exportLibraryBackup,
+  fetchOnlineMetadata,
   getReadingStats,
   getRecentLogs,
   importLibraryBackup,
   isTauriRuntime,
+  listComics,
   openExternalUrl,
   pickSaveTextPath,
+  saveSettings,
   saveTextFile,
 } from "../../lib/tauri";
 import { useFocusTrap } from "../../lib/useFocusTrap";
@@ -29,6 +32,7 @@ interface SettingsModalProps {
   onChangeSettings: (next: AppSettings) => void;
   onAddFolder: () => void;
   onRemoveFolder: (folderId: number) => void;
+  onLibraryMutated?: () => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
 }
@@ -39,6 +43,7 @@ export function SettingsModal({
   onChangeSettings,
   onAddFolder,
   onRemoveFolder,
+  onLibraryMutated,
   onNotify,
   onClose,
 }: SettingsModalProps) {
@@ -49,9 +54,18 @@ export function SettingsModal({
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [stats, setStats] = useState<ReadingStatsRecord | null>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const [refreshingSynopses, setRefreshingSynopses] = useState(false);
+  const [synopsesStatus, setSynopsesStatus] = useState<string | null>(null);
+  const cancelSynopsesRef = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   useFocusTrap(panelRef, true);
+
+  useEffect(() => {
+    return () => {
+      cancelSynopsesRef.current = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -110,6 +124,98 @@ export function SettingsModal({
       setUpdateStatus(`Update failed: ${String(err)}`);
     } finally {
       setInstallingUpdate(false);
+    }
+  };
+
+  const handleRefreshAllSynopses = async () => {
+    if (refreshingSynopses) return;
+    if (!isTauriRuntime()) {
+      setSynopsesStatus("Refreshing library synopses requires the Panel desktop app.");
+      return;
+    }
+    const apiKey = settings.comicvineApiKey?.trim() ?? "";
+    if (!apiKey) {
+      setSynopsesStatus("Add a ComicVine API key first to refresh library synopses.");
+      return;
+    }
+
+    cancelSynopsesRef.current = false;
+    setRefreshingSynopses(true);
+    setSynopsesStatus("Loading library…");
+
+    let updated = 0;
+    let failed = 0;
+    let skipped = 0;
+    let total = 0;
+    let stoppedReason: string | null = null;
+    let cancelled = false;
+
+    try {
+      await saveSettings(settings);
+      const allComics = await listComics({ filterStatus: "all", sortDir: "asc" });
+      const targets = allComics.filter((c) => !c.isMissing);
+      skipped = allComics.length - targets.length;
+      total = targets.length;
+
+      if (total === 0) {
+        setSynopsesStatus("No comics in library to refresh.");
+        return;
+      }
+
+      for (let i = 0; i < targets.length; i += 1) {
+        if (cancelSynopsesRef.current) {
+          cancelled = true;
+          break;
+        }
+        const comic = targets[i];
+        setSynopsesStatus(`Refreshing ${i + 1} / ${total}: ${comic.title}…`);
+        try {
+          await fetchOnlineMetadata(comic.id);
+          updated += 1;
+        } catch (err) {
+          failed += 1;
+          const message = String(err);
+          if (/rate limit|429|rejected the API key|401|403/i.test(message)) {
+            stoppedReason = message;
+            break;
+          }
+        }
+        if (i < targets.length - 1 && !cancelSynopsesRef.current) {
+          // Pace requests to stay within ComicVine's rate limits while keeping Stop responsive.
+          for (let step = 0; step < 11; step += 1) {
+            if (cancelSynopsesRef.current) {
+              cancelled = true;
+              break;
+            }
+            await new Promise((resolve) => window.setTimeout(resolve, 100));
+          }
+          if (cancelled) break;
+        }
+      }
+
+      if (updated > 0) {
+        onLibraryMutated?.();
+      }
+
+      const parts = [`Refreshed ${updated} of ${total} item(s)`];
+      if (failed > 0) parts.push(`${failed} failed`);
+      if (skipped > 0) parts.push(`${skipped} missing skipped`);
+      const summary = `${parts.join(" · ")}.`;
+
+      if (stoppedReason) {
+        const msg = `Stopped early: ${stoppedReason} (${summary})`;
+        setSynopsesStatus(msg);
+        onNotify(msg);
+      } else if (cancelled) {
+        setSynopsesStatus(`Cancelled. ${summary}`);
+      } else {
+        setSynopsesStatus(summary);
+        onNotify(summary);
+      }
+    } catch (err) {
+      setSynopsesStatus(String(err));
+    } finally {
+      setRefreshingSynopses(false);
     }
   };
 
@@ -209,6 +315,19 @@ export function SettingsModal({
                 type="checkbox"
                 checked={settings.spotColorSampling}
                 onChange={(e) => patch({ spotColorSampling: e.target.checked })}
+                style={{ width: "22px", height: "22px", accentColor: "var(--accent)" }}
+              />
+            </div>
+
+            <div className="field-row">
+              <label htmlFor="setting-getcomics-button">
+                {translate(lang, "showGetComicsButtonLabel")}
+              </label>
+              <input
+                id="setting-getcomics-button"
+                type="checkbox"
+                checked={settings.showGetComicsButton ?? false}
+                onChange={(e) => patch({ showGetComicsButton: e.target.checked })}
                 style={{ width: "22px", height: "22px", accentColor: "var(--accent)" }}
               />
             </div>
@@ -481,6 +600,47 @@ export function SettingsModal({
                 autoComplete="off"
               />
             </div>
+            <div className="field-row">
+              <span id="setting-refresh-synopses-label">
+                {translate(lang, "refreshSynopsesLabel")}
+              </span>
+              {refreshingSynopses ? (
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  aria-describedby="setting-refresh-synopses-label"
+                  onClick={() => {
+                    cancelSynopsesRef.current = true;
+                  }}
+                >
+                  {translate(lang, "refreshSynopsesStopBtn")}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn"
+                  aria-describedby="setting-refresh-synopses-label"
+                  disabled={!(settings.comicvineApiKey ?? "").trim()}
+                  title="Fetch latest synopses and metadata from ComicVine for all comics in your library"
+                  onClick={() => void handleRefreshAllSynopses()}
+                >
+                  {translate(lang, "refreshSynopsesBtn")}
+                </button>
+              )}
+            </div>
+            {synopsesStatus && (
+              <p
+                role="status"
+                style={{
+                  margin: "0.35rem 0 0",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: "0.8rem",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                {synopsesStatus}
+              </p>
+            )}
           </section>
 
           {/* Library Folders */}

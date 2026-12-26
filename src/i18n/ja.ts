@@ -245,4 +245,8 @@ searchingComicVine: "ComicVineを検索中…",
   scanCleanupBefore: "補正前",
   scanCleanupAfter: "補正後",
   scanCleanupSavedHint: "シリーズ毎に保存。ページ保存は常に元画像を出力します。",
+  showGetComicsButtonLabel: "ライブラリ上部に GetComics ボタンを表示",
+  refreshSynopsesLabel: "ライブラリ全体のあらすじを更新",
+  refreshSynopsesBtn: "すべて更新",
+  refreshSynopsesStopBtn: "停止",
 };

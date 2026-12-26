@@ -32,6 +32,7 @@ interface LibraryViewProps {
   duplicateCount: number;
   thumbVersions: Record<number, number>;
   showFormatBadge?: boolean;
+  showGetComicsButton?: boolean;
   longboxContent?: ReactNode;
   arcStripContent?: ReactNode;
   onSearchChange: (value: string) => void;
@@ -82,6 +83,7 @@ export function LibraryView({
   duplicateCount,
   thumbVersions,
   showFormatBadge = true,
+  showGetComicsButton = false,
   longboxContent,
   arcStripContent,
   onSearchChange,
@@ -331,23 +333,25 @@ export function LibraryView({
           </button>
         )}
 
-        <button
-          type="button"
-          className="btn"
-          title="Download comics from getcomics.org"
-          onClick={() => {
-            const url = "https://getcomics.org";
-            if (isTauriRuntime()) {
-              void openExternalUrl(url).catch((err) => {
-                console.error("Failed to open external URL:", err);
-              });
-            } else {
-              window.open(url, "_blank", "noopener,noreferrer");
-            }
-          }}
-        >
-          GetComics ↗
-        </button>
+        {showGetComicsButton && (
+          <button
+            type="button"
+            className="btn"
+            title="Download comics from getcomics.org"
+            onClick={() => {
+              const url = "https://getcomics.org";
+              if (isTauriRuntime()) {
+                void openExternalUrl(url).catch((err) => {
+                  console.error("Failed to open external URL:", err);
+                });
+              } else {
+                window.open(url, "_blank", "noopener,noreferrer");
+              }
+            }}
+          >
+            GetComics ↗
+          </button>
+        )}
 
         <button type="button" className="btn" onClick={onOpenSettings}>
           {translate(lang, "settings")}

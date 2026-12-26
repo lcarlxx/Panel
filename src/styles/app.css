@@ -239,6 +239,7 @@
   transition: background-color 120ms ease, color 120ms ease;
 }
 
+.titlebar-fullscreen-btn,
 .titlebar-settings-btn {
   border-left: 1px solid var(--ink-subtle);
 }

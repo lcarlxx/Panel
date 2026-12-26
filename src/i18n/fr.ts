@@ -245,4 +245,8 @@ searchingComicVine: "Recherche sur ComicVine…",
   scanCleanupBefore: "Avant",
   scanCleanupAfter: "Après",
   scanCleanupSavedHint: "Enregistré par série. Enregistrer la page exporte l'original.",
+  showGetComicsButtonLabel: "Afficher le bouton GetComics dans l'en-tête",
+  refreshSynopsesLabel: "Actualiser les synopsis de la bibliothèque",
+  refreshSynopsesBtn: "Tout actualiser",
+  refreshSynopsesStopBtn: "Arrêter",
 };

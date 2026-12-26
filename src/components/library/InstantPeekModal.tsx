@@ -215,9 +215,9 @@ export function InstantPeekModal({
     >
       <div className="modal-panel peek-modal" ref={panelRef}>
         <div className="modal-header" style={{ gap: "0.75rem" }}>
-          <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: "0.5rem" }}>
             {isRenaming ? (
-              <div style={{ display: "flex", gap: "0.4rem", alignItems: "center", marginBottom: "0.25rem" }}>
+              <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
                 <input
                   type="text"
                   className="search-input"

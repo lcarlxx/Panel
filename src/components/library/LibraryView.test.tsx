@@ -143,4 +143,25 @@ describe("LibraryView", () => {
     expect(screen.getAllByText("EPUB")).toHaveLength(1);
     expect(screen.getAllByText("TXT")).toHaveLength(1);
   });
+
+  it("shows or hides the GetComics button based on showGetComicsButton", () => {
+    const { rerender } = render(
+      <LibraryView
+        {...baseProps}
+        comics={[sampleComic]}
+        folders={[{ id: 1, path: "C:\\Comics", addedAt: 1, lastScannedAt: 2 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /GetComics/i })).toBeNull();
+
+    rerender(
+      <LibraryView
+        {...baseProps}
+        comics={[sampleComic]}
+        folders={[{ id: 1, path: "C:\\Comics", addedAt: 1, lastScannedAt: 2 }]}
+        showGetComicsButton={true}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /GetComics/i })).toBeTruthy();
+  });
 });

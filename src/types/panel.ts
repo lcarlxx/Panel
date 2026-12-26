@@ -232,6 +232,7 @@ export interface AppSettings {
   checkUpdatesPrompt: boolean;
   comicvineApiKey?: string;
   showFormatBadge?: boolean;
+  showGetComicsButton?: boolean;
   epubTheme?: EpubTheme;
   readComicInfoXml?: boolean;
   tapZoneMode?: TapZoneMode;
@@ -315,6 +316,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   touchSensitivity: 1.0,
   language: "en",
   checkUpdatesPrompt: true,
+  showGetComicsButton: false,
   epubTheme: "dark",
   readComicInfoXml: false,
   tapZoneMode: "standard",

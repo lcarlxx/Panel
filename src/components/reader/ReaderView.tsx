@@ -665,6 +665,16 @@ export function ReaderView({
       .catch(() => {});
   }, [comic.id]);
 
+  // Keep ReaderView fullscreen state in sync with TitleBar fullscreen button
+  useEffect(() => {
+    const onCustomFs = (e: Event) => {
+      const detail = (e as CustomEvent<boolean>).detail;
+      if (typeof detail === "boolean") setIsFullscreen(detail);
+    };
+    window.addEventListener("panel:fullscreen-change", onCustomFs);
+    return () => window.removeEventListener("panel:fullscreen-change", onCustomFs);
+  }, []);
+
   // Always exit fullscreen when returning to the library
   useEffect(() => {
     return () => {
