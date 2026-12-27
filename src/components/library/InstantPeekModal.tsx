@@ -15,6 +15,7 @@ import {
   removeComicFromCollection,
   removeTagFromComic,
   renameComic,
+  setComicCoverPage,
 } from "../../lib/tauri";
 import { formatComicSubmeta } from "../../lib/formatMeta";
 import { translate } from "../../i18n";
@@ -23,6 +24,7 @@ import { useFocusTrap } from "../../lib/useFocusTrap";
 interface InstantPeekModalProps {
   comic: ComicRecord;
   allCollections: CollectionRecord[];
+  thumbVersion?: number;
   onCreateCollection?: (name: string) => Promise<CollectionRecord | null>;
   lang: string;
   onOpenAtPage: (comic: ComicRecord, pageIndex?: number) => void;
@@ -33,6 +35,7 @@ interface InstantPeekModalProps {
 export function InstantPeekModal({
   comic,
   allCollections,
+  thumbVersion = 0,
   onCreateCollection,
   lang,
   onOpenAtPage,
@@ -43,13 +46,18 @@ export function InstantPeekModal({
   const [tags, setTags] = useState<TagRecord[]>([]);
   const [newTag, setNewTag] = useState("");
   const [newColInput, setNewColInput] = useState("");
+  const [createColOpen, setCreateColOpen] = useState(false);
   const [liveComic, setLiveComic] = useState<ComicRecord>(comic);
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameInput, setRenameInput] = useState(comic.title);
   const [fetchingMeta, setFetchingMeta] = useState(false);
+  const [savingCover, setSavingCover] = useState(false);
+  const [coverBust, setCoverBust] = useState(0);
+  const [coverMessage, setCoverMessage] = useState<string | null>(null);
   const [metaMessage, setMetaMessage] = useState<string | null>(null);
   const [memberCols, setMemberCols] = useState<Set<number>>(() => new Set());
   const [scrubIndex, setScrubIndex] = useState<number>(Math.max(0, comic.currentPage));
+  const [tileMenu, setTileMenu] = useState<{ x: number; y: number; pageIndex: number } | null>(null);
   const [coverFailed, setCoverFailed] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
@@ -60,11 +68,42 @@ export function InstantPeekModal({
     setRenameInput(comic.title);
     setIsRenaming(false);
     setMetaMessage(null);
+    setCoverMessage(null);
+    setCoverBust(0);
     setCoverFailed(false);
+    setTileMenu(null);
+    setScrubIndex(Math.max(0, comic.currentPage));
   }, [comic]);
 
   useEffect(() => {
+    if (!tileMenu) return;
+    const closeMenu = () => setTileMenu(null);
+    window.addEventListener("pointerdown", closeMenu);
+    window.addEventListener("scroll", closeMenu, true);
+    window.addEventListener("resize", closeMenu);
+    window.addEventListener("blur", closeMenu);
+    return () => {
+      window.removeEventListener("pointerdown", closeMenu);
+      window.removeEventListener("scroll", closeMenu, true);
+      window.removeEventListener("resize", closeMenu);
+      window.removeEventListener("blur", closeMenu);
+    };
+  }, [tileMenu]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && tileMenu) {
+        e.preventDefault();
+        e.stopPropagation();
+        setTileMenu(null);
+        return;
+      }
+      if (e.key === "Escape" && createColOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setCreateColOpen(false);
+        return;
+      }
       if (e.key === "Escape" && !isRenaming) {
         e.preventDefault();
         onClose();
@@ -72,7 +111,7 @@ export function InstantPeekModal({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isRenaming, onClose]);
+  }, [createColOpen, isRenaming, onClose, tileMenu]);
 
   const handleSaveRename = async () => {
     const trimmed = renameInput.trim();
@@ -113,12 +152,59 @@ export function InstantPeekModal({
     }
   };
 
+  const activeCoverPage = liveComic.coverPageIndex ?? 0;
+
+  const handleSetCoverPage = async (targetPage: number | null) => {
+    if (savingCover || isTextDoc || liveComic.isMissing || liveComic.errorMessage) return;
+    const normalized = targetPage && targetPage > 0 ? targetPage : null;
+    if (!isTauriRuntime()) {
+      setLiveComic((prev) => ({ ...prev, coverPageIndex: normalized }));
+      setCoverFailed(false);
+      setCoverBust((v) => v + 1);
+      setCoverMessage(
+        normalized !== null
+          ? translate(lang, "coverUpdated", { page: normalized + 1 })
+          : translate(lang, "coverResetDone"),
+      );
+      onLibraryMutated();
+      return;
+    }
+    setSavingCover(true);
+    setCoverMessage(null);
+    try {
+      const updated = await setComicCoverPage(liveComic.id, normalized);
+      setLiveComic(updated);
+      setCoverFailed(false);
+      setCoverBust((v) => v + 1);
+      setCoverMessage(
+        normalized !== null
+          ? translate(lang, "coverUpdated", { page: normalized + 1 })
+          : translate(lang, "coverResetDone"),
+      );
+      onLibraryMutated();
+    } catch (err) {
+      setCoverMessage(String(err));
+    } finally {
+      setSavingCover(false);
+    }
+  };
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    getComicTags(comic.id).then(setTags).catch(() => {});
-    getComicCollectionIds(comic.id)
-      .then((ids) => setMemberCols(new Set(ids)))
+    let active = true;
+    getComicTags(comic.id)
+      .then((t) => {
+        if (active) setTags(t);
+      })
       .catch(() => {});
+    getComicCollectionIds(comic.id)
+      .then((ids) => {
+        if (active) setMemberCols(new Set(ids));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [comic.id]);
 
   // Sample up to 16 evenly-spaced interior pages once per comic so scrubbing never
@@ -203,6 +289,7 @@ export function InstantPeekModal({
     const trimmed = newColInput.trim();
     if (!trimmed || !onCreateCollection) return;
     setNewColInput("");
+    setCreateColOpen(false);
     const created = await onCreateCollection(trimmed);
     if (created) {
       await handleToggleCollection(created.id);
@@ -316,10 +403,12 @@ export function InstantPeekModal({
                   return;
                 }
                 if (isTauriRuntime()) {
-                  void removeComicEntry(comic.id).then(() => {
-                    onLibraryMutated();
-                    onClose();
-                  });
+                  void removeComicEntry(comic.id)
+                    .then(() => {
+                      onLibraryMutated();
+                      onClose();
+                    })
+                    .catch((err) => setMetaMessage(String(err)));
                 } else {
                   onLibraryMutated();
                   onClose();
@@ -350,7 +439,11 @@ export function InstantPeekModal({
             {comic.format !== "txt" && !comic.isMissing && !comic.errorMessage && !coverFailed && (
               <img
                 className="peek-cover"
-                src={coverThumbUrl(comic.id)}
+                src={coverThumbUrl(
+                  liveComic.id,
+                  thumbVersion + coverBust,
+                  liveComic.coverPageIndex,
+                )}
                 alt=""
                 onError={() => setCoverFailed(true)}
               />
@@ -421,10 +514,35 @@ export function InstantPeekModal({
             <section className="modal-section">
               <div className="field-row">
                 <h3>{translate(lang, "peekInteriorPages")}</h3>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
                   <span className="comic-submeta">
                     Page {scrubIndex + 1} / {comic.pageCount}
                   </span>
+                  <button
+                    type="button"
+                    className="chip"
+                    disabled={savingCover || scrubIndex === activeCoverPage}
+                    onClick={() => void handleSetCoverPage(scrubIndex === 0 ? null : scrubIndex)}
+                    aria-label={
+                      scrubIndex === activeCoverPage
+                        ? translate(lang, "currentCoverBadge")
+                        : `${translate(lang, "setAsCover")} (page ${scrubIndex + 1})`
+                    }
+                  >
+                    {scrubIndex === activeCoverPage
+                      ? translate(lang, "currentCoverBadge")
+                      : translate(lang, "setAsCover")}
+                  </button>
+                  {activeCoverPage > 0 && (
+                    <button
+                      type="button"
+                      className="chip"
+                      disabled={savingCover}
+                      onClick={() => void handleSetCoverPage(null)}
+                    >
+                      {translate(lang, "coverReset")}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="chip"
@@ -447,6 +565,11 @@ export function InstantPeekModal({
                 onChange={(e) => setScrubIndex(Number(e.target.value))}
                 aria-label="Scrub interior pages"
               />
+              {coverMessage && (
+                <p style={{ margin: "0 0 0.45rem", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
+                  {coverMessage}
+                </p>
+              )}
               <div className="peek-strip" ref={stripRef}>
                 {previewPages.map((idx) => (
                   <button
@@ -457,7 +580,22 @@ export function InstantPeekModal({
                       onClose();
                       onOpenAtPage(liveComic, idx);
                     }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const menuW = 200;
+                      const menuH = 140;
+                      const maxX = Math.max(8, window.innerWidth - menuW - 8);
+                      const maxY = Math.max(8, window.innerHeight - menuH - 8);
+                      setScrubIndex(idx);
+                      setTileMenu({
+                        x: Math.min(Math.max(8, e.clientX), maxX),
+                        y: Math.min(Math.max(8, e.clientY), maxY),
+                        pageIndex: idx,
+                      });
+                    }}
                     aria-label={`Jump to page ${idx + 1}`}
+                    title={`Page ${idx + 1} (right-click for cover options)`}
                   >
                     <img
                       src={filmstripThumbUrl(comic.id, idx)}
@@ -471,6 +609,44 @@ export function InstantPeekModal({
               </div>
             </section>
           )}
+
+          {/* Collections quick-membership (create opens modal) */}
+          <section className="modal-section">
+            <div className="field-row">
+              <h3>{translate(lang, "collectionsLabel")}</h3>
+              {onCreateCollection && (
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => {
+                    setNewColInput("");
+                    setCreateColOpen(true);
+                  }}
+                >
+                  + {translate(lang, "createAction")}
+                </button>
+              )}
+            </div>
+            {allCollections.length > 0 && (
+              <div className="chip-row">
+                {allCollections.map((col) => {
+                  const active = memberCols.has(col.id);
+                  return (
+                    <button
+                      key={col.id}
+                      type="button"
+                      className="chip"
+                      aria-pressed={active}
+                      onClick={() => void handleToggleCollection(col.id)}
+                    >
+                      {active ? "✓ " : "+ "}
+                      {col.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
 
           {/* Tags editor */}
           <section className="modal-section">
@@ -525,34 +701,98 @@ export function InstantPeekModal({
               </button>
             </div>
           </section>
+        </div>
+      </div>
 
-          {/* Collections quick-membership (always visible, with inline create & add) */}
-          <section className="modal-section">
-            <h3>{translate(lang, "collectionsLabel")}</h3>
-            {allCollections.length > 0 && (
-              <div className="chip-row" style={{ marginBottom: "0.45rem" }}>
-                {allCollections.map((col) => {
-                  const active = memberCols.has(col.id);
-                  return (
-                    <button
-                      key={col.id}
-                      type="button"
-                      className="chip"
-                      aria-pressed={active}
-                      onClick={() => void handleToggleCollection(col.id)}
-                    >
-                      {active ? "✓ " : "+ "}
-                      {col.name}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {onCreateCollection && (
-              <div className="peek-tag-input-row">
+      {tileMenu && (
+        <div
+          className="reader-context-menu"
+          role="menu"
+          aria-label={`Page ${tileMenu.pageIndex + 1} actions`}
+          style={{ left: `${tileMenu.x}px`, top: `${tileMenu.y}px` }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="reader-context-item"
+            disabled={savingCover || tileMenu.pageIndex === activeCoverPage}
+            onClick={() => {
+              const target = tileMenu.pageIndex;
+              setTileMenu(null);
+              void handleSetCoverPage(target === 0 ? null : target);
+            }}
+          >
+            {tileMenu.pageIndex === activeCoverPage
+              ? translate(lang, "currentCoverBadge")
+              : `${translate(lang, "setAsCover")} (p. ${tileMenu.pageIndex + 1})`}
+          </button>
+          {activeCoverPage > 0 && (
+            <button
+              type="button"
+              role="menuitem"
+              className="reader-context-item"
+              disabled={savingCover}
+              onClick={() => {
+                setTileMenu(null);
+                void handleSetCoverPage(null);
+              }}
+            >
+              {translate(lang, "coverReset")}
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            className="reader-context-item"
+            onClick={() => {
+              const target = tileMenu.pageIndex;
+              setTileMenu(null);
+              onClose();
+              onOpenAtPage(liveComic, target);
+            }}
+          >
+            Open p. {tileMenu.pageIndex + 1} →
+          </button>
+        </div>
+      )}
+
+      {createColOpen && onCreateCollection && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="peek-create-col-title"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget) setCreateColOpen(false);
+          }}
+        >
+          <div
+            className="modal-panel"
+            style={{ maxWidth: "420px" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h2 id="peek-create-col-title">New Collection</h2>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setCreateColOpen(false)}
+              >
+                {translate(lang, "close")}
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+                <label htmlFor="peek-create-col-name" style={{ fontWeight: 700, fontSize: "0.85rem" }}>
+                  Collection Name
+                </label>
                 <input
+                  id="peek-create-col-name"
                   type="text"
                   className="search-input"
+                  style={{ width: "100%" }}
                   value={newColInput}
                   onChange={(e) => setNewColInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -562,19 +802,30 @@ export function InstantPeekModal({
                     }
                   }}
                   placeholder={translate(lang, "newCollectionPlaceholder")}
+                  autoFocus
                 />
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
                 <button
                   type="button"
                   className="btn"
+                  onClick={() => setCreateColOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-accent"
+                  disabled={!newColInput.trim()}
                   onClick={() => void handleCreateAndAddCollection()}
                 >
-                  + {translate(lang, "createAction")}
+                  Create &amp; Add
                 </button>
               </div>
-            )}
-          </section>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

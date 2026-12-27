@@ -178,12 +178,20 @@ pub fn scan_single_file(
 
 /// Recursively scans a library folder, indexing supported formats and marking
 /// missing files without losing reading progress.
+/// Process-wide scan coordinator so manual rescans and the filesystem watcher
+/// never race on the same folder or comic rows (`EDGE-11`).
+pub(crate) fn scan_lock() -> &'static parking_lot::Mutex<()> {
+    static LOCK: std::sync::OnceLock<parking_lot::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| parking_lot::Mutex::new(()))
+}
+
 pub fn scan_folder(
     db: &LibraryDb,
     folder_id: i64,
     folder_path: &Path,
     pdfium_dirs: &[PathBuf],
 ) -> Result<ScanReport, String> {
+    let _guard = scan_lock().lock();
     let mut report = ScanReport::default();
 
     // If a drive is unplugged or folder temporarily unavailable, mark its comics missing
@@ -200,12 +208,21 @@ pub fn scan_folder(
     // creating duplicate rows.
     let mut seen_paths: HashSet<String> = HashSet::new();
     let mut discovered: Vec<PathBuf> = Vec::new();
+    let mut had_walk_errors = false;
 
-    for entry in WalkDir::new(folder_path)
-        .follow_links(false)
-        .into_iter()
-        .filter_map(Result::ok)
-    {
+    for entry_res in WalkDir::new(folder_path).follow_links(false).into_iter() {
+        let entry = match entry_res {
+            Ok(e) => e,
+            Err(err) => {
+                log::warn!(
+                    "Directory traversal error under {}: {err}",
+                    folder_path.display()
+                );
+                had_walk_errors = true;
+                report.errors += 1;
+                continue;
+            }
+        };
         if !entry.file_type().is_file() {
             continue;
         }
@@ -219,9 +236,13 @@ pub fn scan_folder(
         discovered.push(normalized);
     }
 
-    report.marked_missing = db
-        .mark_missing_comics_in_folder(folder_id, &seen_paths)
-        .map_err(|e| e.to_string())?;
+    // Only mark vanished files missing if directory traversal completed without I/O errors,
+    // so temporarily unreadable subtrees never flip healthy comics to `is_missing = 1`.
+    if !had_walk_errors {
+        report.marked_missing = db
+            .mark_missing_comics_in_folder(folder_id, &seen_paths)
+            .map_err(|e| e.to_string())?;
+    }
 
     for normalized in discovered {
         report.scanned_files += 1;

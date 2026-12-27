@@ -1,5 +1,8 @@
+import { createElement } from "react";
+import { act, render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { computeProgressivePreviewWidth } from "./readerNavigation";
+import { useProgressiveRender, type ProgressiveRender } from "./progressiveRender";
 
 describe("computeProgressivePreviewWidth", () => {
   it("skips previews for small targets where the full render is already cheap", () => {
@@ -25,5 +28,44 @@ describe("computeProgressivePreviewWidth", () => {
   it("handles non-finite input defensively", () => {
     expect(computeProgressivePreviewWidth(Number.NaN)).toBeNull();
     expect(computeProgressivePreviewWidth(Number.POSITIVE_INFINITY)).toBeNull();
+  });
+});
+
+describe("useProgressiveRender", () => {
+  it("retires the 800px preview once the full-resolution image loads", () => {
+    const instances: { src: string; onload: (() => void) | null }[] = [];
+    const OriginalImage = globalThis.Image;
+    class MockImage {
+      src = "";
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        instances.push(this);
+      }
+    }
+    globalThis.Image = MockImage as unknown as typeof Image;
+
+    let latest: ProgressiveRender | null = null;
+    function Harness({ width, pageKey }: { width: number; pageKey: string }) {
+      latest = useProgressiveRender(width, true, pageKey, `panel://page/${pageKey}?w=${width}`);
+      return null;
+    }
+
+    try {
+      render(createElement(Harness, { width: 2400, pageKey: "1-0" }));
+      expect(latest!.isPreview).toBe(true);
+      expect(latest!.renderWidth).toBe(800);
+      expect(instances).toHaveLength(1);
+      expect(instances[0].src).toBe("panel://page/1-0?w=2400");
+
+      act(() => {
+        instances[0].onload?.();
+      });
+
+      expect(latest!.isPreview).toBe(false);
+      expect(latest!.renderWidth).toBe(2400);
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
   });
 });

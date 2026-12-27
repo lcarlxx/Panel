@@ -526,10 +526,12 @@ fn parse_opf(xml: &str, opf_path: &str) -> EpubSpine {
                             "rendition_layout" if trimmed.eq_ignore_ascii_case("pre-paginated") => {
                                 is_fixed_layout = true;
                             }
-                            "date" if metadata.year.is_none() && trimmed.len() >= 4 => {
-                                if let Ok(y) = trimmed[..4].parse::<i32>() {
-                                    if (1800..=2200).contains(&y) {
-                                        metadata.year = Some(y);
+                            "date" if metadata.year.is_none() => {
+                                if let Some(prefix) = trimmed.get(..4) {
+                                    if let Ok(y) = prefix.parse::<i32>() {
+                                        if (1800..=2200).contains(&y) {
+                                            metadata.year = Some(y);
+                                        }
                                     }
                                 }
                             }

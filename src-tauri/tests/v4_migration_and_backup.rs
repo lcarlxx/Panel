@@ -1,3 +1,4 @@
+use panel_lib::db::migrations::CURRENT_SCHEMA_VERSION;
 use panel_lib::db::{EpubHighlightRecord, LibraryDb, LibraryQuery, ScannedComicInput};
 use rusqlite::{params, Connection};
 use std::path::PathBuf;
@@ -120,10 +121,10 @@ fn step3_schema_v2_to_v4_migration_and_reopen_idempotency() {
     let db_path = dir.join("panel.db");
     create_v2_database(&db_path);
 
-    // First open: migrates v2 -> v3 -> v4 -> v5
+    // First open: migrates v2 -> v3 -> v4 -> v5 -> v6
     {
-        let db = LibraryDb::open(&db_path).expect("open & migrate v2->v5");
-        assert_eq!(db.schema_version().expect("ver"), 5);
+        let db = LibraryDb::open(&db_path).expect("open & migrate v2->current");
+        assert_eq!(db.schema_version().expect("ver"), CURRENT_SCHEMA_VERSION);
 
         let comics = db.list_comics(&LibraryQuery::default()).expect("comics");
         assert_eq!(comics.len(), 1);
@@ -170,10 +171,10 @@ fn step3_schema_v2_to_v4_migration_and_reopen_idempotency() {
         .expect("insert epub highlight after migration");
     }
 
-    // Second open: must stay v5 with all records intact and zero duplicates
+    // Second open: must stay at current version with all records intact and zero duplicates
     {
-        let db = LibraryDb::open(&db_path).expect("reopen v5");
-        assert_eq!(db.schema_version().expect("ver"), 5);
+        let db = LibraryDb::open(&db_path).expect("reopen current");
+        assert_eq!(db.schema_version().expect("ver"), CURRENT_SCHEMA_VERSION);
         let comics = db.list_comics(&LibraryQuery::default()).expect("comics");
         assert_eq!(comics.len(), 1);
         assert_eq!(comics[0].current_page, 7);

@@ -39,7 +39,7 @@ export const ComicCard = memo(function ComicCard({
 
   useEffect(() => {
     setImgFailed(false);
-  }, [thumbVersion, comic.id]);
+  }, [thumbVersion, comic.id, comic.coverPageIndex]);
 
   useEffect(() => {
     return () => {
@@ -123,7 +123,7 @@ export const ComicCard = memo(function ComicCard({
               {!imgLoaded && <div className="cover-shimmer" aria-hidden="true" />}
               <img
                 className={`cover-img${imgLoaded ? " loaded" : ""}`}
-                src={coverThumbUrl(comic.id, thumbVersion)}
+                src={coverThumbUrl(comic.id, thumbVersion, comic.coverPageIndex)}
                 alt=""
                 loading="lazy"
                 decoding="async"

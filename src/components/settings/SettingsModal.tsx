@@ -57,12 +57,17 @@ export function SettingsModal({
   const [refreshingSynopses, setRefreshingSynopses] = useState(false);
   const [synopsesStatus, setSynopsesStatus] = useState<string | null>(null);
   const cancelSynopsesRef = useRef(false);
+  const mountedRef = useRef(true);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const panelRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   useFocusTrap(panelRef, true);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       cancelSynopsesRef.current = true;
     };
   }, []);
@@ -127,7 +132,7 @@ export function SettingsModal({
     }
   };
 
-  const handleRefreshAllSynopses = async () => {
+  const handleRefreshSynopses = async (missingOnly: boolean) => {
     if (refreshingSynopses) return;
     if (!isTauriRuntime()) {
       setSynopsesStatus("Refreshing library synopses requires the Panel desktop app.");
@@ -144,21 +149,52 @@ export function SettingsModal({
     setSynopsesStatus("Loading library…");
 
     let updated = 0;
+    let incomplete = 0;
     let failed = 0;
-    let skipped = 0;
+    let skippedMissing = 0;
+    let skippedExisting = 0;
+    let skippedNonComic = 0;
     let total = 0;
     let stoppedReason: string | null = null;
     let cancelled = false;
 
+    const needsMetadataRefresh = (c: { summary?: string | null; writer?: string | null }) => {
+      const summary = c.summary?.trim() ?? "";
+      const writer = c.writer?.trim() ?? "";
+      if (!summary || summary.length < 20) return true;
+      if (!writer) return true;
+      if (/\btranslation of\b/i.test(summary)) return true;
+      return false;
+    };
+
     try {
-      await saveSettings(settings);
+      await saveSettings(settingsRef.current);
       const allComics = await listComics({ filterStatus: "all", sortDir: "asc" });
-      const targets = allComics.filter((c) => !c.isMissing);
-      skipped = allComics.length - targets.length;
+      const targets = allComics.filter((c) => {
+        if (c.isMissing) {
+          skippedMissing += 1;
+          return false;
+        }
+        if (c.format === "txt" || c.format === "epub") {
+          skippedNonComic += 1;
+          return false;
+        }
+        if (missingOnly && !needsMetadataRefresh(c)) {
+          skippedExisting += 1;
+          return false;
+        }
+        return true;
+      });
       total = targets.length;
 
       if (total === 0) {
-        setSynopsesStatus("No comics in library to refresh.");
+        if (mountedRef.current) {
+          setSynopsesStatus(
+            missingOnly && skippedExisting > 0
+              ? `All ${skippedExisting} comic(s) already have synopses and writers.`
+              : "No comics in library to refresh.",
+          );
+        }
         return;
       }
 
@@ -168,26 +204,40 @@ export function SettingsModal({
           break;
         }
         const comic = targets[i];
-        setSynopsesStatus(`Refreshing ${i + 1} / ${total}: ${comic.title}…`);
+        if (mountedRef.current) {
+          setSynopsesStatus(`Refreshing ${i + 1} / ${total}: ${comic.title}…`);
+        }
+        const reqStarted = Date.now();
         try {
-          await fetchOnlineMetadata(comic.id);
+          const result = await fetchOnlineMetadata(comic.id);
           updated += 1;
+          if (!result?.summary?.trim() || !result?.writer?.trim()) {
+            incomplete += 1;
+          }
+          if (updated % 10 === 0) {
+            onLibraryMutated?.();
+          }
         } catch (err) {
           failed += 1;
           const message = String(err);
-          if (/rate limit|429|rejected the API key|401|403/i.test(message)) {
+          if (/rate limit|HTTP 429|rejected the API key|HTTP 401|HTTP 403/i.test(message)) {
             stoppedReason = message;
             break;
           }
         }
         if (i < targets.length - 1 && !cancelSynopsesRef.current) {
-          // Pace requests to stay within ComicVine's rate limits while keeping Stop responsive.
-          for (let step = 0; step < 11; step += 1) {
+          // Adaptive pacing: keep at least ~1.05s between comics (each lookup may hit up to
+          // 3 ComicVine endpoints) so bulk refreshes avoid silent HTTP 429 throttling.
+          const remainingMs = Math.max(0, 1050 - (Date.now() - reqStarted));
+          let waited = 0;
+          while (waited < remainingMs) {
             if (cancelSynopsesRef.current) {
               cancelled = true;
               break;
             }
-            await new Promise((resolve) => window.setTimeout(resolve, 100));
+            const slice = Math.min(100, remainingMs - waited);
+            await new Promise((resolve) => window.setTimeout(resolve, slice));
+            waited += slice;
           }
           if (cancelled) break;
         }
@@ -198,10 +248,14 @@ export function SettingsModal({
       }
 
       const parts = [`Refreshed ${updated} of ${total} item(s)`];
+      if (incomplete > 0) parts.push(`${incomplete} still missing synopsis/writer`);
       if (failed > 0) parts.push(`${failed} failed`);
-      if (skipped > 0) parts.push(`${skipped} missing skipped`);
+      if (skippedExisting > 0) parts.push(`${skippedExisting} already complete`);
+      if (skippedNonComic > 0) parts.push(`${skippedNonComic} EPUB/TXT skipped`);
+      if (skippedMissing > 0) parts.push(`${skippedMissing} missing skipped`);
       const summary = `${parts.join(" · ")}.`;
 
+      if (!mountedRef.current) return;
       if (stoppedReason) {
         const msg = `Stopped early: ${stoppedReason} (${summary})`;
         setSynopsesStatus(msg);
@@ -213,9 +267,9 @@ export function SettingsModal({
         onNotify(summary);
       }
     } catch (err) {
-      setSynopsesStatus(String(err));
+      if (mountedRef.current) setSynopsesStatus(String(err));
     } finally {
-      setRefreshingSynopses(false);
+      if (mountedRef.current) setRefreshingSynopses(false);
     }
   };
 
@@ -480,12 +534,13 @@ export function SettingsModal({
                   onChange={(e) => {
                     const val = e.target.value.trim();
                     if (val.toLowerCase() === "escape") return;
-                    patch({
-                      customKeymap: {
-                        ...(settings.customKeymap ?? {}),
-                        [item.id]: val,
-                      },
-                    });
+                    const nextMap = { ...(settings.customKeymap ?? {}) };
+                    if (!val) {
+                      delete nextMap[item.id];
+                    } else {
+                      nextMap[item.id] = val;
+                    }
+                    patch({ customKeymap: nextMap });
                   }}
                 />
               </div>
@@ -552,9 +607,13 @@ export function SettingsModal({
                       const count = await importLibraryBackup(raw);
                       setBackupStatus(`Restored ${count} item(s) from backup.`);
                       onNotify(`Restored ${count} item(s) from backup.`);
+                      onLibraryMutated?.();
+                      getReadingStats().then(setStats).catch(() => {});
                     } catch (err) {
                       setBackupStatus(String(err));
                     }
+                  }).catch((err) => {
+                    setBackupStatus(String(err));
                   });
                 }}
               />
@@ -577,8 +636,8 @@ export function SettingsModal({
                   const url = "https://comicvine.gamespot.com/api/";
                   if (isTauriRuntime()) {
                     void openExternalUrl(url).catch((err) => {
-                    setUpdateStatus(String(err));
-                  });
+                      setSynopsesStatus(String(err));
+                    });
                   } else {
                     window.open(url, "_blank", "noopener,noreferrer");
                   }
@@ -616,16 +675,28 @@ export function SettingsModal({
                   {translate(lang, "refreshSynopsesStopBtn")}
                 </button>
               ) : (
-                <button
-                  type="button"
-                  className="btn"
-                  aria-describedby="setting-refresh-synopses-label"
-                  disabled={!(settings.comicvineApiKey ?? "").trim()}
-                  title="Fetch latest synopses and metadata from ComicVine for all comics in your library"
-                  onClick={() => void handleRefreshAllSynopses()}
-                >
-                  {translate(lang, "refreshSynopsesBtn")}
-                </button>
+                <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn btn-accent"
+                    aria-describedby="setting-refresh-synopses-label"
+                    disabled={!(settings.comicvineApiKey ?? "").trim()}
+                    title="Only fetch synopses for comics that don't have one yet (much faster for large libraries)"
+                    onClick={() => void handleRefreshSynopses(true)}
+                  >
+                    Missing Only
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    aria-describedby="setting-refresh-synopses-label"
+                    disabled={!(settings.comicvineApiKey ?? "").trim()}
+                    title="Re-fetch synopses and metadata from ComicVine for every comic in your library"
+                    onClick={() => void handleRefreshSynopses(false)}
+                  >
+                    {translate(lang, "refreshSynopsesBtn")}
+                  </button>
+                </div>
               )}
             </div>
             {synopsesStatus && (

@@ -60,11 +60,13 @@ export function stepPageIndex(
   } else {
     if (clamped <= 1) return 0;
     const cand = clamped - 2;
-    if (cand <= 0) return 0;
-    if (widePages.has(clamped - 1) || widePages.has(cand)) {
+    if (widePages.has(clamped - 1) || (cand >= 0 && widePages.has(cand))) {
       return clamped - 1;
     }
-    return cand;
+    if (cand === 0 && !spreadOffset) {
+      return 0;
+    }
+    return Math.max(0, cand);
   }
 }
 

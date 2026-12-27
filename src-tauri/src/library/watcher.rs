@@ -95,28 +95,29 @@ impl LibraryWatcher {
                     }
 
                     if !missing_paths.is_empty() || !existing_paths.is_empty() {
+                        let _scan_guard = scanner::scan_lock().lock();
                         // Invalidate archive handle/index caches whenever a file changes or disappears
                         formats::clear_archive_caches();
-                    }
 
-                    for normalized in missing_paths {
-                        let path_str = normalized.to_string_lossy().into_owned();
-                        if db.mark_comic_missing_by_path(&path_str).is_ok() {
-                            changed = true;
+                        for normalized in missing_paths {
+                            let path_str = normalized.to_string_lossy().into_owned();
+                            if db.mark_comic_missing_by_path(&path_str).is_ok() {
+                                changed = true;
+                            }
                         }
-                    }
 
-                    for normalized in existing_paths {
-                        // Prefer the longest (most specific) matching watched folder for nested/overlapping roots
-                        let folder_id = folders_snapshot
-                            .iter()
-                            .filter(|(_, root)| normalized.starts_with(root))
-                            .max_by_key(|(_, root)| root.as_os_str().len())
-                            .map(|(id, _)| *id);
-                        if scanner::scan_single_file(&db, folder_id, &normalized, &pdfium_dirs)
-                            .is_ok()
-                        {
-                            changed = true;
+                        for normalized in existing_paths {
+                            // Prefer the longest (most specific) matching watched folder for nested/overlapping roots
+                            let folder_id = folders_snapshot
+                                .iter()
+                                .filter(|(_, root)| normalized.starts_with(root))
+                                .max_by_key(|(_, root)| root.as_os_str().len())
+                                .map(|(id, _)| *id);
+                            if scanner::scan_single_file(&db, folder_id, &normalized, &pdfium_dirs)
+                                .is_ok()
+                            {
+                                changed = true;
+                            }
                         }
                     }
 

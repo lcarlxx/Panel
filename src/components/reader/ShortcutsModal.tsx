@@ -47,7 +47,7 @@ export function ShortcutsModal({
               <span>{translate(lang, "shortcutPrev")}</span>
 
               <span className="kbd-tag">Home / End</span>
-              <span>{translate(lang, "prevPage")} / {translate(lang, "nextPage")}</span>
+              <span>First / last page</span>
 
               {isTextDoc && (
                 <>

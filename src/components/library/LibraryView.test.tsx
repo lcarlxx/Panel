@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { LibraryView } from "./LibraryView";
 import type { ComicRecord } from "../../types/panel";
@@ -163,5 +163,53 @@ describe("LibraryView", () => {
       />,
     );
     expect(screen.getByRole("button", { name: /GetComics/i })).toBeTruthy();
+  });
+
+  it("confirms collection deletion in-app without window.confirm", () => {
+    const onDeleteCollection = vi.fn();
+    render(
+      <LibraryView
+        {...baseProps}
+        comics={[sampleComic]}
+        folders={[{ id: 1, path: "C:\\Comics", addedAt: 1, lastScannedAt: 2 }]}
+        onDeleteCollection={onDeleteCollection}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete collection Favorites" }));
+    expect(screen.getByRole("dialog", { name: "Delete collection Favorites" })).toBeTruthy();
+    expect(onDeleteCollection).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(onDeleteCollection).toHaveBeenCalledWith(1);
+    expect(screen.queryByRole("dialog", { name: "Delete collection Favorites" })).toBeNull();
+  });
+
+  it("opens New Collection modal from + Create, names it, and adds selected documents", () => {
+    const onCreateCollection = vi.fn();
+    render(
+      <LibraryView
+        {...baseProps}
+        comics={[sampleComic]}
+        folders={[{ id: 1, path: "C:\\Comics", addedAt: 1, lastScannedAt: 2 }]}
+        onCreateCollection={onCreateCollection}
+      />,
+    );
+
+    // Inline text box should no longer be in the toolbar
+    expect(screen.queryByPlaceholderText("New collection…")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /\+ Create/i }));
+    const dialog = screen.getByRole("dialog", { name: "New Collection" });
+    expect(dialog).toBeTruthy();
+
+    fireEvent.change(within(dialog).getByLabelText("Collection Name"), {
+      target: { value: "Sci-Fi Classics" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Saga #1/i }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create Collection (1)" }));
+
+    expect(onCreateCollection).toHaveBeenCalledWith("Sci-Fi Classics", [42]);
+    expect(screen.queryByRole("dialog", { name: "New Collection" })).toBeNull();
   });
 });

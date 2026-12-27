@@ -372,13 +372,17 @@ export default function App() {
     }
   };
 
-  const handleCreateCollection = async (name: string): Promise<CollectionRecord | null> => {
+  const handleCreateCollection = async (
+    name: string,
+    comicIds?: number[],
+  ): Promise<CollectionRecord | null> => {
+    const ids = comicIds ?? [];
     if (!isTauriRuntime()) {
       const created: CollectionRecord = {
         id: Date.now(),
         name,
         description: null,
-        comicCount: 0,
+        comicCount: ids.length,
         createdAt: Date.now(),
       };
       setCollections((prev) => [...prev, created]);
@@ -386,6 +390,9 @@ export default function App() {
     }
     try {
       const created = await createCollection(name);
+      for (const comicId of ids) {
+        await addComicToCollection(created.id, comicId);
+      }
       await refreshLibrary();
       return created;
     } catch (err) {
@@ -430,16 +437,20 @@ export default function App() {
   };
 
   const handleDeleteCollection = async (collectionId: number) => {
-    if (selectedCollectionId === collectionId) {
-      setSelectedCollectionId(null);
-    }
     if (!isTauriRuntime()) {
+      if (selectedCollectionId === collectionId) {
+        setSelectedCollectionId(null);
+      }
       setCollections((prev) => prev.filter((c) => c.id !== collectionId));
       return;
     }
     try {
       await deleteCollection(collectionId);
-      await refreshLibrary();
+      if (selectedCollectionId === collectionId) {
+        setSelectedCollectionId(null);
+      } else {
+        await refreshLibrary();
+      }
     } catch (err) {
       notify(String(err));
     }
@@ -606,6 +617,7 @@ export default function App() {
                 arcs={arcs}
                 allComics={comics}
                 lang={lang}
+                thumbVersions={thumbVersions}
                 onCreateArc={(name) => void handleCreateArc(name)}
                 onImportCbl={() => void handleImportCblClick()}
                 onDeleteArc={(id) => void handleDeleteArc(id)}
@@ -622,7 +634,7 @@ export default function App() {
           onSelectFolder={setSelectedFolderId}
           onSelectTag={setSelectedTagId}
           onSelectCollection={setSelectedCollectionId}
-          onCreateCollection={(name) => void handleCreateCollection(name)}
+          onCreateCollection={(name, comicIds) => void handleCreateCollection(name, comicIds)}
           onDeleteCollection={(id) => void handleDeleteCollection(id)}
           onAddComicToCollection={(colId, comicId) =>
             void handleAddComicToCollection(colId, comicId)
@@ -645,6 +657,7 @@ export default function App() {
         <InstantPeekModal
           comic={peekComic}
           allCollections={collections}
+          thumbVersion={thumbVersions[peekComic.id] ?? 0}
           onCreateCollection={handleCreateCollection}
           lang={lang}
           onOpenAtPage={(c, pageIdx) => handleOpenComic(c, pageIdx)}

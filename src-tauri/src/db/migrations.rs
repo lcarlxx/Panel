@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 5;
+pub const CURRENT_SCHEMA_VERSION: i32 = 6;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS folders (
@@ -199,6 +199,10 @@ CREATE TABLE IF NOT EXISTS series_display_presets (
 );
 "#;
 
+const MIGRATION_V6: &str = r#"
+ALTER TABLE comics ADD COLUMN cover_page_index INTEGER;
+"#;
+
 pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     let mut version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -239,6 +243,13 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         let tx = conn.transaction()?;
         tx.execute_batch(MIGRATION_V5)?;
         tx.pragma_update(None, "user_version", 5)?;
+        tx.commit()?;
+    }
+
+    if version < 6 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V6)?;
+        tx.pragma_update(None, "user_version", 6)?;
         tx.commit()?;
     }
 

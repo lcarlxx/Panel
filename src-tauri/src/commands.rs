@@ -183,11 +183,23 @@ pub async fn fetch_online_metadata(
         .ok_or_else(|| "Comic not found".to_string())?;
     let settings = state.db.get_settings().map_err(|e| e.to_string())?;
 
-    let meta = crate::metadata::online::lookup_comicvine(
+    // Derive authoritative search hints from the filename so a previously wrong
+    // online lookup (e.g. Invincible #077 matched to a 2005 translation volume or
+    // Cyclops #001 overwritten with issue #4) self-heals on retry.
+    let parsed_file = crate::metadata::comic_info::parse_from_filename(&comic.file_name);
+    let search_series = parsed_file.series.as_deref().or(comic.series.as_deref());
+    let search_issue = parsed_file
+        .issue_number
+        .as_deref()
+        .or(comic.issue_number.as_deref());
+    let search_year = parsed_file.year.or(comic.year).map(i64::from);
+
+    let meta = crate::metadata::online::lookup_comicvine_with_year(
         &settings.comicvine_api_key,
         &comic.title,
-        comic.series.as_deref(),
-        comic.issue_number.as_deref(),
+        search_series,
+        search_issue,
+        search_year,
     )
     .await?;
 
@@ -1055,6 +1067,68 @@ pub fn set_comic_spread_offset(
         .db
         .set_comic_spread_offset(comic_id, offset)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_comic_cover_page(
+    comic_id: i64,
+    page_index: Option<i64>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ComicRecord, String> {
+    let comic = state
+        .db
+        .get_comic(comic_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Comic not found.".to_string())?;
+    if comic.format == "epub" || comic.format == "txt" {
+        return Err("Custom cover pages are only supported for image comics and PDFs.".to_string());
+    }
+    if comic.is_missing || comic.error_message.is_some() {
+        return Err("Cannot change the cover page for a missing or unreadable file.".to_string());
+    }
+    let normalized = match page_index {
+        None | Some(0) => None,
+        Some(idx) if idx < 0 => return Err("Page index must be non-negative.".to_string()),
+        Some(idx) if comic.page_count > 0 && idx >= comic.page_count => {
+            return Err(format!(
+                "Page {} is out of range (book has {} pages).",
+                idx + 1,
+                comic.page_count
+            ));
+        }
+        Some(idx) => Some(idx),
+    };
+
+    let mut pending = comic.clone();
+    pending.cover_page_index = normalized;
+
+    let cache = Arc::clone(&state.cache);
+    let (_bytes, accent) =
+        tauri::async_runtime::spawn_blocking(move || cache.regenerate_cover(&pending))
+            .await
+            .map_err(|e| format!("Failed to generate cover thumbnail: {e}"))?
+            .map_err(|e| e.to_string())?;
+
+    let mut updated = state
+        .db
+        .set_comic_cover_page(comic_id, normalized)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Comic not found.".to_string())?;
+
+    if let Some(ref hex) = accent {
+        let _ = state.db.update_comic_accent(comic_id, hex);
+        updated.cover_accent = Some(hex.clone());
+    }
+
+    let _ = app.emit(
+        "panel://thumbnail-ready",
+        ThumbnailReadyPayload {
+            comic_id,
+            cover_accent: accent,
+        },
+    );
+    Ok(updated)
 }
 
 #[tauri::command]

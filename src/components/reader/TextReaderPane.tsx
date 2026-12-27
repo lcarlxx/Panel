@@ -189,6 +189,15 @@ function applyUserHighlightsToDom(
   }
 }
 
+function unescapeHtmlAttr(raw: string): string {
+  return raw
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
 function injectAssetUrlsAndSearch(
   html: string,
   comicId: number,
@@ -196,7 +205,8 @@ function injectAssetUrlsAndSearch(
   chapterHighlights: EpubHighlight[] = [],
 ): string {
   const withUrls = html.replace(/data-epub-src="([^"]+)"/g, (_m, p1: string) => {
-    const url = epubAssetUrl(comicId, p1);
+    const decoded = unescapeHtmlAttr(p1);
+    const url = epubAssetUrl(comicId, decoded);
     return `src="${url}" data-epub-src="${p1}" loading="lazy" decoding="async"`;
   });
   const q = searchQuery?.trim();

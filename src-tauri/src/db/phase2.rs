@@ -189,6 +189,10 @@ impl LibraryDb {
     pub fn delete_collection(&self, collection_id: i64) -> Result<(), DbError> {
         let conn = self.conn.lock();
         conn.execute(
+            "DELETE FROM collection_comics WHERE collection_id = ?1",
+            params![collection_id],
+        )?;
+        conn.execute(
             "DELETE FROM collections WHERE id = ?1",
             params![collection_id],
         )?;
@@ -594,12 +598,18 @@ impl LibraryDb {
 
 fn make_all_snippets(content: &str, needle_lower: &str, max_hits: usize) -> Vec<(usize, String)> {
     let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    let lower = collapsed.to_lowercase();
     if needle_lower.is_empty() || max_hits == 0 {
         return Vec::new();
     }
     let chars: Vec<char> = collapsed.chars().collect();
-    let needle_char_len = needle_lower.chars().count();
+    let mut lower = String::with_capacity(collapsed.len());
+    let mut lower_char_to_orig: Vec<usize> = Vec::with_capacity(chars.len());
+    for (orig_idx, &ch) in chars.iter().enumerate() {
+        for lc in ch.to_lowercase() {
+            lower.push(lc);
+            lower_char_to_orig.push(orig_idx);
+        }
+    }
     let mut results = Vec::new();
     let mut search_from = 0usize;
     let mut match_index = 0usize;
@@ -609,9 +619,23 @@ fn make_all_snippets(content: &str, needle_lower: &str, max_hits: usize) -> Vec<
             break;
         };
         let byte_idx = search_from + rel_byte_idx;
-        let char_pos = lower[..byte_idx].chars().count();
-        let start = char_pos.saturating_sub(42);
-        let end = (char_pos + needle_char_len + 68).min(chars.len());
+        let match_end_byte = byte_idx + needle_lower.len();
+        let lower_start_char = lower[..byte_idx].chars().count();
+        let lower_end_char = lower[..match_end_byte].chars().count();
+        let orig_start = lower_char_to_orig
+            .get(lower_start_char)
+            .copied()
+            .unwrap_or(chars.len());
+        let orig_end = if lower_end_char == 0 {
+            orig_start
+        } else {
+            lower_char_to_orig
+                .get(lower_end_char.saturating_sub(1))
+                .map(|&i| (i + 1).min(chars.len()))
+                .unwrap_or(chars.len())
+        };
+        let start = orig_start.saturating_sub(42).min(chars.len());
+        let end = (orig_end + 68).min(chars.len()).max(start);
         let mut out = String::new();
         if start > 0 {
             out.push('…');
@@ -623,7 +647,7 @@ fn make_all_snippets(content: &str, needle_lower: &str, max_hits: usize) -> Vec<
         }
         results.push((match_index, out));
         match_index += 1;
-        search_from = byte_idx + needle_lower.len();
+        search_from = match_end_byte;
     }
 
     if results.is_empty() {
@@ -664,7 +688,10 @@ mod tests {
     #[test]
     fn manages_tags_collections_arcs_panels_ticks_and_text_search() {
         let db = LibraryDb::open_in_memory().expect("db");
-        assert_eq!(db.schema_version().expect("v"), 5);
+        assert_eq!(
+            db.schema_version().expect("v"),
+            crate::db::migrations::CURRENT_SCHEMA_VERSION
+        );
 
         let folder = db.add_folder(r"C:\Comics").expect("folder");
         let c1 = insert_sample(&db, folder.id, "issue1.cbz", "h1");
@@ -747,5 +774,14 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].page_index, 3);
         assert!(hits[0].snippet.contains("Phoenix"));
+    }
+
+    #[test]
+    fn make_all_snippets_handles_unicode_case_expansion_without_panicking() {
+        // Turkish capital dotted I ('İ') expands from 1 char to 2 chars under to_lowercase().
+        let content = format!("{} target word", "İ".repeat(80));
+        let snippets = super::make_all_snippets(&content, "target", 5);
+        assert_eq!(snippets.len(), 1);
+        assert!(snippets[0].1.contains("target"));
     }
 }

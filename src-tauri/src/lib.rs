@@ -462,6 +462,7 @@ pub fn run() {
             commands::pause_text_index_job,
             commands::get_text_index_status,
             commands::set_comic_spread_offset,
+            commands::set_comic_cover_page,
             commands::get_page_crop_margins,
             commands::auto_detect_page_panels,
             commands::apply_series_metadata,

@@ -256,6 +256,11 @@ onlineMetadataSectionHeader: "Online Metadata (ComicVine)",
   scanCleanupBefore: "Before",
   scanCleanupAfter: "After",
   scanCleanupSavedHint: "Saved per series. Save Page always exports the original image.",
+  setAsCover: "Set as cover",
+  coverUpdated: "Cover updated to page {page}.",
+  coverReset: "Reset cover",
+  coverResetDone: "Cover reset to default.",
+  currentCoverBadge: "Cover",
 } as const;
 
 export type TranslationKey = keyof typeof en;

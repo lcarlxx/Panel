@@ -18,6 +18,8 @@ pub use models::*;
 pub(crate) fn is_path_under_root(path: &str, root: &str) -> bool {
     let norm_path = path.replace('\\', "/");
     let norm_root = root.replace('\\', "/");
+    #[cfg(windows)]
+    let (norm_path, norm_root) = (norm_path.to_lowercase(), norm_root.to_lowercase());
     let root_trimmed = norm_root.trim_end_matches('/');
     if root_trimmed.is_empty() {
         return norm_path.starts_with('/');
@@ -775,7 +777,8 @@ impl LibraryDb {
         page_count: Option<i64>,
     ) -> Result<ComicRecord, DbError> {
         let conn = self.conn.lock();
-        let now = Utc::now().timestamp();
+        let now_secs = Utc::now().timestamp();
+        let now_ms = Utc::now().timestamp_millis();
 
         let (existing_count, prev_page, prev_status): (i64, i64, String) = conn.query_row(
             "SELECT page_count, current_page, read_status FROM comics WHERE id = ?1",
@@ -803,12 +806,20 @@ impl LibraryDb {
                 page_count = ?2,
                 read_status = ?3,
                 last_read_at = ?4,
-                updated_at = ?4
-            WHERE id = ?5"#,
-            params![clamped_page, effective_count, status, now, comic_id],
+                updated_at = ?5
+            WHERE id = ?6"#,
+            params![
+                clamped_page,
+                effective_count,
+                status,
+                now_secs,
+                now_ms,
+                comic_id
+            ],
         )?;
 
-        let delta = (clamped_page - prev_page).max(0);
+        // Cap per-turn delta to 2 pages so scrubbing/jumping doesn't inflate `pagesToday`.
+        let delta = (clamped_page - prev_page).clamp(0, 2);
         let became_completed = status == "completed" && prev_status != "completed";
         if delta > 0 || became_completed {
             let day_key = chrono::Local::now().format("%Y-%m-%d").to_string();
@@ -819,7 +830,7 @@ impl LibraryDb {
                      pages_read = reading_sessions.pages_read + excluded.pages_read,
                      completed = MAX(reading_sessions.completed, excluded.completed),
                      updated_at = excluded.updated_at",
-                params![comic_id, delta, i64::from(became_completed), day_key, Utc::now().timestamp_millis()],
+                params![comic_id, delta, i64::from(became_completed), day_key, now_ms],
             );
         }
 
@@ -837,7 +848,7 @@ impl LibraryDb {
         error_message: Option<&str>,
     ) -> Result<(), DbError> {
         let conn = self.conn.lock();
-        let now = Utc::now().timestamp();
+        let now = Utc::now().timestamp_millis();
         conn.execute(
             "UPDATE comics SET error_message = ?1, updated_at = ?2 WHERE id = ?3",
             params![error_message, now, comic_id],
@@ -847,7 +858,7 @@ impl LibraryDb {
 
     pub fn update_comic_page_count(&self, comic_id: i64, page_count: i64) -> Result<(), DbError> {
         let conn = self.conn.lock();
-        let now = Utc::now().timestamp();
+        let now = Utc::now().timestamp_millis();
         conn.execute(
             "UPDATE comics SET page_count = ?1, updated_at = ?2 WHERE id = ?3",
             params![page_count, now, comic_id],
@@ -857,12 +868,37 @@ impl LibraryDb {
 
     pub fn update_comic_accent(&self, comic_id: i64, accent: &str) -> Result<(), DbError> {
         let conn = self.conn.lock();
-        let now = Utc::now().timestamp();
+        let now = Utc::now().timestamp_millis();
         conn.execute(
             "UPDATE comics SET cover_accent = ?1, updated_at = ?2 WHERE id = ?3",
             params![accent, now, comic_id],
         )?;
         Ok(())
+    }
+
+    pub fn set_comic_cover_page(
+        &self,
+        comic_id: i64,
+        page_index: Option<i64>,
+    ) -> Result<Option<ComicRecord>, DbError> {
+        let conn = self.conn.lock();
+        let now = Utc::now().timestamp_millis();
+        let normalized = page_index.filter(|&i| i > 0);
+        let changed = conn.execute(
+            "UPDATE comics SET cover_page_index = ?1, updated_at = ?2 WHERE id = ?3",
+            params![normalized, now, comic_id],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        let record = conn
+            .query_row(
+                &format!("{SELECT_COMIC} WHERE id = ?1"),
+                params![comic_id],
+                map_comic,
+            )
+            .optional()?;
+        Ok(record)
     }
 
     pub fn find_duplicate_groups(&self) -> Result<Vec<DuplicateGroup>, DbError> {
@@ -1032,7 +1068,8 @@ pub(crate) const SELECT_COMIC: &str = r#"SELECT
     comics.series, comics.issue_number, comics.year, comics.writer, comics.penciller,
     comics.summary, comics.page_count, comics.current_page, comics.read_status,
     comics.reading_direction, comics.is_missing, comics.error_message,
-    comics.cover_accent, comics.added_at, comics.last_read_at, comics.spread_offset, comics.volume
+    comics.cover_accent, comics.added_at, comics.last_read_at, comics.spread_offset, comics.volume,
+    comics.cover_page_index
 FROM comics"#;
 
 fn map_folder(row: &Row<'_>) -> Result<FolderRecord, rusqlite::Error> {
@@ -1072,6 +1109,7 @@ pub(crate) fn map_comic(row: &Row<'_>) -> Result<ComicRecord, rusqlite::Error> {
         last_read_at: row.get(23)?,
         spread_offset: row.get::<_, i64>(24).unwrap_or(0) != 0,
         volume: row.get(25).unwrap_or(None),
+        cover_page_index: row.get(26).unwrap_or(None),
     })
 }
 
@@ -1109,7 +1147,10 @@ mod tests {
     #[test]
     fn runs_migrations_and_persists_progress_across_moves() {
         let db = LibraryDb::open_in_memory().expect("open memory db");
-        assert_eq!(db.schema_version().expect("version"), 5);
+        assert_eq!(
+            db.schema_version().expect("version"),
+            migrations::CURRENT_SCHEMA_VERSION
+        );
 
         let folder = db.add_folder(r"C:\Comics").expect("add folder");
         let comic = db
@@ -1318,5 +1359,42 @@ mod tests {
         assert_eq!(parsed.comicvine_api_key, "KEEP_ME");
         assert_eq!(parsed.epub_theme, "sepia");
         assert!(parsed.show_get_comics_button);
+    }
+
+    #[test]
+    fn set_comic_cover_page_roundtrips_and_normalizes_zero_to_none() {
+        let db = LibraryDb::open_in_memory().expect("db");
+        assert_eq!(
+            db.schema_version().expect("ver"),
+            migrations::CURRENT_SCHEMA_VERSION
+        );
+        let folder = db.add_folder(r"C:\QA\Covers").expect("folder");
+        let comic = db
+            .upsert_comic_from_scan(&sample_input(folder.id, r"C:\QA\Covers\a.cbz", "ha", "A"))
+            .expect("insert");
+        assert_eq!(comic.cover_page_index, None);
+
+        let updated = db
+            .set_comic_cover_page(comic.id, Some(7))
+            .expect("set 7")
+            .expect("exists");
+        assert_eq!(updated.cover_page_index, Some(7));
+
+        let reset_zero = db
+            .set_comic_cover_page(comic.id, Some(0))
+            .expect("set 0")
+            .expect("exists");
+        assert_eq!(reset_zero.cover_page_index, None);
+
+        let reset_none = db
+            .set_comic_cover_page(comic.id, None)
+            .expect("set none")
+            .expect("exists");
+        assert_eq!(reset_none.cover_page_index, None);
+
+        assert!(db
+            .set_comic_cover_page(9999, Some(3))
+            .expect("missing")
+            .is_none());
     }
 }

@@ -38,6 +38,8 @@ pub struct ComicRecord {
     pub is_missing: bool,
     pub error_message: Option<String>,
     pub cover_accent: Option<String>,
+    #[serde(default)]
+    pub cover_page_index: Option<i64>,
     pub added_at: i64,
     pub last_read_at: Option<i64>,
 }

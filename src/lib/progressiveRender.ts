@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { computeProgressivePreviewWidth } from "./readerNavigation";
 
 export interface ProgressiveRender {
@@ -12,18 +12,18 @@ export interface ProgressiveRender {
 
 /**
  * Progressive PDF rendering: show a cheap low-resolution render while the
- * full-resolution one is still being rasterized.
+ * full-resolution one is still being rasterized in the background.
  *
  * A 2400 px PDF page costs ~37 ms of rasterization, so on a fresh page or a zoom the
- * user would otherwise stare at an empty slot. Only PDF pages above the preview
- * threshold are affected; comics and small targets go straight to full resolution,
- * and a fast full render never flashes a blurry copy because the preview stops being
- * requested the moment the real image fires `onLoad`.
+ * user would otherwise stare at an empty slot. While `isPreview` is true, we kick off
+ * a background `Image` load for `fullImageUrl` and retire the preview the moment the
+ * full-resolution image finishes loading into cache.
  */
 export function useProgressiveRender(
   targetRenderWidth: number,
   enabled: boolean,
   pageKey: string,
+  fullImageUrl?: string,
 ): ProgressiveRender {
   const previewWidth = enabled ? computeProgressivePreviewWidth(targetRenderWidth) : null;
 
@@ -34,6 +34,28 @@ export function useProgressiveRender(
   const markLoaded = useCallback(() => setLoadedKey(fullKey), [fullKey]);
 
   const showPreview = previewWidth !== null && loadedKey !== fullKey;
+
+  useEffect(() => {
+    if (!showPreview || !fullImageUrl || typeof Image === "undefined") return;
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (!cancelled) {
+        setLoadedKey(fullKey);
+      }
+    };
+    img.onerror = () => {
+      // Keep the preview visible if the full-res request fails.
+    };
+    img.src = fullImageUrl;
+    return () => {
+      cancelled = true;
+      img.onload = null;
+      img.onerror = null;
+      img.src = "";
+    };
+  }, [showPreview, fullImageUrl, fullKey]);
+
   return {
     renderWidth: showPreview ? (previewWidth as number) : targetRenderWidth,
     isPreview: showPreview,

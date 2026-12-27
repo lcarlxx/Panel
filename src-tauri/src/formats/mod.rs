@@ -176,6 +176,30 @@ pub fn generate_cover_thumbnail(
     }
 }
 
+/// Generates a cover JPEG thumbnail from a specific 0-based page index (or the default
+/// cover when `page_index` is `None` or `Some(0)`).
+pub fn generate_cover_thumbnail_at_page(
+    path: &Path,
+    page_index: Option<usize>,
+    max_width: u32,
+    max_height: u32,
+    pdfium_dirs: &[PathBuf],
+) -> Result<(Vec<u8>, Option<String>), FormatError> {
+    match page_index {
+        None | Some(0) => generate_cover_thumbnail(path, max_width, max_height, pdfium_dirs),
+        Some(idx) => {
+            let page = read_document_page(path, idx, Some(max_width.max(360)), pdfium_dirs)?;
+            match page {
+                PageContent::Image { bytes, .. } => {
+                    let img = security::decode_image_safely(&bytes)?;
+                    security::create_thumbnail_and_accent(&img, max_width, max_height)
+                }
+                PageContent::TextChapter { .. } => Err(FormatError::UnsupportedFormat),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

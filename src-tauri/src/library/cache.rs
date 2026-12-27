@@ -144,12 +144,20 @@ impl MediaCache {
         hex
     }
 
+    pub fn cover_qualifier(cover_page_index: Option<i64>) -> String {
+        match cover_page_index {
+            Some(idx) if idx > 0 => format!("cover_v1_p{idx}"),
+            _ => "cover_v1".to_string(),
+        }
+    }
+
     pub fn thumbnail_disk_path(&self, comic: &ComicRecord) -> PathBuf {
+        let qualifier = Self::cover_qualifier(comic.cover_page_index);
         let key = Self::compute_key(
             &comic.path,
             comic.file_size,
             comic.modified_time,
-            "cover_v1",
+            &qualifier,
         );
         self.thumbs_dir.join(format!("{key}.jpg"))
     }
@@ -171,8 +179,51 @@ impl MediaCache {
             }
         }
 
-        let (bytes, accent) =
-            formats::generate_cover_thumbnail(Path::new(&comic.path), 360, 540, &self.pdfium_dirs)?;
+        let target_page = comic
+            .cover_page_index
+            .and_then(|i| usize::try_from(i).ok())
+            .filter(|&i| i > 0);
+        let (bytes, accent) = match formats::generate_cover_thumbnail_at_page(
+            Path::new(&comic.path),
+            target_page,
+            360,
+            540,
+            &self.pdfium_dirs,
+        ) {
+            Ok(result) => result,
+            // If a replaced archive shrank below the custom cover page index, fall back to page 0.
+            Err(FormatError::PageOutOfRange) if target_page.is_some() => {
+                formats::generate_cover_thumbnail(
+                    Path::new(&comic.path),
+                    360,
+                    540,
+                    &self.pdfium_dirs,
+                )?
+            }
+            Err(err) => return Err(err),
+        };
+        let _ = write_atomic(&disk_path, &bytes);
+        Ok((bytes, accent))
+    }
+
+    /// Regenerates and persists the cover thumbnail (and spot accent color) for the comic's
+    /// currently configured `cover_page_index`.
+    pub fn regenerate_cover(
+        &self,
+        comic: &ComicRecord,
+    ) -> Result<(Vec<u8>, Option<String>), FormatError> {
+        let target_page = comic
+            .cover_page_index
+            .and_then(|i| usize::try_from(i).ok())
+            .filter(|&i| i > 0);
+        let (bytes, accent) = formats::generate_cover_thumbnail_at_page(
+            Path::new(&comic.path),
+            target_page,
+            360,
+            540,
+            &self.pdfium_dirs,
+        )?;
+        let disk_path = self.thumbnail_disk_path(comic);
         let _ = write_atomic(&disk_path, &bytes);
         Ok((bytes, accent))
     }
@@ -397,5 +448,17 @@ mod tests {
         let k3 = MediaCache::compute_key("a.cbz", 100, 1001, "cover_v1");
         assert_ne!(k1, k2);
         assert_ne!(k1, k3);
+    }
+
+    #[test]
+    fn cover_qualifier_preserves_default_and_isolates_custom_pages() {
+        assert_eq!(MediaCache::cover_qualifier(None), "cover_v1");
+        assert_eq!(MediaCache::cover_qualifier(Some(0)), "cover_v1");
+        assert_eq!(MediaCache::cover_qualifier(Some(5)), "cover_v1_p5");
+        let k_default =
+            MediaCache::compute_key("a.cbz", 100, 1000, &MediaCache::cover_qualifier(None));
+        let k_custom =
+            MediaCache::compute_key("a.cbz", 100, 1000, &MediaCache::cover_qualifier(Some(5)));
+        assert_ne!(k_default, k_custom);
     }
 }

@@ -88,4 +88,86 @@ describe("InstantPeekModal", () => {
       19,
     );
   });
+
+  it("renders Collections before Tags with a + Create modal trigger instead of an inline input", () => {
+    const onCreateCollection = vi.fn().mockResolvedValue({
+      id: 9,
+      name: "Cosmic",
+      description: null,
+      comicCount: 0,
+      createdAt: 1,
+    });
+    render(
+      <InstantPeekModal
+        comic={sampleComic}
+        allCollections={[
+          { id: 1, name: "Favorites", description: null, comicCount: 0, createdAt: 1 },
+        ]}
+        onCreateCollection={onCreateCollection}
+        lang="en"
+        onOpenAtPage={() => {}}
+        onLibraryMutated={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const colsHeading = screen.getByRole("heading", { name: "Collections" });
+    const tagsHeading = screen.getByRole("heading", { name: "Tags" });
+    expect(
+      Boolean(colsHeading.compareDocumentPosition(tagsHeading) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+    expect(screen.queryByPlaceholderText("New collection…")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /\+ Create/i }));
+    fireEvent.change(screen.getByLabelText("Collection Name"), {
+      target: { value: "Cosmic" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create & Add" }));
+    expect(onCreateCollection).toHaveBeenCalledWith("Cosmic");
+  });
+
+  it("lets the user set any scrubbed page as the cover and reset back to default", () => {
+    const onLibraryMutated = vi.fn();
+    render(
+      <InstantPeekModal
+        comic={{ ...sampleComic, pageCount: 20, currentPage: 0, coverPageIndex: null }}
+        allCollections={[]}
+        lang="en"
+        onOpenAtPage={() => {}}
+        onLibraryMutated={onLibraryMutated}
+        onClose={() => {}}
+      />,
+    );
+
+    // Page 1 is already the default cover
+    expect(screen.getByRole("button", { name: "Cover" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Reset cover" })).toBeNull();
+
+    // Scrub to page 12 (index 11) and set it as cover
+    fireEvent.change(screen.getByLabelText("Scrub interior pages"), {
+      target: { value: "11" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Set as cover (page 12)" }));
+
+    expect(screen.getByText("Cover updated to page 12.")).toBeTruthy();
+    expect(onLibraryMutated).toHaveBeenCalledTimes(1);
+    const coverImg = document.querySelector("img.peek-cover") as HTMLImageElement;
+    expect(coverImg.src).toContain("p=11");
+
+    // Reset back to default cover
+    fireEvent.click(screen.getByRole("button", { name: "Reset cover" }));
+    expect(screen.getByText("Cover reset to default.")).toBeTruthy();
+    expect(onLibraryMutated).toHaveBeenCalledTimes(2);
+    expect(coverImg.src).not.toContain("p=11");
+
+    // Right-click an interior page tile to open the in-app cover context menu
+    const tiles = screen.getAllByRole("button", { name: /^Jump to page / });
+    const targetTile = tiles[tiles.length - 1];
+    fireEvent.contextMenu(targetTile, { clientX: 200, clientY: 200 });
+    const setItem = screen.getByRole("menuitem", { name: /Set as cover \(p\. 20\)/i });
+    fireEvent.click(setItem);
+    expect(screen.getByText("Cover updated to page 20.")).toBeTruthy();
+    expect(onLibraryMutated).toHaveBeenCalledTimes(3);
+    expect(coverImg.src).toContain("p=19");
+  });
 });

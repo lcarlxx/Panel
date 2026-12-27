@@ -165,12 +165,25 @@ pub fn read_page(path: &Path, page_index: usize) -> Result<PageContent, FormatEr
         ));
     }
 
-    let bytes = reader.read_file(target_name).map_err(map_7z_err)?;
-    if bytes.len() > MAX_ENTRY_BYTES {
-        return Err(FormatError::SecurityLimit(
-            "CB7 page exceeds maximum allowed entry size".to_string(),
-        ));
-    }
+    let mut extracted: Option<Result<Vec<u8>, FormatError>> = None;
+    let target = target_name.clone();
+    reader
+        .for_each_entries(|entry, entry_reader| {
+            if entry.is_directory() {
+                return Ok(true);
+            }
+            if entry.name() == target {
+                extracted = Some(crate::formats::security::read_bounded(
+                    entry_reader,
+                    MAX_ENTRY_BYTES,
+                ));
+                return Ok(false);
+            }
+            Ok(true)
+        })
+        .map_err(map_7z_err)?;
+
+    let bytes = extracted.ok_or(FormatError::PageOutOfRange)??;
     let (w, h, mime_type) = validate_and_probe_image(&bytes)?;
 
     Ok(PageContent::Image {

@@ -34,6 +34,8 @@ struct BackupComicState {
     writer: Option<String>,
     penciller: Option<String>,
     summary: Option<String>,
+    #[serde(default)]
+    cover_page_index: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -317,7 +319,13 @@ impl LibraryDb {
             |r| r.get(0),
         )?;
         let total_pages_read: i64 = conn.query_row(
-            "SELECT COALESCE(SUM(current_page), 0) FROM comics WHERE is_missing = 0",
+            "SELECT COALESCE(SUM(
+                CASE
+                    WHEN read_status = 'completed' AND page_count > 0 THEN page_count
+                    WHEN current_page > 0 THEN current_page + 1
+                    ELSE 0
+                END
+            ), 0) FROM comics WHERE is_missing = 0",
             [],
             |r| r.get(0),
         )?;
@@ -375,7 +383,7 @@ impl LibraryDb {
         let mut cs_stmt = conn.prepare(
             "SELECT content_hash, file_size, current_page, read_status, last_read_at,
                     spread_offset, reading_direction, title_manual, title,
-                    series, issue_number, volume, year, writer, penciller, summary
+                    series, issue_number, volume, year, writer, penciller, summary, cover_page_index
              FROM comics WHERE content_hash != ''",
         )?;
         let comic_states = cs_stmt
@@ -398,6 +406,7 @@ impl LibraryDb {
                     writer: row.get(13)?,
                     penciller: row.get(14)?,
                     summary: row.get(15)?,
+                    cover_page_index: row.get(16).unwrap_or(None),
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -568,20 +577,18 @@ impl LibraryDb {
 
         if let Some(settings_json) = payload.settings_json {
             let mut parsed = crate::db::parse_settings_resilient(&settings_json);
-            // Preserve the user's existing local API key when importing a redacted backup.
-            if parsed.comicvine_api_key.is_empty() {
-                if let Ok(Some(existing_raw)) = tx
-                    .query_row(
-                        "SELECT value_json FROM settings WHERE key = 'app_settings'",
-                        [],
-                        |r| r.get::<_, String>(0),
-                    )
-                    .optional()
-                {
-                    let existing = crate::db::parse_settings_resilient(&existing_raw);
-                    if !existing.comicvine_api_key.is_empty() {
-                        parsed.comicvine_api_key = existing.comicvine_api_key;
-                    }
+            // Always preserve the user's existing local API key (never let an imported backup overwrite it).
+            if let Ok(Some(existing_raw)) = tx
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key = 'app_settings'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+            {
+                let existing = crate::db::parse_settings_resilient(&existing_raw);
+                if !existing.comicvine_api_key.is_empty() {
+                    parsed.comicvine_api_key = existing.comicvine_api_key;
                 }
             }
             let sanitized = serde_json::to_string(&parsed)?;
@@ -613,7 +620,12 @@ impl LibraryDb {
                             WHEN ?2 = 'reading' THEN 'reading'
                             ELSE read_status
                         END,
-                        last_read_at = COALESCE(MAX(COALESCE(last_read_at, 0), COALESCE(?3, 0)), last_read_at),
+                        last_read_at = CASE
+                            WHEN last_read_at IS NULL AND ?3 IS NULL THEN NULL
+                            WHEN last_read_at IS NULL THEN ?3
+                            WHEN ?3 IS NULL THEN last_read_at
+                            ELSE MAX(last_read_at, ?3)
+                        END,
                         spread_offset = ?4,
                         reading_direction = ?5,
                         title = CASE WHEN ?6 = 1 AND ?7 IS NOT NULL THEN ?7 ELSE title END,
@@ -625,8 +637,9 @@ impl LibraryDb {
                         writer = COALESCE(?12, writer),
                         penciller = COALESCE(?13, penciller),
                         summary = COALESCE(?14, summary),
-                        updated_at = ?15
-                     WHERE id = ?16",
+                        cover_page_index = COALESCE(?15, cover_page_index),
+                        updated_at = ?16
+                     WHERE id = ?17",
                     params![
                         st.current_page,
                         st.read_status,
@@ -642,6 +655,7 @@ impl LibraryDb {
                         st.writer,
                         st.penciller,
                         st.summary,
+                        st.cover_page_index,
                         now,
                         cid,
                     ],
@@ -851,13 +865,15 @@ impl LibraryDb {
                 rows
             };
             if ids.len() == 1 {
-                tx.execute(
+                let changed = tx.execute(
                     "INSERT INTO bookmarks (comic_id, page_index, label, created_at)
                      VALUES (?1, ?2, ?3, ?4)
                      ON CONFLICT(comic_id, page_index) DO NOTHING",
                     params![ids[0], page_index, label, now],
                 )?;
-                restored += 1;
+                if changed > 0 {
+                    restored += 1;
+                }
             }
         }
 

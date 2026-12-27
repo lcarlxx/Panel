@@ -13,6 +13,10 @@ use std::time::SystemTime;
 type PdfStamp = (u64, Option<SystemTime>);
 
 enum PdfReq {
+    Inspect {
+        path: PathBuf,
+        reply: mpsc::Sender<Result<DocumentSummary, FormatError>>,
+    },
     Render {
         path: PathBuf,
         stamp: Option<PdfStamp>,
@@ -50,11 +54,29 @@ fn pdf_worker_tx(
             .spawn(move || {
                 // Keep a small LRU of open PdfDocument handles confined to this single thread
                 // so `!Send` PDFium handles are never shared across threads (`PERF-03`).
-                let mut docs: HashMap<PathBuf, (Option<PdfStamp>, PdfDocument<'static>)> =
+                let mut docs: HashMap<PathBuf, (Option<PdfStamp>, u64, PdfDocument<'static>)> =
                     HashMap::new();
+                let mut access_seq: u64 = 0;
                 while let Ok(req) = rx.recv() {
                     match req {
                         PdfReq::ClearCache => docs.clear(),
+                        PdfReq::Inspect { path, reply } => {
+                            let res = (|| {
+                                let doc = pdfium
+                                    .load_pdf_from_file(&path, None)
+                                    .map_err(map_pdf_err)?;
+                                let count = usize::try_from(doc.pages().len()).unwrap_or(0);
+                                if count == 0 {
+                                    return Err(FormatError::EmptyDocument);
+                                }
+                                Ok(DocumentSummary {
+                                    format: ComicFormat::Pdf,
+                                    page_count: count,
+                                    is_text_document: false,
+                                })
+                            })();
+                            let _ = reply.send(res);
+                        }
                         PdfReq::Render {
                             path,
                             stamp,
@@ -63,22 +85,31 @@ fn pdf_worker_tx(
                             reply,
                         } => {
                             let res = (|| {
-                                let needs_reload =
-                                    docs.get(&path).map(|(cs, _)| *cs != stamp).unwrap_or(true);
+                                access_seq = access_seq.wrapping_add(1);
+                                let needs_reload = docs
+                                    .get(&path)
+                                    .map(|(cs, _, _)| *cs != stamp)
+                                    .unwrap_or(true);
                                 if needs_reload {
                                     if docs.len() >= MAX_CACHED_PDF_DOCS
                                         && !docs.contains_key(&path)
                                     {
-                                        if let Some(evict) = docs.keys().next().cloned() {
+                                        if let Some(evict) = docs
+                                            .iter()
+                                            .min_by_key(|(_, (_, seq, _))| *seq)
+                                            .map(|(k, _)| k.clone())
+                                        {
                                             docs.remove(&evict);
                                         }
                                     }
                                     let loaded = pdfium
                                         .load_pdf_from_file(&path, None)
                                         .map_err(map_pdf_err)?;
-                                    docs.insert(path.clone(), (stamp, loaded));
+                                    docs.insert(path.clone(), (stamp, access_seq, loaded));
+                                } else if let Some(entry) = docs.get_mut(&path) {
+                                    entry.1 = access_seq;
                                 }
-                                let (_, doc) =
+                                let (_, _, doc) =
                                     docs.get(&path).ok_or(FormatError::PageOutOfRange)?;
                                 let idx = i32::try_from(page_index)
                                     .map_err(|_| FormatError::PageOutOfRange)?;
@@ -123,22 +154,31 @@ fn pdf_worker_tx(
                             reply,
                         } => {
                             let res = (|| {
-                                let needs_reload =
-                                    docs.get(&path).map(|(cs, _)| *cs != stamp).unwrap_or(true);
+                                access_seq = access_seq.wrapping_add(1);
+                                let needs_reload = docs
+                                    .get(&path)
+                                    .map(|(cs, _, _)| *cs != stamp)
+                                    .unwrap_or(true);
                                 if needs_reload {
                                     if docs.len() >= MAX_CACHED_PDF_DOCS
                                         && !docs.contains_key(&path)
                                     {
-                                        if let Some(evict) = docs.keys().next().cloned() {
+                                        if let Some(evict) = docs
+                                            .iter()
+                                            .min_by_key(|(_, (_, seq, _))| *seq)
+                                            .map(|(k, _)| k.clone())
+                                        {
                                             docs.remove(&evict);
                                         }
                                     }
                                     let loaded = pdfium
                                         .load_pdf_from_file(&path, None)
                                         .map_err(map_pdf_err)?;
-                                    docs.insert(path.clone(), (stamp, loaded));
+                                    docs.insert(path.clone(), (stamp, access_seq, loaded));
+                                } else if let Some(entry) = docs.get_mut(&path) {
+                                    entry.1 = access_seq;
                                 }
-                                let (_, doc) =
+                                let (_, _, doc) =
                                     docs.get(&path).ok_or(FormatError::PageOutOfRange)?;
                                 let idx = i32::try_from(page_index)
                                     .map_err(|_| FormatError::PageOutOfRange)?;
@@ -263,18 +303,19 @@ pub fn inspect(path: &Path, search_dirs: &[PathBuf]) -> Result<DocumentSummary, 
         ));
     }
 
-    let pdfium = shared_pdfium(search_dirs)?;
-    let doc = pdfium.load_pdf_from_file(path, None).map_err(map_pdf_err)?;
-    let count = usize::try_from(doc.pages().len()).unwrap_or(0);
-    if count == 0 {
-        return Err(FormatError::EmptyDocument);
-    }
-
-    Ok(DocumentSummary {
-        format: ComicFormat::Pdf,
-        page_count: count,
-        is_text_document: false,
-    })
+    let tx = pdf_worker_tx(search_dirs)?;
+    let (reply_tx, reply_rx) = mpsc::channel();
+    let req = PdfReq::Inspect {
+        path: path.to_path_buf(),
+        reply: reply_tx,
+    };
+    tx.lock()
+        .map_err(|_| FormatError::Corrupt("PDFium worker lock poisoned".to_string()))?
+        .send(req)
+        .map_err(|_| FormatError::Corrupt("PDFium worker terminated".to_string()))?;
+    reply_rx
+        .recv()
+        .map_err(|_| FormatError::Corrupt("PDFium worker dropped inspect reply".to_string()))?
 }
 
 pub fn render_page(

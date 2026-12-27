@@ -7,6 +7,7 @@ interface ArcStripProps {
   arcs: ReadingArcRecord[];
   allComics: ComicRecord[];
   lang: string;
+  thumbVersions?: Record<number, number>;
   onCreateArc: (name: string) => void;
   onImportCbl?: () => void;
   onDeleteArc: (arcId: number) => void;
@@ -18,6 +19,7 @@ export function ArcStrip({
   arcs,
   allComics,
   lang,
+  thumbVersions,
   onCreateArc,
   onImportCbl,
   onDeleteArc,
@@ -189,7 +191,11 @@ export function ArcStrip({
                             !comic.isMissing &&
                             !failedCovers.has(comic.id) ? (
                               <img
-                                src={coverThumbUrl(comic.id)}
+                                src={coverThumbUrl(
+                                  comic.id,
+                                  thumbVersions?.[comic.id] ?? 0,
+                                  comic.coverPageIndex,
+                                )}
                                 alt=""
                                 loading="lazy"
                                 onError={() =>

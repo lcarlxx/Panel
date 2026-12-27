@@ -305,10 +305,11 @@ pub fn normalize_issue_number(raw: &str) -> String {
         {
             let norm_int = int_part.trim_start_matches('0');
             let norm_int = if norm_int.is_empty() { "0" } else { norm_int };
-            return if frac_part.is_empty() {
+            let norm_frac = frac_part.trim_end_matches('0');
+            return if norm_frac.is_empty() {
                 norm_int.to_string()
             } else {
-                format!("{norm_int}.{frac_part}")
+                format!("{norm_int}.{norm_frac}")
             };
         }
     }
@@ -320,7 +321,21 @@ pub fn normalize_issue_number(raw: &str) -> String {
             norm.to_string()
         }
     } else {
-        trimmed.to_ascii_lowercase()
+        // Strip leading zeros from numeric prefixes on alphanumeric issue numbers (e.g. `01a` -> `1a`)
+        let lowered = trimmed.to_ascii_lowercase();
+        let digit_prefix_len = lowered.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digit_prefix_len > 0 {
+            let (digits, rest) = lowered.split_at(digit_prefix_len);
+            let norm_digits = digits.trim_start_matches('0');
+            let norm_digits = if norm_digits.is_empty() {
+                "0"
+            } else {
+                norm_digits
+            };
+            format!("{norm_digits}{rest}")
+        } else {
+            lowered
+        }
     }
 }
 
@@ -415,9 +430,31 @@ pub fn match_reading_list(list: &ParsedReadingList, comics: &[ComicRecord]) -> C
             }
         }
 
-        // Strict single exact match => matched; multiple exact matches => uncertain (never guess).
+        // Strict single exact match => matched ONLY if explicit volume/year don't contradict;
+        // contradicting volume/year or multiple exact matches => uncertain (never guess silently).
         if exact.len() == 1 {
             let winner = exact[0].comic;
+            let volume_conflicts = entry.volume.as_deref().is_some_and(|ev| {
+                winner.volume.as_deref().is_some()
+                    && !volume_matches(winner.volume.as_deref(), Some(ev))
+            });
+            let year_conflicts = entry
+                .year
+                .is_some_and(|ey| winner.year.is_some_and(|cy| cy != ey));
+            if volume_conflicts || year_conflicts {
+                uncertain_count += 1;
+                items.push(CblPreviewItemDto {
+                    order_index,
+                    series: entry.series.clone(),
+                    number: entry.number.clone(),
+                    volume: entry.volume.clone(),
+                    year: entry.year,
+                    status: "uncertain".to_string(),
+                    matched_comic_id: None,
+                    candidates: vec![to_candidate(winner)],
+                });
+                continue;
+            }
             matched_count += 1;
             items.push(CblPreviewItemDto {
                 order_index,
@@ -543,6 +580,7 @@ mod tests {
             is_missing: false,
             error_message: None,
             cover_accent: None,
+            cover_page_index: None,
             added_at: 1,
             last_read_at: None,
         }

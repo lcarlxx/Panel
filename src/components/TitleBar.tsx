@@ -60,11 +60,17 @@ export function TitleBar({ lang, showFullscreen = false }: TitleBarProps) {
   }
 
   const handleToggleFullscreen = () => {
-    const next = !isFullscreen;
+    const prev = isFullscreen;
+    const next = !prev;
     setIsFullscreen(next);
     window.dispatchEvent(new CustomEvent("panel:fullscreen-change", { detail: next }));
     if (isTauriRuntime()) {
-      void getCurrentWindow().setFullscreen(next).catch(() => {});
+      void getCurrentWindow()
+        .setFullscreen(next)
+        .catch(() => {
+          setIsFullscreen(prev);
+          window.dispatchEvent(new CustomEvent("panel:fullscreen-change", { detail: prev }));
+        });
     }
   };
 

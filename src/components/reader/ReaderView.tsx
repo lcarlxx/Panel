@@ -44,6 +44,7 @@ import {
   preloadPages,
   removeBookmark,
   savePageAsImage,
+  setComicCoverPage,
   setComicSpreadOffset,
   setSeriesDisplayPreset,
   setWindowFullscreen,
@@ -147,8 +148,12 @@ export function ReaderView({
     Math.max(0, Math.min(Math.max(0, comic.pageCount - 1), comic.currentPage)),
   );
   const [layout, setLayout] = useState<ReaderLayout>(settings.defaultLayout);
-  const [fitMode, setFitMode] = useState<FitMode>("fit-screen");
-  const direction: ReadingDirection = "ltr";
+  const [fitMode, setFitMode] = useState<FitMode>(settings.defaultFitMode || "fit-screen");
+  const [direction, setDirection] = useState<ReadingDirection>(
+    comic.readingDirection || settings.defaultReadingDirection || "ltr",
+  );
+  const hudTopRef = useRef<HTMLElement>(null);
+  const progressSeqRef = useRef(0);
   const [spreadOffset, setSpreadOffset] = useState<boolean>(Boolean(comic.spreadOffset));
   const [autoCrop, setAutoCrop] = useState<boolean>(false);
   const [cropMargins, setCropMargins] = useState<
@@ -665,14 +670,43 @@ export function ReaderView({
       .catch(() => {});
   }, [comic.id]);
 
-  // Keep ReaderView fullscreen state in sync with TitleBar fullscreen button
+  // Keep --hud-top-height synced with the actual rendered height of the top HUD bar
+  // so popovers, drawers, and EPUB headings never overlap wrapped HUD rows (UI-01/02/03).
+  useEffect(() => {
+    const hud = hudTopRef.current;
+    const root = readerRootRef.current;
+    if (!hud || !root) return;
+    const syncHeight = () => {
+      const h = hud.offsetHeight;
+      if (h > 0) {
+        root.style.setProperty("--hud-top-height", `${h}px`);
+      }
+    };
+    syncHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(hud);
+    return () => ro.disconnect();
+  }, [hudVisible, isTextDoc, layout]);
+
+  // Keep ReaderView fullscreen state in sync with TitleBar fullscreen button and OS resize
   useEffect(() => {
     const onCustomFs = (e: Event) => {
       const detail = (e as CustomEvent<boolean>).detail;
       if (typeof detail === "boolean") setIsFullscreen(detail);
     };
     window.addEventListener("panel:fullscreen-change", onCustomFs);
-    return () => window.removeEventListener("panel:fullscreen-change", onCustomFs);
+    const onWindowResize = () => {
+      if (!isTauriRuntime()) return;
+      getWindowFullscreen()
+        .then(setIsFullscreen)
+        .catch(() => {});
+    };
+    window.addEventListener("resize", onWindowResize);
+    return () => {
+      window.removeEventListener("panel:fullscreen-change", onCustomFs);
+      window.removeEventListener("resize", onWindowResize);
+    };
   }, []);
 
   // Always exit fullscreen when returning to the library
@@ -692,21 +726,21 @@ export function ReaderView({
   }, [stageSize.width, renderZoom, layout]);
 
   // Progressive PDF rendering: show a cheap preview while a large render rasterizes.
+  const progressiveFullUrl =
+    comic.format === "pdf" && !isTextDoc
+      ? pageImageUrl(comic.id, currentPage, targetRenderWidth)
+      : undefined;
   const progressive = useProgressiveRender(
     targetRenderWidth,
     comic.format === "pdf" && !isTextDoc,
     `${comic.id}-${currentPage}`,
+    progressiveFullUrl,
   );
   const effectiveRenderWidth = comic.format === "pdf" ? progressive.renderWidth : undefined;
 
   useEffect(() => {
     setPageError(null);
     if (!isTauriRuntime()) return;
-
-    updateReadingProgress(comic.id, currentPage, comic.pageCount)
-      .then(onProgressUpdated)
-      .catch(() => {});
-
     if (!isTextDoc) {
       preloadPages(comic.id, currentPage, targetRenderWidth).catch(() => {});
 
@@ -755,6 +789,7 @@ export function ReaderView({
       return () => {
         for (const img of prefetchedImgs) {
           img.onload = null;
+          img.src = "";
         }
       };
     }
@@ -788,6 +823,27 @@ export function ReaderView({
     () => computeVisiblePages(currentPage, totalPages, layout, direction, widePages, spreadOffset),
     [currentPage, totalPages, layout, direction, widePages, spreadOffset],
   );
+
+  // Persist reading progress with sequence guard (decoupled from targetRenderWidth, EDGE-07).
+  // In double-page spread mode, reaching the final page inside the visible spread counts as completed (DATA-10).
+  const lastVisiblePage =
+    visiblePages.length > 0 ? Math.max(...visiblePages) : currentPage;
+  const effectiveProgressPage =
+    !isTextDoc && totalPages > 0 && lastVisiblePage >= totalPages - 1
+      ? totalPages - 1
+      : currentPage;
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const seq = ++progressSeqRef.current;
+    updateReadingProgress(comic.id, effectiveProgressPage, comic.pageCount)
+      .then((updated) => {
+        if (seq === progressSeqRef.current) {
+          onProgressUpdated(updated);
+        }
+      })
+      .catch(() => {});
+  }, [comic.id, comic.pageCount, effectiveProgressPage, onProgressUpdated]);
 
   // Lazy-fetch conservative luminance-based crop margins when Auto-Crop is toggled on
   useEffect(() => {
@@ -1096,13 +1152,30 @@ export function ReaderView({
     }
   }, [comic.id, comic.title, currentPage, isTextDoc, lang, onNotify]);
 
+  const handleSetCoverPage = useCallback(async (pageOverride?: number) => {
+    if (isTextDoc || !isTauriRuntime()) return;
+    const targetPage = pageOverride ?? currentPage;
+    try {
+      const normalized = targetPage > 0 ? targetPage : null;
+      const updated = await setComicCoverPage(comic.id, normalized);
+      onProgressUpdated(updated);
+      onNotify(
+        normalized !== null
+          ? translate(lang, "coverUpdated", { page: normalized + 1 })
+          : translate(lang, "coverResetDone"),
+      );
+    } catch (err) {
+      onNotify(String(err));
+    }
+  }, [comic.id, currentPage, isTextDoc, lang, onNotify, onProgressUpdated]);
+
   const openPageContextMenu = useCallback(
     (e: React.MouseEvent, pageIndex: number) => {
       if (isTextDoc) return;
       e.preventDefault();
       e.stopPropagation();
       const menuW = 200;
-      const menuH = 140;
+      const menuH = 180;
       const maxX = Math.max(8, window.innerWidth - menuW - 8);
       const maxY = Math.max(8, window.innerHeight - menuH - 8);
       setPageMenu({
@@ -2268,7 +2341,7 @@ export function ReaderView({
   return (
     <div
       ref={readerRootRef}
-      className="reader-root"
+      className={`reader-root${hudVisible ? " hud-open" : ""}`}
       data-epub-theme={isTextDoc ? epubTheme : undefined}
       style={spotStyle}
       onAuxClick={(e) => {
@@ -2276,7 +2349,7 @@ export function ReaderView({
       }}
     >
       {/* Top zero-chrome HUD */}
-      <header className={`reader-hud-top${hudVisible ? "" : " hidden"}`}>
+      <header ref={hudTopRef} className={`reader-hud-top${hudVisible ? "" : " hidden"}`}>
         <div className="reader-hud-left">
           <button type="button" className="btn" onClick={onExit}>
             ← {translate(lang, "backToLibrary")}
@@ -2426,10 +2499,64 @@ export function ReaderView({
             <button
               type="button"
               className="icon-btn"
+              onClick={() => setDirection((d) => (d === "ltr" ? "rtl" : "ltr"))}
+              aria-pressed={direction === "rtl"}
+              title={translate(lang, "defaultDirectionLabel")}
+            >
+              {direction === "rtl"
+                ? translate(lang, "directionRtl")
+                : translate(lang, "directionLtr")}
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                const order: FitMode[] = ["fit-screen", "fit-width", "fit-height", "original"];
+                const idx = order.indexOf(fitMode);
+                const next = order[(idx + 1) % order.length];
+                setFitMode(next);
+                setZoom(1);
+                setCommittedZoom(1);
+                setRenderZoom(1);
+                setPan({ x: 0, y: 0 });
+              }}
+              title={translate(lang, "shortcutsSwitchFit")}
+              aria-label={translate(lang, "shortcutsSwitchFit")}
+            >
+              {fitMode === "fit-width"
+                ? translate(lang, "fitWidth")
+                : fitMode === "fit-height"
+                  ? translate(lang, "fitHeight")
+                  : fitMode === "original"
+                    ? translate(lang, "fitOriginal")
+                    : fitMode === "custom"
+                      ? translate(lang, "fitCustom")
+                      : translate(lang, "fitScreen")}
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn"
               onClick={() => adjustZoom(1 / 1.2)}
               aria-label={translate(lang, "zoomOut")}
             >
               −
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                setZoom(1);
+                setCommittedZoom(1);
+                setRenderZoom(1);
+                setPan({ x: 0, y: 0 });
+                setFitMode("fit-screen");
+              }}
+              aria-label={translate(lang, "zoomReset")}
+              title={translate(lang, "zoomReset")}
+            >
+              {translate(lang, "resetAdjustments")}
             </button>
             <button
               type="button"
@@ -3163,7 +3290,7 @@ export function ReaderView({
         />
       )}
 
-      {nextIssue && onOpenNextIssue && totalPages > 1 && currentPage >= totalPages - 1 && (
+      {nextIssue && onOpenNextIssue && totalPages > 1 && lastVisiblePage >= totalPages - 1 && (
         <div
           className={`next-issue-card${hudVisible ? " hud-visible" : ""}`}
           role="region"
@@ -3203,6 +3330,18 @@ export function ReaderView({
             }}
           >
             {translate(lang, "savePage")}…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="reader-context-item"
+            onClick={() => {
+              const target = pageMenu.pageIndex;
+              setPageMenu(null);
+              void handleSetCoverPage(target);
+            }}
+          >
+            {translate(lang, "setAsCover")}
           </button>
           <button
             type="button"

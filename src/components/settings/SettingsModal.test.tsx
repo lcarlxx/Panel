@@ -75,18 +75,50 @@ describe("SettingsModal", () => {
     );
   });
 
-  it("refreshes library synopses using the ComicVine API key", async () => {
-    const sampleComic = {
+  it("refreshes library synopses using the ComicVine API key (Missing Only catches missing writers & stubs)", async () => {
+    const missingSummaryComic = {
       id: 1,
       title: "X-Factor #02",
+      format: "cbr",
+      summary: null,
+      writer: null,
+      isMissing: false,
+    } as ComicRecord;
+    const poisonedStubComic = {
+      id: 3,
+      title: "Invincible #077",
+      format: "cbr",
+      summary: "French translation of Invincible .",
+      writer: null,
+      isMissing: false,
+    } as ComicRecord;
+    const completeComic = {
+      id: 2,
+      title: "Saga #1",
+      format: "cbz",
+      summary: "A complete synopsis describing the opening issue of Saga.",
+      writer: "Brian K. Vaughan",
       isMissing: false,
     } as ComicRecord;
 
     const isTauriSpy = vi.spyOn(tauri, "isTauriRuntime").mockReturnValue(true);
     const statsSpy = vi.spyOn(tauri, "getReadingStats").mockRejectedValue(new Error("unused"));
     const saveSpy = vi.spyOn(tauri, "saveSettings").mockResolvedValue();
-    const listSpy = vi.spyOn(tauri, "listComics").mockResolvedValue([sampleComic]);
-    const fetchSpy = vi.spyOn(tauri, "fetchOnlineMetadata").mockResolvedValue(sampleComic);
+    const listSpy = vi
+      .spyOn(tauri, "listComics")
+      .mockResolvedValue([missingSummaryComic, poisonedStubComic, completeComic]);
+    const fetchSpy = vi
+      .spyOn(tauri, "fetchOnlineMetadata")
+      .mockResolvedValueOnce({
+        ...missingSummaryComic,
+        summary: "A real full synopsis returned by ComicVine.",
+        writer: "Peter David",
+      })
+      .mockResolvedValueOnce({
+        ...poisonedStubComic,
+        summary: "Short stub only",
+        writer: null,
+      });
     const onLibraryMutated = vi.fn();
 
     try {
@@ -119,16 +151,25 @@ describe("SettingsModal", () => {
         />,
       );
 
-      const refreshBtn = screen.getByRole("button", { name: "Refresh All" }) as HTMLButtonElement;
-      expect(refreshBtn.disabled).toBe(false);
-      fireEvent.click(refreshBtn);
+      const missingOnlyBtn = screen.getByRole("button", { name: "Missing Only" }) as HTMLButtonElement;
+      expect(missingOnlyBtn.disabled).toBe(false);
+      fireEvent.click(missingOnlyBtn);
 
       await waitFor(() => {
         expect(fetchSpy).toHaveBeenCalledWith(1);
       });
-      await waitFor(() => {
-        expect(screen.getByText("Refreshed 1 of 1 item(s).")).toBeTruthy();
-      });
+      await waitFor(
+        () => {
+          expect(
+            screen.getByText(
+              "Refreshed 2 of 2 item(s) · 1 still missing synopsis/writer · 1 already complete.",
+            ),
+          ).toBeTruthy();
+        },
+        { timeout: 3000 },
+      );
+      expect(fetchSpy).toHaveBeenCalledWith(3);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(saveSpy).toHaveBeenCalledWith(
         expect.objectContaining({ comicvineApiKey: "test-key" }),
       );

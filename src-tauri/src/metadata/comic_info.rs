@@ -23,7 +23,32 @@ pub fn parse_from_filename(file_name: &str) -> ParsedMetadata {
         .map(|(s, _)| s)
         .unwrap_or(file_name);
 
-    let normalized = stem.replace(['_', '.'], " ");
+    // Normalize underscores to spaces and dots to spaces EXCEPT decimal dots between digits
+    // (e.g. `#1.5`, `001.5`) and abbreviation dots in `vol.` / `ch.`.
+    let stem_chars: Vec<char> = stem.chars().collect();
+    let mut normalized = String::with_capacity(stem.len());
+    for (idx, &ch) in stem_chars.iter().enumerate() {
+        if ch == '_' {
+            normalized.push(' ');
+        } else if ch == '.' {
+            let prev = idx.checked_sub(1).and_then(|i| stem_chars.get(i)).copied();
+            let next = stem_chars.get(idx + 1).copied();
+            let is_decimal = prev.is_some_and(|c| c.is_ascii_digit())
+                && next.is_some_and(|c| c.is_ascii_digit());
+            let lower_prefix: String = stem_chars[idx.saturating_sub(3)..idx]
+                .iter()
+                .collect::<String>()
+                .to_ascii_lowercase();
+            let is_abbrev = lower_prefix.ends_with("vol") || lower_prefix.ends_with("ch");
+            if is_decimal || is_abbrev {
+                normalized.push('.');
+            } else {
+                normalized.push(' ');
+            }
+        } else {
+            normalized.push(ch);
+        }
+    }
     let mut year: Option<i32> = None;
 
     // Extract 4-digit year inside parentheses/brackets and strip bracketed release tags.
@@ -173,46 +198,79 @@ pub fn parse_comic_info_xml(xml: &str) -> ComicInfoXml {
         return out;
     }
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
+    reader.config_mut().trim_text(false);
     let mut current_tag = String::new();
+    let mut field_buf = String::new();
     let mut buf = Vec::new();
+
+    let decode_xml_ref = |name: &str| -> Option<String> {
+        match name {
+            "amp" => Some("&".to_string()),
+            "lt" => Some("<".to_string()),
+            "gt" => Some(">".to_string()),
+            "quot" => Some("\"".to_string()),
+            "apos" => Some("'".to_string()),
+            _ if name.starts_with("#x") || name.starts_with("#X") => {
+                u32::from_str_radix(&name[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .map(|c| c.to_string())
+            }
+            _ if name.starts_with('#') => name[1..]
+                .parse::<u32>()
+                .ok()
+                .and_then(char::from_u32)
+                .map(|c| c.to_string()),
+            _ => None,
+        }
+    };
 
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
                 current_tag = e.name().as_ref().to_ascii_lowercase();
-            }
-            Ok(Event::End(_)) => {
-                current_tag.clear();
+                field_buf.clear();
             }
             Ok(Event::Text(e)) if !current_tag.is_empty() => {
-                let text = e.as_ref().trim().to_string();
-                if text.is_empty() {
-                    continue;
+                field_buf.push_str(e.as_ref());
+            }
+            Ok(Event::CData(e)) if !current_tag.is_empty() => {
+                field_buf.push_str(e.as_ref());
+            }
+            Ok(Event::GeneralRef(e)) if !current_tag.is_empty() => {
+                if let Some(decoded) = decode_xml_ref(e.as_ref()) {
+                    field_buf.push_str(&decoded);
                 }
-                match current_tag.as_str() {
-                    "title" if out.title.is_none() => out.title = Some(text),
-                    "series" if out.series.is_none() => out.series = Some(text),
-                    "number" if out.issue_number.is_none() => out.issue_number = Some(text),
-                    "volume" if out.volume.is_none() => out.volume = Some(text),
-                    "year" if out.year.is_none() => {
-                        if let Ok(y) = text.parse::<i32>() {
-                            if (1900..=2100).contains(&y) {
-                                out.year = Some(y);
+            }
+            Ok(Event::End(_)) => {
+                let text = field_buf.trim().to_string();
+                if !current_tag.is_empty() && !text.is_empty() {
+                    match current_tag.as_str() {
+                        "title" if out.title.is_none() => out.title = Some(text),
+                        "series" if out.series.is_none() => out.series = Some(text),
+                        "number" if out.issue_number.is_none() => out.issue_number = Some(text),
+                        "volume" if out.volume.is_none() => out.volume = Some(text),
+                        "year" if out.year.is_none() => {
+                            if let Ok(y) = text.parse::<i32>() {
+                                if (1900..=2100).contains(&y) {
+                                    out.year = Some(y);
+                                }
                             }
                         }
-                    }
-                    "writer" if out.writer.is_none() => out.writer = Some(text),
-                    "penciller" if out.penciller.is_none() => out.penciller = Some(text),
-                    "summary" if out.summary.is_none() => out.summary = Some(text),
-                    "manga" if out.reading_direction.is_none() => {
-                        let lower = text.to_ascii_lowercase();
-                        if lower == "yes" || lower == "yesandrighttoleft" {
-                            out.reading_direction = Some("rtl".to_string());
+                        "writer" if out.writer.is_none() => out.writer = Some(text),
+                        "penciller" if out.penciller.is_none() => out.penciller = Some(text),
+                        "summary" if out.summary.is_none() => out.summary = Some(text),
+                        "manga" if out.reading_direction.is_none() => {
+                            let lower = text.to_ascii_lowercase();
+                            if lower == "yes" || lower == "yesandrighttoleft" {
+                                out.reading_direction = Some("rtl".to_string());
+                            }
                         }
+                        _ => {}
                     }
-                    _ => {}
                 }
+                current_tag.clear();
+                field_buf.clear();
             }
             Ok(Event::Eof) | Err(_) => break,
             _ => {}

@@ -7,6 +7,8 @@
  * - Per-book reading pace (WPM) & time-left estimation
  */
 
+import { getReaderPref, isTauriRuntime, setReaderPref } from "./tauri";
+
 export type EpubFontFamily =
   | "atkinson"
   | "opendyslexic"
@@ -190,11 +192,39 @@ export function loadEpubAnchor(comicId: number): EpubPositionAnchor | null {
 }
 
 export function saveEpubAnchor(comicId: number, anchor: EpubPositionAnchor): void {
+  const json = JSON.stringify(anchor);
   try {
-    window.localStorage.setItem(anchorKey(comicId), JSON.stringify(anchor));
+    window.localStorage.setItem(anchorKey(comicId), json);
   } catch {
     // Ignore
   }
+  if (isTauriRuntime()) {
+    void setReaderPref(`epub.anchor.${comicId}`, json).catch(() => {});
+  }
+}
+
+export async function loadEpubAnchorAsync(comicId: number): Promise<EpubPositionAnchor | null> {
+  const local = loadEpubAnchor(comicId);
+  if (!isTauriRuntime()) return local;
+  try {
+    const raw = await getReaderPref(`epub.anchor.${comicId}`);
+    if (!raw) return local;
+    const parsed = JSON.parse(raw) as Partial<EpubPositionAnchor>;
+    if (typeof parsed.chapterIndex === "number" && typeof parsed.scrollRatio === "number") {
+      const remote: EpubPositionAnchor = {
+        chapterIndex: parsed.chapterIndex,
+        scrollRatio: Math.max(0, Math.min(1, parsed.scrollRatio)),
+        anchorText: typeof parsed.anchorText === "string" ? parsed.anchorText : undefined,
+        updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : 0,
+      };
+      if (!local || remote.updatedAt >= local.updatedAt) {
+        return remote;
+      }
+    }
+  } catch {
+    // Fall back to local
+  }
+  return local;
 }
 
 export function loadEpubHighlights(comicId: number): EpubHighlight[] {

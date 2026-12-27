@@ -39,6 +39,7 @@ export function CblImportModal({
   useFocusTrap(panelRef, true);
 
   const [arcName, setArcName] = useState(preview.name);
+  const [expandedRow, setExpandedRow] = useState<number | null>(null);
   const [selections, setSelections] = useState<Record<number, number | null>>(() => {
     const init: Record<number, number | null> = {};
     for (const item of preview.items) {
@@ -184,6 +185,8 @@ export function CblImportModal({
                     style={{ minWidth: "220px", maxWidth: "300px" }}
                     aria-label={`${item.series} ${item.number ?? ""}`.trim()}
                     value={selectedValue}
+                    onFocus={() => setExpandedRow(item.orderIndex)}
+                    onMouseDown={() => setExpandedRow(item.orderIndex)}
                     onChange={(e) => {
                       const val = e.target.value ? Number(e.target.value) : null;
                       setSelections((prev) => ({ ...prev, [item.orderIndex]: val }));
@@ -196,7 +199,7 @@ export function CblImportModal({
                         {cand.year ? ` (${cand.year})` : ""}
                       </option>
                     ))}
-                    {extraChoices.length > 0 && (
+                    {expandedRow === item.orderIndex && extraChoices.length > 0 && (
                       <optgroup label="Library">
                         {extraChoices.map((c) => (
                           <option key={c.id} value={c.id}>
@@ -206,6 +209,17 @@ export function CblImportModal({
                         ))}
                       </optgroup>
                     )}
+                    {expandedRow !== item.orderIndex &&
+                      typeof selectedValue === "number" &&
+                      !candidateIds.has(selectedValue) && (() => {
+                        const chosen = sortedAllComics.find((c) => c.id === selectedValue);
+                        return chosen ? (
+                          <option value={chosen.id}>
+                            {chosen.title}
+                            {chosen.year ? ` (${chosen.year})` : ""}
+                          </option>
+                        ) : null;
+                      })()}
                   </select>
                 </div>
               );
@@ -214,7 +228,7 @@ export function CblImportModal({
 
           <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
             <button type="button" className="btn" onClick={onClose}>
-              {translate(lang, "close")}
+              Cancel
             </button>
             <button
               type="button"

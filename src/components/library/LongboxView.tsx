@@ -394,7 +394,11 @@ export function LongboxView({
               comic.isMissing ||
               Boolean(comic.errorMessage) ||
               failedCovers.has(comic.id);
-            const thumbSrc = coverThumbUrl(comic.id, thumbVersions[comic.id] ?? 0);
+            const thumbSrc = coverThumbUrl(
+              comic.id,
+              thumbVersions[comic.id] ?? 0,
+              comic.coverPageIndex,
+            );
             const progress = readingProgressPercent(comic);
 
             return (

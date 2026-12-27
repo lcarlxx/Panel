@@ -73,6 +73,7 @@ export interface ComicRecord {
   isMissing: boolean;
   errorMessage: string | null;
   coverAccent: string | null;
+  coverPageIndex?: number | null;
   addedAt: number;
   lastReadAt: number | null;
 }

@@ -48,9 +48,16 @@ export function panelMediaUrl(route: string): string {
   return `panel://localhost/${clean}`;
 }
 
-export function coverThumbUrl(comicId: number, cacheBust?: number): string {
+export function coverThumbUrl(
+  comicId: number,
+  cacheBust?: number,
+  coverPageIndex?: number | null,
+): string {
   const base = panelMediaUrl(`thumb/${comicId}`);
-  return cacheBust ? `${base}?v=${cacheBust}` : base;
+  const params: string[] = [];
+  if (cacheBust) params.push(`v=${cacheBust}`);
+  if (coverPageIndex && coverPageIndex > 0) params.push(`p=${coverPageIndex}`);
+  return params.length > 0 ? `${base}?${params.join("&")}` : base;
 }
 
 export function pageImageUrl(
@@ -425,6 +432,13 @@ export async function listenOcrProgress(
 
 export async function setComicSpreadOffset(comicId: number, offset: boolean): Promise<void> {
   return invoke("set_comic_spread_offset", { comicId, offset });
+}
+
+export async function setComicCoverPage(
+  comicId: number,
+  pageIndex: number | null,
+): Promise<ComicRecord> {
+  return invoke("set_comic_cover_page", { comicId, pageIndex });
 }
 
 export async function getPageCropMargins(

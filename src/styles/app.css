@@ -548,6 +548,15 @@
   border-color: #111111;
 }
 
+[data-theme="light"] .status-tag.error {
+  color: #ffffff;
+}
+
+[data-theme="light"] .status-tag.done {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
 .progress-strip {
   position: absolute;
   left: 0;
@@ -1142,6 +1151,7 @@
 
 .card-quick-action:hover {
   background: var(--accent, #e53935);
+  color: var(--accent-ink, #111111);
   transform: scale(1.08);
 }
 
@@ -1423,6 +1433,37 @@
 
 [data-theme="light"] .coverflow-reflection {
   opacity: 0.22;
+}
+
+/* Compact library chrome at small windows (e.g. 640x480 min window) so grid/longbox stay usable */
+@media (max-width: 760px), (max-height: 560px) {
+  .library-header {
+    padding: 0.45rem 0.65rem;
+    gap: 0.4rem;
+  }
+
+  .library-toolbar,
+  .meta-filter-bar {
+    padding: 0.3rem 0.65rem;
+    gap: 0.35rem;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .library-toolbar .chip-row,
+  .meta-filter-bar .chip-row {
+    flex-wrap: nowrap;
+  }
+
+  .arc-strip-panel {
+    padding: 0.4rem 0.6rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .coverflow-stage {
+    min-height: 180px;
+  }
 }
 
 /* Stacked Series cards, Stats grid & Next-Issue card (Post-v0.6.0 Features) */

@@ -43,7 +43,7 @@ interface LibraryViewProps {
   onSelectFolder: (folderId: number | null) => void;
   onSelectTag: (tagId: number | null) => void;
   onSelectCollection: (collectionId: number | null) => void;
-  onCreateCollection: (name: string) => void;
+  onCreateCollection: (name: string, comicIds?: number[]) => void;
   onDeleteCollection: (collectionId: number) => void;
   onAddComicToCollection?: (collectionId: number, comicId: number) => void;
   onRemoveComicFromCollection?: (collectionId: number, comicId: number) => void;
@@ -106,7 +106,12 @@ export function LibraryView({
   onPeekComic,
   onVisibleComicIds,
 }: LibraryViewProps) {
+  const [createColOpen, setCreateColOpen] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState("");
+  const [createColComics, setCreateColComics] = useState<ComicRecord[]>([]);
+  const [createColSelectedIds, setCreateColSelectedIds] = useState<Set<number>>(() => new Set());
+  const [createColSearch, setCreateColSearch] = useState("");
+  const [confirmDeleteCol, setConfirmDeleteCol] = useState<CollectionRecord | null>(null);
   const [dragOverColId, setDragOverColId] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerComics, setPickerComics] = useState<ComicRecord[]>([]);
@@ -117,9 +122,13 @@ export function LibraryView({
   const [renderLimit, setRenderLimit] = useState(120);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const pickerPanelRef = useRef<HTMLDivElement>(null);
+  const createColPanelRef = useRef<HTMLDivElement>(null);
+  const deleteColPanelRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   useFocusTrap(pickerPanelRef, pickerOpen);
+  useFocusTrap(createColPanelRef, createColOpen);
+  useFocusTrap(deleteColPanelRef, confirmDeleteCol !== null);
 
   const seriesGroups = useMemo(
     () => (groupBySeries ? groupComicsBySeries(comics) : []),
@@ -172,12 +181,22 @@ export function LibraryView({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && confirmDeleteCol) {
+        e.preventDefault();
+        setConfirmDeleteCol(null);
+        return;
+      }
+      if (e.key === "Escape" && createColOpen) {
+        e.preventDefault();
+        setCreateColOpen(false);
+        return;
+      }
       if (e.key === "Escape" && pickerOpen) {
         e.preventDefault();
         setPickerOpen(false);
         return;
       }
-      if (pickerOpen || document.querySelector(".modal-backdrop")) return;
+      if (pickerOpen || createColOpen || confirmDeleteCol || document.querySelector(".modal-backdrop")) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -194,7 +213,7 @@ export function LibraryView({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [pickerOpen]);
+  }, [pickerOpen, createColOpen, confirmDeleteCol]);
 
   const activeCollection =
     selectedCollectionId !== null
@@ -255,11 +274,39 @@ export function LibraryView({
     }
   };
 
+  const openCreateCollectionModal = async () => {
+    setNewCollectionName("");
+    setCreateColSearch("");
+    setCreateColSelectedIds(new Set());
+    setCreateColOpen(true);
+    if (!isTauriRuntime()) {
+      setCreateColComics(comics);
+      return;
+    }
+    try {
+      const all = await listComics({ filterStatus: "all", sortDir: "asc" });
+      setCreateColComics(all);
+    } catch {
+      setCreateColComics(comics);
+    }
+  };
+
+  const toggleCreateColComic = (comicId: number) => {
+    setCreateColSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(comicId)) next.delete(comicId);
+      else next.add(comicId);
+      return next;
+    });
+  };
+
   const submitCollection = () => {
     const trimmed = newCollectionName.trim();
     if (!trimmed) return;
-    onCreateCollection(trimmed);
+    onCreateCollection(trimmed, Array.from(createColSelectedIds));
     setNewCollectionName("");
+    setCreateColSelectedIds(new Set());
+    setCreateColOpen(false);
   };
 
   return (
@@ -407,7 +454,10 @@ export function LibraryView({
             <span
               key={col.id}
               className={`chip${selectedCollectionId === col.id ? " active" : ""}${dragOverColId === col.id ? " drag-over" : ""}`}
-              style={{ gap: "0.3rem" }}
+              style={{ gap: "0.3rem", cursor: "pointer" }}
+              onClick={() =>
+                onSelectCollection(selectedCollectionId === col.id ? null : col.id)
+              }
               onDragOver={(e) => handleCollectionDragOver(e, col.id)}
               onDragLeave={() => setDragOverColId((cur) => (cur === col.id ? null : cur))}
               onDrop={(e) => handleCollectionDrop(e, col.id)}
@@ -418,9 +468,10 @@ export function LibraryView({
                 className="chip-x"
                 style={{ fontWeight: 700, padding: 0 }}
                 aria-pressed={selectedCollectionId === col.id}
-                onClick={() =>
-                  onSelectCollection(selectedCollectionId === col.id ? null : col.id)
-                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectCollection(selectedCollectionId === col.id ? null : col.id);
+                }}
               >
                 {col.name} ({col.comicCount})
               </button>
@@ -428,31 +479,20 @@ export function LibraryView({
                 type="button"
                 className="chip-x"
                 aria-label={`Delete collection ${col.name}`}
-                onClick={() => {
-                  if (window.confirm(`Delete collection "${col.name}"? Your comics remain on disk.`)) {
-                    onDeleteCollection(col.id);
-                  }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setConfirmDeleteCol(col);
                 }}
               >
                 ×
               </button>
             </span>
           ))}
-          <input
-            type="text"
-            className="inline-create-input"
-            value={newCollectionName}
-            onChange={(e) => setNewCollectionName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                submitCollection();
-              }
-            }}
-            placeholder={translate(lang, "newCollectionPlaceholder")}
-            aria-label={translate(lang, "newCollectionPlaceholder")}
-          />
-          <button type="button" className="chip" onClick={submitCollection}>
+          <button
+            type="button"
+            className="chip"
+            onClick={() => void openCreateCollectionModal()}
+          >
             + {translate(lang, "createAction")}
           </button>
           {activeCollection && onAddComicToCollection && (
@@ -567,7 +607,11 @@ export function LibraryView({
                   <div className="cover-frame">
                     <img
                       className="cover-img loaded"
-                      src={coverThumbUrl(group.coverComic.id, thumbVersions[group.coverComic.id] ?? 0)}
+                      src={coverThumbUrl(
+                        group.coverComic.id,
+                        thumbVersions[group.coverComic.id] ?? 0,
+                        group.coverComic.coverPageIndex,
+                      )}
                       alt=""
                       loading="lazy"
                       decoding="async"
@@ -645,6 +689,184 @@ export function LibraryView({
           </>
         )}
       </main>
+
+      {createColOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="create-collection-title"
+          onClick={() => setCreateColOpen(false)}
+        >
+          <div
+            className="modal-panel"
+            ref={createColPanelRef}
+            style={{ maxWidth: "560px" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h2 id="create-collection-title">New Collection</h2>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setCreateColOpen(false)}
+              >
+                {translate(lang, "close")}
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+                <label htmlFor="create-collection-name" style={{ fontWeight: 700, fontSize: "0.85rem" }}>
+                  Collection Name
+                </label>
+                <input
+                  id="create-collection-name"
+                  type="text"
+                  className="search-input"
+                  style={{ width: "100%" }}
+                  value={newCollectionName}
+                  onChange={(e) => setNewCollectionName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      submitCollection();
+                    }
+                  }}
+                  placeholder={translate(lang, "newCollectionPlaceholder")}
+                  autoFocus
+                />
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+                  <span style={{ fontWeight: 700, fontSize: "0.85rem" }}>
+                    Add Documents ({createColSelectedIds.size} selected)
+                  </span>
+                  {createColSelectedIds.size > 0 && (
+                    <button
+                      type="button"
+                      className="chip"
+                      onClick={() => setCreateColSelectedIds(new Set())}
+                    >
+                      Clear selection
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="search"
+                  className="search-input"
+                  style={{ width: "100%" }}
+                  value={createColSearch}
+                  onChange={(e) => setCreateColSearch(e.target.value)}
+                  placeholder={translate(lang, "searchPlaceholder")}
+                  aria-label="Filter documents to add"
+                />
+                <div className="collection-picker-list">
+                  {createColComics
+                    .filter((c) => {
+                      const q = createColSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        c.title.toLowerCase().includes(q) ||
+                        (c.series?.toLowerCase().includes(q) ?? false)
+                      );
+                    })
+                    .map((c) => {
+                      const checked = createColSelectedIds.has(c.id);
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          className={`collection-picker-item${checked ? " is-selected" : ""}`}
+                          aria-pressed={checked}
+                          onClick={() => toggleCreateColComic(c.id)}
+                        >
+                          <span className="collection-picker-check">{checked ? "✓" : "+"}</span>
+                          <span className="collection-picker-title">{c.title}</span>
+                          <span className="format-tag">{c.format.toUpperCase()}</span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem", marginTop: "0.25rem" }}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setCreateColOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-accent"
+                  disabled={!newCollectionName.trim()}
+                  onClick={submitCollection}
+                >
+                  {createColSelectedIds.size > 0
+                    ? `Create Collection (${createColSelectedIds.size})`
+                    : "Create Collection"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteCol && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Delete collection ${confirmDeleteCol.name}`}
+          onClick={() => setConfirmDeleteCol(null)}
+        >
+          <div
+            className="modal-panel"
+            ref={deleteColPanelRef}
+            style={{ maxWidth: "420px" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h2>Delete Collection</h2>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setConfirmDeleteCol(null)}
+              >
+                {translate(lang, "close")}
+              </button>
+            </div>
+            <div className="modal-body">
+              <p style={{ margin: "0 0 1rem", lineHeight: 1.5 }}>
+                Delete collection <strong>&ldquo;{confirmDeleteCol.name}&rdquo;</strong>? Your comics
+                remain untouched on disk.
+              </p>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setConfirmDeleteCol(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={() => {
+                    const id = confirmDeleteCol.id;
+                    setConfirmDeleteCol(null);
+                    onDeleteCollection(id);
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {pickerOpen && activeCollection && (
         <div
