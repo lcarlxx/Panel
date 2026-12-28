@@ -2,106 +2,135 @@
 
 # Panel
 
-**Panel** is a free, open-source (MIT), lightweight, offline desktop comic and document reader built with Rust and Tauri 2. Designed for speed, clean print-comic typography, and first-class touchscreen and mouse support on Windows, with CI-built Linux and macOS packages.
+**Panel** is a free, open-source (MIT), lightweight, offline comic and book reader for desktop. It's built for speed, clean design, and easy touchscreen or mouse reading on Windows (with Linux and macOS builds available through GitHub Releases).
 
-- **No accounts, no sign-in, no telemetry, no ads, no paywalls.**
-- **Offline-first.** Network calls are strictly optional and user-triggered (update checks and optional ComicVine metadata lookup).
-- **Never modifies your files.** Your comics stay untouched on disk.
+- **Private by default:** No accounts, no ads, no tracking, and no paywalls.
+- **Works offline:** Panel only goes online if you click to check for updates or look up comic info on ComicVine.
+- **Safe for your library:** Your comic and book files are never changed or moved.
 
 ---
 
 ## Features
-- **Formats:** CBZ, CBR (RAR4/RAR5), CB7, CBT, CBA (ACE), PDF, EPUB, and plain text (`.txt`).
-- **Library:** Multi-folder recursive scanning, automatic file watching, progressive background thumbnails, natural page ordering, filename metadata parsing (plus optional read-only `ComicInfo.xml`, off by default), **Issues / Series** grouping toggle with bulk **Apply credits to series**, sorting, read-status filters, resume reading, missing-file recovery, windowed grid rendering, and hash-based duplicate detection.
-- **Tags & Collections:** Tag issues and group them into custom collections with instant toolbar filtering.
-- **Longbox View:** Flip through covers stacked in 3D perspective Cover Flow with keyboard, wheel, touch, and scrubber navigation.
-- **Arc Strip:** Build horizontal reading-order timelines across folders with per-arc progress bars and 1-click Continue Arc.
-- **Instant Peek:** Right-click or hold any cover to view credits, synopsis, quick tag/collection editors, and a scrubbable interior page strip.
-- **Reader:** Single page, double-page spread (with automatic wide-spread detection and **spread offset** toggle), webtoon vertical scroll, right-to-left manga mode, fit modes (width, height, original, custom zoom), zero-chrome HUD, filmstrip scrubber with chapter/splash-page ticks, bookmarks, **Auto-Crop** margins, **Up Next** card, **Save Page** (native Save As dialog + custom right-click page menu), fullscreen, and multi-threaded page preloading.
-- **EPUB & Ebook Reader:** Rich sanitized XHTML/CSS rendering with local images, SVG, MathML, and ruby/furigana; nested Table of Contents (`nav` / `toc.ncx`, shortcut `O`); scoped EPUB-only HUD **Dark / Light / Sepia** toggle (shortcut `T`); bundled **Atkinson Hyperlegible** (default) and **OpenDyslexic** fonts; typography drawer (font size, line height, margins, paragraph spacing, alignment/hyphenation, 1-col/2-col paginated or scroll, vertical CJK writing, presets, custom CSS); inline footnote popups, back/forward link history, image tap-to-zoom lightbox; intra-chapter position resume; multi-color highlights & notes with Markdown/TXT/JSON export; system TTS (`Speak`); per-book reading pace & light footer; and OPF metadata + cached cover extraction.
-- **In-Page Text Search & Offline OCR:** Direct search on PDF text layers and EPUB/TXT files, plus a pausable background Windows OCR job (`Windows.Media.Ocr`) cached in SQLite with live progress (`Ctrl+F` or `/` inside the reader).
-- **Paper-Stock Toggle:** Switch between Raw Digital (default), warm matte Newsprint, and Glossy modern paper looks with lightweight composited rendering.
-- **Image Adjustments:** Live brightness, contrast, grayscale, and invert toggles inside the reader (`Look` menu) with instant reset.
-- **Touch, Mouse & Keyboard:** Unified Pointer Events—swipe with momentum, configurable tap zones, custom keymap editor, crisp trackpad/touch pinch-to-zoom, double-tap zoom, drag-to-pan, one-handed corner thumb-arc menu, scroll wheel / `Ctrl+Wheel`, and full keyboard navigation with a shortcut overlay.
-- **Reading Stats & Local Backup:** Offline reading stats & streak tracking plus JSON backup export/import in Settings.
-- **Accessibility & Themes:** Print-Comic (`#111111`), High-Contrast (WCAG AA), and Light themes; scalable text size; reduced-motion support; full keyboard navigation and ARIA labels.
-- **WCAG-Safe Spot Color Controls:** Cover spot-color sampling guarantees >= 4.5:1 contrast on `#111111` charcoal, falls back cleanly on monochrome covers, can be toggled in Settings, and always defers to the High-Contrast theme.
-- **Multi-Language UI:** Complete English, Spanish (`Español`), French (`Français`), and Japanese (`日本語`) localization.
+- **Supported files:** CBZ, CBR, CB7, CBT, CBA, PDF, EPUB, and plain text (`.txt`).
+- **Organized library:** Add one or more folders to scan automatically (including subfolders). Watch folders for new files, view as **Issues**, grouped **Series**, or **3D Longbox**, sort and filter by read status, resume where you left off, and spot duplicate or missing files.
+- **Tags, Collections & Reading Arcs:** Tag issues, group them into custom collections, or arrange reading-order timelines across folders. You can toggle **GetComics**, **Reading Arcs**, and **Collections** on or off in Settings.
+- **Instant Peek:** Right-click or press and hold any cover to check credits, synopsis, tags, collections, and preview interior pages. You can also **set any page as the comic's cover**.
+- **Comic Reader:** Single page, double-page spread (with a cover offset toggle), vertical webtoon scroll, right-to-left manga mode, zoom and fit controls, auto-crop white margins, bookmarks, **Up Next** prompts, **Save Page**, fullscreen, and a quick thumbnail strip.
+- **Book & EPUB Reader:** Clean chapters with images, table of contents, **Dark / Light / Sepia** reading modes, dyslexia-friendly fonts (**Atkinson Hyperlegible** and **OpenDyslexic**), adjustable spacing and layout (scroll, 1-page, or 2-page), highlights and notes (with export), read-aloud (`Speak`), and automatic page resume.
+- **Search & Text Recognition (OCR):** Search text inside PDF, EPUB, and TXT files right away. For scanned comics, run offline OCR in the background to make pages searchable (`Ctrl+F` or `/`).
+- **Display Looks:** Switch between **Raw Digital**, **Newsprint**, and **Glossy** paper styles, apply per-series **Scan Cleanup** (de-yellow, deep blacks, balanced), or adjust brightness, contrast, grayscale, and invert colors.
+- **Touch, Mouse & Keyboard:** Swipe, tap page edges, pinch-to-zoom, drag to pan, double-tap to zoom, or use customizable keyboard shortcuts (press `?` inside the reader to see them).
+- **Reading Stats & Backups:** Track your reading streak and export/import library backups in Settings.
+- **Themes & Languages:** **Print Comic (dark)**, **High-Contrast**, and **Light** themes; adjustable text size; and full support for **English**, **Spanish**, **French**, and **Japanese**.
 
 ---
 
-## Installation (Windows)
-1. Download the latest NSIS (`.exe`) or MSI (`.msi`) installer from the GitHub Releases page.
-2. **WebView2:** Panel requires Microsoft Edge WebView2 Runtime (pre-installed on Windows 11 and modern Windows 10). The installer automatically bootstraps WebView2 if missing.
-3. **Code signing:** Release installers are Authenticode-signed when a signing certificate is configured for the build. If a build ships unsigned, Windows SmartScreen may warn ("Windows protected your PC" → *More info* → *Run anyway*).
-4. **Updates:** Settings → *Check for Updates* verifies a signed manifest before offering an update; nothing downloads or installs without your approval. See [`docs/RELEASING.md`](./docs/RELEASING.md) for how releases are signed.
-5. **PDF Rendering (`pdfium.dll`):** Release installers bundle the BSD-licensed `pdfium.dll` (from `bblanchon/pdfium-binaries`). For local development, see **Building from Source** below.
+## Install (Windows)
+1. Download the latest `.exe` or `.msi` installer from the GitHub Releases page.
+2. Run the installer. (If WebView2 is missing on Windows 10, the installer downloads it automatically.)
+3. If Windows SmartScreen pops up on an unsigned build, click **More info → Run anyway**.
+4. To check for updates later, open **Settings → Check for Updates**. Nothing installs without your approval.
+
+*(See [`docs/RELEASING.md`](./docs/RELEASING.md) if you want details on release signing.)*
 
 ---
 
-## Online Metadata Lookup (Optional — ComicVine)
-Panel can look up series, issue number, year, writer, penciller, and synopsis from **ComicVine** using your own free API key:
+## Optional: Online Comic Info (ComicVine)
+You can pull writer, artist, year, and synopsis details from **ComicVine** using your own free key:
 
-1. Get a free API key at [comicvine.gamespot.com/api](https://comicvine.gamespot.com/api/) (or click **Get free API key ↗** in Panel's Settings).
-2. Open **Panel → Settings → Online Metadata (ComicVine)** and paste your key directly into **ComicVine API Key** (stored locally in your app database — never committed to git).
-3. Click **`+`** (or right-click / hold) on any comic cover to open **Instant Peek**, then click **Fetch online metadata**.
+1. Create a free API key at [comicvine.gamespot.com/api](https://comicvine.gamespot.com/api/) (or click **Get free API key ↗** in Settings).
+2. Open **Panel → Settings → Online Metadata (ComicVine)** and paste your key. It stays on your computer.
+3. Open **Instant Peek** on any comic and click **Fetch Online Metadata**, or use **Missing Only** / **Refresh All** in Settings to update your library.
+
+---
+
+## Screenshots
+
+Taken directly from **Panel** on Windows using real **Invincible** comics in the default dark theme.
+
+### Library — Grid View
+![Panel Library Grid View](./docs/screenshots/library-grid.png)
+
+Search on the left, **Issues / Series / Longbox** in the center, and **+ Add Folder / Rescan / Settings** on the right. Filter by read status, sort your library, and browse custom collections like `INVINCIBLE (25)`.
+
+### Library — Longbox View
+![Panel Longbox 3D Perspective View](./docs/screenshots/library-longbox.png)
+
+Flip through covers in a 3D stack with arrow keys, the slider, or the **Pull Forward / Flip Back** buttons, then jump straight into **Read Issue** or **Instant Peek**.
+
+### Instant Peek
+![Panel Instant Peek Modal](./docs/screenshots/instant-peek.png)
+
+Quickly view credits and synopsis, fetch metadata, rename issues, edit **Collections** and **Tags**, scrub through interior pages, and **Set as cover** (or right-click any page tile).
+
+### Reader — Distraction-Free Mode
+![Panel Reader Zero-Chrome Mode](./docs/screenshots/reader-zero-chrome.png)
+
+Click the center of the page (or press `H`) to hide the controls. Includes a toggleable progress ring in the bottom-left and a fullscreen button in the top titlebar.
+
+### Reader — Full Controls & Filmstrip
+![Panel Reader HUD and Filmstrip Scrubber](./docs/screenshots/reader-hud.png)
+
+Single-row toolbar with layout, reading direction, zoom, **Save Page**, **Look**, bookmarks, chapter ticks, **Search**, progress **Ring**, **Fullscreen**, and **`?`** shortcuts, plus a bottom thumbnail scrubber.
+
+### Reader — Look Menu
+![Panel Reader Look Popover](./docs/screenshots/reader-look.png)
+
+Adjust paper style, per-series scan cleanup, brightness, contrast, grayscale, invert colors, and auto-crop. **Save Page** always saves the original image.
+
+### Reader — Search & Offline OCR
+![Panel Reader Search and OCR Drawer](./docs/screenshots/reader-search.png)
+
+Press `Ctrl+F` or `/` to search text directly, or run offline OCR to index scanned comic pages in the background.
+
+### Reader — Shortcuts
+![Panel Keyboard and Gesture Shortcuts Overlay](./docs/screenshots/reader-shortcuts.png)
+
+Press **`?`** inside the reader anytime for a quick list of keyboard, mouse, trackpad, and touch controls.
+
+### Settings
+![Panel Settings Modal](./docs/screenshots/settings.png)
+
+Switch themes, text size, language, cover spot colors, and toggle **GetComics**, **Reading Arcs**, and **Collections** in the library. Reader defaults, shortcuts, ComicVine lookup, backups, and updates are right below.
 
 ---
 
 ## Building from Source
 
-### OCR Backend
-- **Windows:** Uses `Windows.Media.Ocr` (offline, no external dependencies).
-- **Linux & macOS:** Requires [Tesseract](https://tesseract-ocr.github.io/) installed via system package manager (`apt-get install tesseract-ocr`, `brew install tesseract`, etc.). The cross-platform OCR backend (`platform/ocr_external`) drives a Tesseract-compatible binary as a subprocess. The engine resolves from `PANEL_OCR_ENGINE`, else `tesseract` on `PATH`. An error message guides the user how to install it.
-
-
-Prerequisites on Windows:
-- Rust stable toolchain (`x86_64-pc-windows-msvc`) + Visual Studio C++ Build Tools
-- Node.js 20+ and npm
+**You'll need:** Rust (stable, with Visual Studio C++ Build Tools on Windows) and Node.js 20+.
 
 ```powershell
 npm install
 npm test
 npm run build
 cd src-tauri
-cargo fmt --check
-cargo clippy --all-targets
 cargo test
 ```
 
-To run in development mode:
+Start the app in dev mode:
 ```powershell
 npm run tauri dev
 ```
 
-## Testing
+*(For offline OCR on Linux and macOS, install [Tesseract](https://tesseract-ocr.github.io/). Windows uses built-in Windows OCR automatically.)*
 
-| Suite | Command | Scope |
-| --- | --- | --- |
-| Frontend unit | `npm test` | Components, i18n parity, reader navigation, image effects (Vitest + jsdom) |
-| Rust unit/integration | `cargo test` (in `src-tauri`) | Decoders, SQLite, scanner, cache, OCR jobs, PDFium lifecycle |
-| UI end-to-end | `npm run test:e2e` | 16 Playwright tests of the real UI in Chromium against mocked IPC |
-| Performance | `npm run perf:fixtures`, then `npm run perf:run` | 50 MB CBZ + 300-page PDF throughput |
-
-The E2E suite needs a Chromium build (`npm run test:e2e:install`). Behind a proxy, point it at a local browser instead:
-`PLAYWRIGHT_CHROMIUM_PATH="C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" npm run test:e2e`.
-
-Measured performance and methodology live in [`PERFORMANCE.md`](./PERFORMANCE.md).
+| Check | Command |
+| --- | --- |
+| Frontend tests | `npm test` |
+| Backend tests | `cargo test` (in `src-tauri`) |
+| UI end-to-end tests | `npm run test:e2e` |
+| Benchmarks | See [`PERFORMANCE.md`](./PERFORMANCE.md) |
 
 ---
 
-## Format & Licensing Notes
+## Licensing Notes
 
-### CBA (ACE) Licensing Investigation
-Before implementing `.cba` (ACE) support, I evaluated available decoding options for compatibility with an MIT-licensed project:
-1. **`unarc-rs` (Selected — `MIT OR Apache-2.0`):** Actively maintained pure-Rust archive extraction library supporting ACE 1.0 and ACE 2.0 (Stored, LZ77, Blocked compression, solid archives, and Blowfish encryption detection). All transitive dependencies are permissively licensed (MIT / Apache-2.0 / BSD).
-2. **`acefile` (`BSD-2-Clause`):** Clean-room Python 3 ACE 1.0/2.0 decoder. License-compatible, but requires bundling a Python runtime; not suitable for a lightweight Rust desktop app.
-3. **`unace` / `unace.dll` (Rejected — Non-free / Proprietary):** Original WinACE extractors carry restrictive, non-OSI licenses and cannot be shipped in an MIT open-source project.
+Panel is licensed under the [MIT License](./LICENSE). See [`NOTICE`](./NOTICE) for all third-party libraries.
 
-### CBR (RAR) & UnRAR License Disclosure
-CBR decoding uses the official **RARLAB UnRAR** C++ library via the `unrar` Rust crate (unmodified source).
-- **Important:** The RARLAB UnRAR license is **not OSI-approved** (it is source-available freeware). Among other terms, **it explicitly prohibits using the UnRAR source code to develop a RAR-compatible archiver (compressor) or recreate the RAR compression algorithm**.
-- Full verbatim UnRAR license text (also included in [`NOTICE`](./NOTICE)):
+- **`.cba` (ACE) files:** Handled by the open-source `unarc-rs` library (`MIT OR Apache-2.0`).
+- **`.cbr` (RAR) files:** Uses the official freeware **RARLAB UnRAR** library (`unrar` crate). Its license is free to use for reading RAR files, **but does not allow using its source code to build a RAR compressor or recreate the RAR format.**
+
+Verbatim UnRAR license (also in [`NOTICE`](./NOTICE)):
 
 ```text
  ******    *****   ******   UnRAR - free utility for RAR archives
@@ -147,72 +176,3 @@ CBR decoding uses the official **RARLAB UnRAR** C++ library via the `unrar` Rust
 
                                             Alexander L. Roshal
 ```
-
-### Third-Party Licenses
-See [`NOTICE`](./NOTICE) for a full list of every direct dependency and its license.
-
----
-
-## Screenshots
-
-All screenshots below are captured directly from the live **Panel v0.7.0** Windows desktop app in the default **Print Comic (`#111111`)** theme.
-
-### Library — Grid View
-![Panel Library Grid View](./docs/screenshots/library-grid.png)
-
-- **Top bar:** Panel logo and titlebar, live search (`Search titles or series...`), **Issues / Series / Longbox** view switcher, **+ Add Folder**, **Rescan**, **GetComics ↗** shortcut, and **Settings**.
-- **Filter & sort row:** Reading-status filters (`All`, `Unread`, `Reading`, `Completed`, `Errors`, `Missing`), sort selector (`Name`, etc.), and ascending/descending direction toggle.
-- **Collections & Reading Arcs strips:** Create or click custom collections (e.g., `Ben 10 (5)`, `MARVEL (12)`) for instant filtering, expand the collapsible **Reading Arcs** timeline strip, or click **Import .CBL** to import ComicBookReadingLists files.
-- **Cover cards:** Display issue title, parsed issue number, year, page count or reading position (`25/30`, `8/327`, `20/116`), `DONE` badges, and inline reading-progress bars tinted with each cover's WCAG-safe spot color (or monochrome accent when no saturated color is present).
-
-### Library — Longbox View
-![Panel Longbox 3D Perspective View](./docs/screenshots/library-longbox.png)
-
-- **3D stacked covers:** Flip through issues like a physical comic longbox with subtle Cover Flow reflections using the keyboard (`←` / `→`), the **← Pull Forward** / **Flip Back →** buttons, or the scrubber slider below the stack.
-- **Quick actions:** Selected issue summary (`1/24`, `Ben 10 #1`) with one-click **Read Issue** and **Instant Peek** buttons.
-
-### Instant Peek Modal
-![Panel Instant Peek Modal](./docs/screenshots/instant-peek.png)
-
-- Opened via right-click / hold on a cover (or from Longbox view). Shows the cover preview, **Rename** control, format and file size (`CBZ · 61.8 MB`), **Remove from Library** and **Read Issue** buttons, **Credits** (writer/art), scrollable **Synopsis**, **Fetch Online Metadata** (ComicVine lookup), and **Apply Credits to Series**.
-- **Interior Pages strip:** Scrubbable page slider tinted with the issue's sampled cover spot color and clickable thumbnail strip to jump straight to any page (here highlighting `Page 25 / 30`), followed by **Tags** and collection assignment below.
-
-### Reader — Zero-Chrome Mode & Thumb-Arc Menu
-![Panel Reader Zero-Chrome Mode with Circular Progress Ring and Thumb-Arc Menu](./docs/screenshots/reader-zero-chrome.png)
-
-- **Distraction-free stage:** Artwork sits centered on the `#111111` charcoal backdrop with top and bottom toolbars hidden (`H` or center tap/click toggles them).
-- **Circular progress ring (bottom-left):** Toggleable minimal progress ring tinted with the issue's cover spot color.
-- **Thumb-Arc quick menu (bottom-right):** Expanded one-handed corner menu providing fast reach to layout (`SINGLE`), `FULL`screen, bookmark (`★ BM`), and return to `LIB`rary.
-
-### Reader — Full HUD & Filmstrip Scrubber
-![Panel Reader HUD and Filmstrip Scrubber](./docs/screenshots/reader-hud.png)
-
-- **Top HUD bar:** `← Library` return button, active title and zoom/page readout (`Page 25 / 30 · 100%`), layout switcher (`Single` / spread / webtoon), zoom controls (`-` / `+`), **Save Page**, **Look** menu, quick bookmark icon and `Bookmarks` count, **+ Chapter Tick**, **Search**, circular **Ring** toggle (highlighted green when active), **Fullscreen**, and **`?`** shortcuts sheet.
-- **Bottom filmstrip scrubber:** Spot-color progress slider (`25/30`) paired with a horizontally scrollable thumbnail strip highlighting the active page.
-
-### Reader — Look Menu (Paper Stock, Scan Cleanup & Image Adjustments)
-![Panel Reader Look Popover](./docs/screenshots/reader-look.png)
-
-- **Paper Stock:** Switch live between **Raw Digital** (default), **Newsprint**, and **Glossy**.
-- **Scan Cleanup (per-series):** Toggle **Off**, **De-Yellow**, **Deep Blacks**, or **Balanced** presets saved per series (**Save Page** always exports the original artwork).
-- **Image Adjustments:** Live **Brightness** and **Contrast** sliders plus **Grayscale**, **Invert Colors**, **Auto-Crop**, and **Reset** toggles.
-
-### Reader — In-Page Text Search & Offline OCR
-![Panel Reader Search and OCR Drawer](./docs/screenshots/reader-search.png)
-
-- Opened with `Ctrl+F`, `/`, or the **Search** button in the reader HUD.
-- Searches embedded PDF/EPUB/TXT text layers directly or runs offline OCR (`Index / OCR Pages`) with live indexed page progress (`Indexed 0 / 30 pages`).
-
-### Reader — Keyboard & Gesture Shortcuts
-![Panel Keyboard and Gesture Shortcuts Overlay](./docs/screenshots/reader-shortcuts.png)
-
-- Press **`?`** inside the reader for a quick reference covering keyboard shortcuts (navigation, zoom, fullscreen, bookmark, HUD toggle, search) as well as touch, trackpad, and mouse gestures.
-
-### Settings
-![Panel Settings Modal](./docs/screenshots/settings.png)
-
-- **Appearance & Accessibility:** Theme (`Print Comic (#111)`, High-Contrast, Light), UI text size, UI language (`English`, `Español`, `Français`, `日本語`), and **Sample Cover Spot Color** toggle.
-- **Reader Defaults:** Default layout, paper stock, **Default EPUB Theme**, **Show file format badge on covers**, touch gesture sensitivity, **Touch / Tap Zones**, and optional read-only **`ComicInfo.xml`** toggle (with **Custom Shortcuts**, ComicVine API key, folders, reading stats, backup, updates, and logs further down the dialog).
-
-## License
-Panel is licensed under the [MIT License](./LICENSE).
