@@ -385,6 +385,32 @@ export function SettingsModal({
                 style={{ width: "22px", height: "22px", accentColor: "var(--accent)" }}
               />
             </div>
+
+            <div className="field-row">
+              <label htmlFor="setting-reading-arcs">
+                {translate(lang, "showReadingArcsLabel")}
+              </label>
+              <input
+                id="setting-reading-arcs"
+                type="checkbox"
+                checked={settings.showReadingArcs ?? false}
+                onChange={(e) => patch({ showReadingArcs: e.target.checked })}
+                style={{ width: "22px", height: "22px", accentColor: "var(--accent)" }}
+              />
+            </div>
+
+            <div className="field-row">
+              <label htmlFor="setting-collections-bar">
+                {translate(lang, "showCollectionsBarLabel")}
+              </label>
+              <input
+                id="setting-collections-bar"
+                type="checkbox"
+                checked={settings.showCollectionsBar ?? true}
+                onChange={(e) => patch({ showCollectionsBar: e.target.checked })}
+                style={{ width: "22px", height: "22px", accentColor: "var(--accent)" }}
+              />
+            </div>
           </section>
 
           {/* Reader Defaults */}

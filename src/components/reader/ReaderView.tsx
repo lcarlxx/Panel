@@ -79,7 +79,6 @@ import { translate } from "../../i18n";
 import { Filmstrip } from "./Filmstrip";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { TextReaderPane, type TextReaderNavHandle } from "./TextReaderPane";
-import { ThumbArcMenu } from "./ThumbArcMenu";
 import {
   EpubAnnotationsDrawer,
   EpubTocDrawer,
@@ -3177,21 +3176,6 @@ export function ReaderView({
           </div>
         );
       })()}
-
-      {/* Corner thumb-arc menu for one-handed touchscreen ergonomics (comics/PDFs) */}
-      {!isTextDoc && (
-        <ThumbArcMenu
-          lang={lang}
-          hudVisible={hudVisible}
-          layout={layout}
-          isBookmarked={isCurrentBookmarked}
-          isFullscreen={isFullscreen}
-          onCycleLayout={cycleLayout}
-          onToggleBookmark={() => void toggleBookmark()}
-          onToggleFullscreen={() => void toggleFullscreen()}
-          onExit={onExit}
-        />
-      )}
 
       {/* Bottom filmstrip scrubber & progress bar */}
       <footer className={`reader-hud-bottom${hudVisible ? "" : " hidden"}`}>

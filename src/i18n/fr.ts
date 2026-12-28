@@ -254,4 +254,6 @@ searchingComicVine: "Recherche sur ComicVine…",
   coverReset: "Réinitialiser la couverture",
   coverResetDone: "Couverture par défaut rétablie.",
   currentCoverBadge: "Couverture",
+  showReadingArcsLabel: "Afficher les arcs de lecture dans la bibliothèque",
+  showCollectionsBarLabel: "Afficher la barre des collections dans la bibliothèque",
 };

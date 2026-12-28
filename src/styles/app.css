@@ -125,14 +125,56 @@
 
 /* Header & Library layout */
 .library-header {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: flex-end;
   gap: 0.75rem;
   padding: 0.85rem 1.25rem;
   background: var(--bg-surface);
   border-bottom: var(--border-width) solid var(--ink-border);
+}
+
+.library-header-left {
+  justify-self: start;
+  width: 100%;
+  max-width: 280px;
+  min-width: 0;
+}
+
+.library-header-center {
+  justify-self: center;
+  flex-wrap: nowrap;
+}
+
+.library-header-right {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+@media (max-width: 1080px) {
+  .library-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .library-header-left {
+    width: auto;
+    flex: 1 1 200px;
+  }
+
+  .library-header-center {
+    flex-wrap: wrap;
+  }
+
+  .library-header-right {
+    flex: 1 1 auto;
+  }
 }
 
 /* Frameless Artcraft-style app shell & custom titlebar */
@@ -293,6 +335,26 @@
   color: var(--text-secondary);
 }
 
+.search-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: min(280px, 100%);
+}
+
+.search-input-icon {
+  position: absolute;
+  left: 0.7rem;
+  color: var(--text-secondary);
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.search-input-wrap .search-input {
+  width: 100%;
+  padding-left: 2.2rem;
+}
+
 .search-input {
   min-height: 40px;
   width: min(280px, 100%);
@@ -352,12 +414,12 @@
 
 .sort-controls {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 0.4rem;
 }
 
 .select-input {
-  min-height: 38px;
+  min-height: 44px;
   padding: 0.35rem 2rem 0.35rem 0.7rem;
   border: var(--border-width) solid var(--ink-border);
   background-color: var(--bg-surface);
@@ -436,6 +498,8 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .comic-card-main-btn:focus-visible {

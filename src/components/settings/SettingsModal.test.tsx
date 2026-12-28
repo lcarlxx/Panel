@@ -75,6 +75,92 @@ describe("SettingsModal", () => {
     );
   });
 
+  it("toggles Reading Arcs visibility in the library on and off (default off)", () => {
+    const onChangeSettings = vi.fn();
+    const { rerender } = render(
+      <SettingsModal
+        settings={DEFAULT_SETTINGS}
+        folders={[]}
+        onChangeSettings={onChangeSettings}
+        onAddFolder={() => {}}
+        onRemoveFolder={() => {}}
+        onNotify={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const toggle = screen.getByLabelText("Show Reading Arcs in library") as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+
+    fireEvent.click(toggle);
+    expect(onChangeSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ showReadingArcs: true }),
+    );
+
+    rerender(
+      <SettingsModal
+        settings={{ ...DEFAULT_SETTINGS, showReadingArcs: true }}
+        folders={[]}
+        onChangeSettings={onChangeSettings}
+        onAddFolder={() => {}}
+        onRemoveFolder={() => {}}
+        onNotify={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const toggleOn = screen.getByLabelText("Show Reading Arcs in library") as HTMLInputElement;
+    expect(toggleOn.checked).toBe(true);
+
+    fireEvent.click(toggleOn);
+    expect(onChangeSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ showReadingArcs: false }),
+    );
+  });
+
+  it("toggles Collections bar visibility in the library on and off (default on)", () => {
+    const onChangeSettings = vi.fn();
+    const { rerender } = render(
+      <SettingsModal
+        settings={DEFAULT_SETTINGS}
+        folders={[]}
+        onChangeSettings={onChangeSettings}
+        onAddFolder={() => {}}
+        onRemoveFolder={() => {}}
+        onNotify={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const toggle = screen.getByLabelText("Show Collections bar in library") as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+
+    fireEvent.click(toggle);
+    expect(onChangeSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ showCollectionsBar: false }),
+    );
+
+    rerender(
+      <SettingsModal
+        settings={{ ...DEFAULT_SETTINGS, showCollectionsBar: false }}
+        folders={[]}
+        onChangeSettings={onChangeSettings}
+        onAddFolder={() => {}}
+        onRemoveFolder={() => {}}
+        onNotify={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const toggleOff = screen.getByLabelText("Show Collections bar in library") as HTMLInputElement;
+    expect(toggleOff.checked).toBe(false);
+
+    fireEvent.click(toggleOff);
+    expect(onChangeSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ showCollectionsBar: true }),
+    );
+  });
+
   it("refreshes library synopses using the ComicVine API key (Missing Only catches missing writers & stubs)", async () => {
     const missingSummaryComic = {
       id: 1,

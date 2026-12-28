@@ -236,15 +236,23 @@ export function InstantPeekModal({
     return best;
   }, [previewPages, scrubIndex]);
 
-  // Keep the thumbnail strip scrolled proportionally to the scrubber position
-  useEffect(() => {
+  const scrollStripToPage = (pageIdx: number) => {
     const el = stripRef.current;
     if (!el || comic.pageCount <= 1) return;
     const maxScroll = el.scrollWidth - el.clientWidth;
     if (maxScroll <= 0) return;
-    const ratio = Math.min(1, Math.max(0, scrubIndex / (comic.pageCount - 1)));
+    const ratio = Math.min(1, Math.max(0, pageIdx / (comic.pageCount - 1)));
     el.scrollLeft = ratio * maxScroll;
-  }, [comic.pageCount, scrubIndex]);
+  };
+
+  // Position the strip once when opening a different comic, never when touching/right-clicking tiles.
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      scrollStripToPage(Math.max(0, comic.currentPage));
+    });
+    return () => window.cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [comic.id]);
 
   const handleAddTag = async () => {
     const trimmed = newTag.trim();
@@ -324,6 +332,11 @@ export function InstantPeekModal({
       aria-labelledby="instant-peek-title"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
+      }}
+      onContextMenu={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest("input, textarea, [contenteditable='true']")) return;
+        e.preventDefault();
       }}
     >
       <div className="modal-panel peek-modal" ref={panelRef}>
@@ -562,7 +575,11 @@ export function InstantPeekModal({
                 min={0}
                 max={Math.max(0, comic.pageCount - 1)}
                 value={scrubIndex}
-                onChange={(e) => setScrubIndex(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextIdx = Number(e.target.value);
+                  setScrubIndex(nextIdx);
+                  scrollStripToPage(nextIdx);
+                }}
                 aria-label="Scrub interior pages"
               />
               {coverMessage && (

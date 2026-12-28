@@ -35,6 +35,7 @@ export const ComicCard = memo(function ComicCard({
   const [imgFailed, setImgFailed] = useState(false);
 
   const holdTimerRef = useRef<number | null>(null);
+  const suppressMenuCleanupRef = useRef<(() => void) | null>(null);
   const heldRef = useRef(false);
 
   useEffect(() => {
@@ -44,6 +45,8 @@ export const ComicCard = memo(function ComicCard({
   useEffect(() => {
     return () => {
       if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+      suppressMenuCleanupRef.current?.();
+      suppressMenuCleanupRef.current = null;
     };
   }, []);
 
@@ -61,6 +64,24 @@ export const ComicCard = memo(function ComicCard({
     clearHold();
     holdTimerRef.current = window.setTimeout(() => {
       heldRef.current = true;
+      // Swallow the delayed OS/WebView2 touch or pen long-press contextmenu event
+      // that otherwise lands on top of the newly opened InstantPeekModal.
+      suppressMenuCleanupRef.current?.();
+      const swallow = (ev: MouseEvent) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        cleanup();
+      };
+      const timer = window.setTimeout(() => cleanup(), 900);
+      const cleanup = () => {
+        window.clearTimeout(timer);
+        window.removeEventListener("contextmenu", swallow, true);
+        if (suppressMenuCleanupRef.current === cleanup) {
+          suppressMenuCleanupRef.current = null;
+        }
+      };
+      suppressMenuCleanupRef.current = cleanup;
+      window.addEventListener("contextmenu", swallow, true);
       onPeek(comic);
     }, 420);
   };
@@ -68,6 +89,7 @@ export const ComicCard = memo(function ComicCard({
   const handleContextMenu = (e: ReactMouseEvent<HTMLButtonElement>) => {
     if (!onPeek) return;
     e.preventDefault();
+    e.stopPropagation();
     clearHold();
     onPeek(comic);
   };

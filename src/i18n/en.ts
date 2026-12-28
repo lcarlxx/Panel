@@ -261,6 +261,8 @@ onlineMetadataSectionHeader: "Online Metadata (ComicVine)",
   coverReset: "Reset cover",
   coverResetDone: "Cover reset to default.",
   currentCoverBadge: "Cover",
+  showReadingArcsLabel: "Show Reading Arcs in library",
+  showCollectionsBarLabel: "Show Collections bar in library",
 } as const;
 
 export type TranslationKey = keyof typeof en;

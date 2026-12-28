@@ -33,6 +33,7 @@ interface LibraryViewProps {
   thumbVersions: Record<number, number>;
   showFormatBadge?: boolean;
   showGetComicsButton?: boolean;
+  showCollectionsBar?: boolean;
   longboxContent?: ReactNode;
   arcStripContent?: ReactNode;
   onSearchChange: (value: string) => void;
@@ -84,6 +85,7 @@ export function LibraryView({
   thumbVersions,
   showFormatBadge = true,
   showGetComicsButton = false,
+  showCollectionsBar = true,
   longboxContent,
   arcStripContent,
   onSearchChange,
@@ -312,17 +314,36 @@ export function LibraryView({
   return (
     <div className="app-root">
       <header className="library-header">
-        <input
-          ref={searchInputRef}
-          type="search"
-          className="search-input"
-          value={search}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder={translate(lang, "searchPlaceholder")}
-          aria-label={translate(lang, "searchLabel")}
-        />
+        <div className="library-header-left">
+          <div className="search-input-wrap">
+            <svg
+              className="search-input-icon"
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="7" />
+              <line x1="20" y1="20" x2="16.2" y2="16.2" />
+            </svg>
+            <input
+              ref={searchInputRef}
+              type="search"
+              className="search-input"
+              value={search}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder={translate(lang, "searchPlaceholder")}
+              aria-label={translate(lang, "searchLabel")}
+            />
+          </div>
+        </div>
 
-        <div className="chip-row" role="group" aria-label="Library view mode">
+        <div className="chip-row library-header-center" role="group" aria-label="Library view mode">
           <button
             type="button"
             className="chip"
@@ -356,53 +377,55 @@ export function LibraryView({
           </button>
         </div>
 
-        <button
-          type="button"
-          className="btn btn-accent"
-          onClick={onAddFolder}
-          disabled={isScanning}
-        >
-          + {translate(lang, "addFolder")}
-        </button>
-
-        <button
-          type="button"
-          className="btn"
-          onClick={onRescan}
-          disabled={isScanning || folders.length === 0}
-        >
-          {isScanning ? translate(lang, "scanning") : translate(lang, "rescan")}
-        </button>
-
-        {duplicateCount > 0 && (
-          <button type="button" className="btn" onClick={onOpenDuplicates}>
-            {translate(lang, "duplicates")} ({duplicateCount})
+        <div className="library-header-right">
+          <button
+            type="button"
+            className="btn btn-accent"
+            onClick={onAddFolder}
+            disabled={isScanning}
+          >
+            + {translate(lang, "addFolder")}
           </button>
-        )}
 
-        {showGetComicsButton && (
           <button
             type="button"
             className="btn"
-            title="Download comics from getcomics.org"
-            onClick={() => {
-              const url = "https://getcomics.org";
-              if (isTauriRuntime()) {
-                void openExternalUrl(url).catch((err) => {
-                  console.error("Failed to open external URL:", err);
-                });
-              } else {
-                window.open(url, "_blank", "noopener,noreferrer");
-              }
-            }}
+            onClick={onRescan}
+            disabled={isScanning || folders.length === 0}
           >
-            GetComics ↗
+            {isScanning ? translate(lang, "scanning") : translate(lang, "rescan")}
           </button>
-        )}
 
-        <button type="button" className="btn" onClick={onOpenSettings}>
-          {translate(lang, "settings")}
-        </button>
+          {duplicateCount > 0 && (
+            <button type="button" className="btn" onClick={onOpenDuplicates}>
+              {translate(lang, "duplicates")} ({duplicateCount})
+            </button>
+          )}
+
+          {showGetComicsButton && (
+            <button
+              type="button"
+              className="btn"
+              title="Download comics from getcomics.org"
+              onClick={() => {
+                const url = "https://getcomics.org";
+                if (isTauriRuntime()) {
+                  void openExternalUrl(url).catch((err) => {
+                    console.error("Failed to open external URL:", err);
+                  });
+                } else {
+                  window.open(url, "_blank", "noopener,noreferrer");
+                }
+              }}
+            >
+              GetComics ↗
+            </button>
+          )}
+
+          <button type="button" className="btn" onClick={onOpenSettings}>
+            {translate(lang, "settings")}
+          </button>
+        </div>
       </header>
 
       <nav className="library-toolbar" aria-label={translate(lang, "libraryTitle")}>
@@ -447,86 +470,95 @@ export function LibraryView({
       </nav>
 
       {/* Collections & Tags filter bar */}
-      <div className="meta-filter-bar">
-        <span className="meta-filter-label">{translate(lang, "collectionsLabel")}:</span>
-        <div className="chip-row">
-          {collections.map((col) => (
-            <span
-              key={col.id}
-              className={`chip${selectedCollectionId === col.id ? " active" : ""}${dragOverColId === col.id ? " drag-over" : ""}`}
-              style={{ gap: "0.3rem", cursor: "pointer" }}
-              onClick={() =>
-                onSelectCollection(selectedCollectionId === col.id ? null : col.id)
-              }
-              onDragOver={(e) => handleCollectionDragOver(e, col.id)}
-              onDragLeave={() => setDragOverColId((cur) => (cur === col.id ? null : cur))}
-              onDrop={(e) => handleCollectionDrop(e, col.id)}
-              title="Click to filter, or drag a comic here to add it"
-            >
-              <button
-                type="button"
-                className="chip-x"
-                style={{ fontWeight: 700, padding: 0 }}
-                aria-pressed={selectedCollectionId === col.id}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectCollection(selectedCollectionId === col.id ? null : col.id);
-                }}
-              >
-                {col.name} ({col.comicCount})
-              </button>
-              <button
-                type="button"
-                className="chip-x"
-                aria-label={`Delete collection ${col.name}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setConfirmDeleteCol(col);
-                }}
-              >
-                ×
-              </button>
-            </span>
-          ))}
-          <button
-            type="button"
-            className="chip"
-            onClick={() => void openCreateCollectionModal()}
-          >
-            + {translate(lang, "createAction")}
-          </button>
-          {activeCollection && onAddComicToCollection && (
-            <button
-              type="button"
-              className="chip active"
-              onClick={() => void openCollectionPicker()}
-            >
-              + Add comics
-            </button>
-          )}
-        </div>
-
-        {tags.length > 0 && (
-          <>
-            <span className="meta-filter-label" style={{ marginLeft: "0.5rem" }}>
-              {translate(lang, "tagsLabel")}:
-            </span>
-            <div className="chip-row">
-              {tags.map((tag) => (
+      {(showCollectionsBar || tags.length > 0) && (
+        <div className="meta-filter-bar">
+          {showCollectionsBar && (
+            <>
+              <span className="meta-filter-label">{translate(lang, "collectionsLabel")}:</span>
+              <div className="chip-row">
+                {collections.map((col) => (
+                  <span
+                    key={col.id}
+                    className={`chip${selectedCollectionId === col.id ? " active" : ""}${dragOverColId === col.id ? " drag-over" : ""}`}
+                    style={{ gap: "0.3rem", cursor: "pointer" }}
+                    onClick={() =>
+                      onSelectCollection(selectedCollectionId === col.id ? null : col.id)
+                    }
+                    onDragOver={(e) => handleCollectionDragOver(e, col.id)}
+                    onDragLeave={() => setDragOverColId((cur) => (cur === col.id ? null : cur))}
+                    onDrop={(e) => handleCollectionDrop(e, col.id)}
+                    title="Click to filter, or drag a comic here to add it"
+                  >
+                    <button
+                      type="button"
+                      className="chip-x"
+                      style={{ fontWeight: 700, padding: 0 }}
+                      aria-pressed={selectedCollectionId === col.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectCollection(selectedCollectionId === col.id ? null : col.id);
+                      }}
+                    >
+                      {col.name} ({col.comicCount})
+                    </button>
+                    <button
+                      type="button"
+                      className="chip-x"
+                      aria-label={`Delete collection ${col.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmDeleteCol(col);
+                      }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
                 <button
-                  key={tag.id}
                   type="button"
                   className="chip"
-                  aria-pressed={selectedTagId === tag.id}
-                  onClick={() => onSelectTag(selectedTagId === tag.id ? null : tag.id)}
+                  onClick={() => void openCreateCollectionModal()}
                 >
-                  #{tag.name} ({tag.comicCount})
+                  + {translate(lang, "createAction")}
                 </button>
-              ))}
-            </div>
-          </>
-        )}
-      </div>
+                {activeCollection && onAddComicToCollection && (
+                  <button
+                    type="button"
+                    className="chip active"
+                    onClick={() => void openCollectionPicker()}
+                  >
+                    + Add comics
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+
+          {tags.length > 0 && (
+            <>
+              <span
+                className="meta-filter-label"
+                style={showCollectionsBar ? { marginLeft: "0.5rem" } : undefined}
+              >
+                {translate(lang, "tagsLabel")}:
+              </span>
+              <div className="chip-row">
+                {tags.map((tag) => (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    className="chip"
+                    aria-pressed={selectedTagId === tag.id}
+                    onClick={() => onSelectTag(selectedTagId === tag.id ? null : tag.id)}
+                  >
+                    #{tag.name} ({tag.comicCount})
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {folders.length > 1 && (
         <div className="library-toolbar" style={{ paddingTop: "0.4rem", paddingBottom: "0.4rem" }}>

@@ -254,4 +254,6 @@ searchingComicVine: "ComicVineを検索中…",
   coverReset: "表紙を戻す",
   coverResetDone: "表紙をデフォルトに戻しました。",
   currentCoverBadge: "表紙",
+  showReadingArcsLabel: "ライブラリにリーディングアークを表示",
+  showCollectionsBarLabel: "ライブラリにコレクションバーを表示",
 };

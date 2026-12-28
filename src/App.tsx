@@ -349,6 +349,9 @@ export default function App() {
 
   const handleChangeSettings = (next: AppSettings) => {
     setSettings(next);
+    if ((next.showCollectionsBar ?? true) === false && selectedCollectionId !== null) {
+      setSelectedCollectionId(null);
+    }
     if (isTauriRuntime()) {
       void saveSettings(next).catch((err) => notify(String(err)));
     }
@@ -601,6 +604,7 @@ export default function App() {
           thumbVersions={thumbVersions}
           showFormatBadge={settings.showFormatBadge ?? true}
           showGetComicsButton={settings.showGetComicsButton ?? false}
+          showCollectionsBar={settings.showCollectionsBar ?? true}
           longboxContent={
             <LongboxView
               comics={comics}
@@ -612,7 +616,7 @@ export default function App() {
             />
           }
           arcStripContent={
-            comics.length > 0 || arcs.length > 0 ? (
+            (settings.showReadingArcs ?? false) && (comics.length > 0 || arcs.length > 0) ? (
               <ArcStrip
                 arcs={arcs}
                 allComics={comics}

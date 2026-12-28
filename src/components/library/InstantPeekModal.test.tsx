@@ -161,9 +161,14 @@ describe("InstantPeekModal", () => {
     expect(coverImg.src).not.toContain("p=11");
 
     // Right-click an interior page tile to open the in-app cover context menu
+    const strip = document.querySelector(".peek-strip") as HTMLDivElement;
+    Object.defineProperty(strip, "scrollWidth", { value: 1200, configurable: true });
+    Object.defineProperty(strip, "clientWidth", { value: 400, configurable: true });
+    strip.scrollLeft = 42;
     const tiles = screen.getAllByRole("button", { name: /^Jump to page / });
     const targetTile = tiles[tiles.length - 1];
     fireEvent.contextMenu(targetTile, { clientX: 200, clientY: 200 });
+    expect(strip.scrollLeft).toBe(42);
     const setItem = screen.getByRole("menuitem", { name: /Set as cover \(p\. 20\)/i });
     fireEvent.click(setItem);
     expect(screen.getByText("Cover updated to page 20.")).toBeTruthy();

@@ -234,6 +234,8 @@ export interface AppSettings {
   comicvineApiKey?: string;
   showFormatBadge?: boolean;
   showGetComicsButton?: boolean;
+  showReadingArcs?: boolean;
+  showCollectionsBar?: boolean;
   epubTheme?: EpubTheme;
   readComicInfoXml?: boolean;
   tapZoneMode?: TapZoneMode;
@@ -318,6 +320,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   language: "en",
   checkUpdatesPrompt: true,
   showGetComicsButton: false,
+  showReadingArcs: false,
+  showCollectionsBar: true,
   epubTheme: "dark",
   readComicInfoXml: false,
   tapZoneMode: "standard",

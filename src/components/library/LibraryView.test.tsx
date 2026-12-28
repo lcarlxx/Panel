@@ -165,6 +165,32 @@ describe("LibraryView", () => {
     expect(screen.getByRole("button", { name: /GetComics/i })).toBeTruthy();
   });
 
+  it("shows or hides the Collections bar based on showCollectionsBar while preserving Tags", () => {
+    const { rerender } = render(
+      <LibraryView
+        {...baseProps}
+        comics={[sampleComic]}
+        folders={[{ id: 1, path: "C:\\Comics", addedAt: 1, lastScannedAt: 2 }]}
+        tags={[{ id: 1, name: "SciFi", comicCount: 1 }]}
+        showCollectionsBar={true}
+      />,
+    );
+    expect(screen.getByText(/Collections:/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /#SciFi/i })).toBeTruthy();
+
+    rerender(
+      <LibraryView
+        {...baseProps}
+        comics={[sampleComic]}
+        folders={[{ id: 1, path: "C:\\Comics", addedAt: 1, lastScannedAt: 2 }]}
+        tags={[{ id: 1, name: "SciFi", comicCount: 1 }]}
+        showCollectionsBar={false}
+      />,
+    );
+    expect(screen.queryByText(/Collections:/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /#SciFi/i })).toBeTruthy();
+  });
+
   it("confirms collection deletion in-app without window.confirm", () => {
     const onDeleteCollection = vi.fn();
     render(
