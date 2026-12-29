@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 const COMICVINE_BASE: &str = "https://comicvine.gamespot.com/api";
-const USER_AGENT: &str = "PanelComicReader/0.7 (+https://github.com/lcarlxx/Panel)";
+const USER_AGENT: &str = "PanelComicReader/0.7.5 (+https://github.com/lcarlxx/Panel)";
 
 fn shared_http_client() -> Result<&'static reqwest::Client, String> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();

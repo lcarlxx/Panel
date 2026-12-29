@@ -4,6 +4,21 @@ All notable changes to **Panel** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.5] - 2026-12-29
+
+### Added
+- **Custom cover page selector (`75ce8d5`):** schema v6 adds `cover_page_index` on `comics` and a `set_comic_cover_page` command so any non-EPUB/TXT page can be set (or reset) as a comic's cover with regenerated thumbnails and accent sampling.
+- **Library visibility toggles (`7470cc9`):** Settings toggles for **Show Reading Arcs in library** and **Show Collections bar in library** (with `en`/`es`/`fr`/`ja` translations).
+- **Light-mode Cover Flow stage (`de7ba4c`):** styled Cover Flow / Longbox stage for the Light theme.
+
+### Changed
+- **Deterministic ComicVine metadata lookup (`75ce8d5`):** derives search hints from the filename (including optional year), prefers two-step `/volumes/` + `/issues/` matching before `/search/`, and single-pass decodes HTML entities and tags in descriptions.
+- **Library header & README polish (`7470cc9`, `4e57264`):** refined library header spacing, card badges, README wording, and refreshed screenshots; removed obsolete verification, progress, EPUB audit, and `QA-v0.6.0` docs.
+- Updated `USER_AGENT` to `PanelComicReader/0.7.5`.
+
+### Fixed
+- **QA, collections, and reader UX fixes (`de7ba4c`, `75ce8d5`, `7470cc9`):** stabilized the Instant Peek scrubber, improved collections/arcs UX, EPUB HUD, CB7/EPUB/PDF handling, scanner/watcher edge cases, filename normalization (preserving decimal issues like `#1.5` and `vol.`/`ch.`), and progressive rendering navigation.
+
 ## [0.7.0] - 2026-12-24
 
 ### Added
